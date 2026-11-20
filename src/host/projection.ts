@@ -1,0 +1,320 @@
+import { readFileSync } from 'node:fs';
+import type {
+  BreadboardCommunity,
+  BreadboardEdge,
+  BreadboardPin,
+  BreadboardRail,
+  BreadboardSection,
+  BreadboardSymbol,
+  ProjectedGraph,
+} from '../shared/types.js';
+
+interface RawGraphNode {
+  readonly id: string;
+  readonly label?: string;
+  readonly source_file?: string;
+  readonly source_location?: string;
+  readonly file_type?: string;
+  readonly community?: number | null;
+  readonly community_name?: string;
+  readonly kind?: string;
+}
+
+interface RawGraphLink {
+  readonly source: string;
+  readonly target: string;
+  readonly relation?: string;
+  readonly confidence?: string;
+  readonly weight?: number;
+}
+
+interface RawGraphJson {
+  readonly directed?: boolean;
+  readonly built_at_commit?: string | null;
+  readonly nodes?: readonly RawGraphNode[];
+  readonly links?: readonly RawGraphLink[];
+}
+
+export const COMMUNITY_PALETTE = [
+  '#4E79A7',
+  '#F28E2B',
+  '#E15759',
+  '#76B7B2',
+  '#59A14F',
+  '#EDC948',
+  '#B07AA1',
+  '#FF9DA7',
+  '#9C755F',
+  '#5B8FF9',
+  '#36CFC9',
+  '#9254DE',
+] as const;
+
+const UNCLUSTERED_COLOR = '#94A3B8';
+
+function normalizePosixPath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+}
+
+function splitPathForBreadboard(filePath: string): {
+  railId: string;
+  sectionId: string;
+  fileName: string;
+} {
+  const parts = filePath.split('/').filter(Boolean);
+  if (parts.length <= 1) {
+    return {
+      railId: '(root)',
+      sectionId: '(root)',
+      fileName: parts[0] ?? filePath,
+    };
+  }
+  const railId = parts[0]!;
+  const fileName = parts[parts.length - 1]!;
+  const middle = parts.slice(1, -1);
+  const sectionId = middle.length === 0 ? '(root)' : middle.join('/');
+  return { railId, sectionId, fileName };
+}
+
+function compareStableNames(a: string, b: string): number {
+  if (a === '(root)' && b !== '(root)') return -1;
+  if (b === '(root)' && a !== '(root)') return 1;
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function communityColor(communityId: number | null): string {
+  if (communityId === null || communityId < 0) return UNCLUSTERED_COLOR;
+  return COMMUNITY_PALETTE[communityId % COMMUNITY_PALETTE.length] ?? UNCLUSTERED_COLOR;
+}
+
+export function loadAndProjectGraph(graphJsonPath: string, builtAtFallback: string): ProjectedGraph {
+  const raw = JSON.parse(readFileSync(graphJsonPath, 'utf-8')) as RawGraphJson;
+  return projectGraphJson(raw, builtAtFallback);
+}
+
+export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): ProjectedGraph {
+  const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+  const links = Array.isArray(raw.links) ? raw.links : [];
+
+  // Map symbol node id -> file path & raw node
+  const nodeFile = new Map<string, string>();
+  const fileSymbols = new Map<string, RawGraphNode[]>();
+  const communityLabels = new Map<number, string>();
+  const communitySymbolCounts = new Map<number, number>();
+  const symbolInDegree = new Map<string, number>();
+  const symbolOutDegree = new Map<string, number>();
+
+  for (const node of nodes) {
+    if (!node || typeof node.id !== 'string') continue;
+    const src = normalizePosixPath(node.source_file ?? '');
+    if (!src) continue;
+    nodeFile.set(node.id, src);
+    let list = fileSymbols.get(src);
+    if (!list) {
+      list = [];
+      fileSymbols.set(src, list);
+    }
+    list.push(node);
+
+    if (typeof node.community === 'number' && Number.isFinite(node.community)) {
+      communitySymbolCounts.set(node.community, (communitySymbolCounts.get(node.community) ?? 0) + 1);
+      if (typeof node.community_name === 'string' && node.community_name.trim()) {
+        communityLabels.set(node.community, node.community_name.trim());
+      }
+    }
+  }
+
+  // Directed file-to-file edge aggregation
+  const edgeMap = new Map<string, { source: string; target: string; weight: number; relations: Record<string, number> }>();
+
+  for (const link of links) {
+    if (!link || typeof link.source !== 'string' || typeof link.target !== 'string') continue;
+    const fa = nodeFile.get(link.source);
+    const fb = nodeFile.get(link.target);
+    if (!fa || !fb) continue;
+
+    symbolOutDegree.set(link.source, (symbolOutDegree.get(link.source) ?? 0) + 1);
+    symbolInDegree.set(link.target, (symbolInDegree.get(link.target) ?? 0) + 1);
+
+    if (fa === fb) continue;
+    const key = `${fa}\0${fb}`;
+    let agg = edgeMap.get(key);
+    if (!agg) {
+      agg = { source: fa, target: fb, weight: 0, relations: {} };
+      edgeMap.set(key, agg);
+    }
+    const w = typeof link.weight === 'number' && Number.isFinite(link.weight) && link.weight > 0 ? link.weight : 1;
+    agg.weight += w;
+    const rel = typeof link.relation === 'string' && link.relation.trim() ? link.relation.trim() : 'related';
+    agg.relations[rel] = (agg.relations[rel] ?? 0) + 1;
+  }
+
+  const edges: BreadboardEdge[] = [...edgeMap.values()]
+    .sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target))
+    .map((e) => ({
+      id: `${e.source}->${e.target}`,
+      source: e.source,
+      target: e.target,
+      weight: e.weight,
+      relations: e.relations,
+    }));
+
+  const fileInDegree = new Map<string, number>();
+  const fileOutDegree = new Map<string, number>();
+  for (const e of edges) {
+    fileOutDegree.set(e.source, (fileOutDegree.get(e.source) ?? 0) + 1);
+    fileInDegree.set(e.target, (fileInDegree.get(e.target) ?? 0) + 1);
+  }
+
+  let maxFileDegree = 0;
+  for (const filePath of fileSymbols.keys()) {
+    const deg = (fileInDegree.get(filePath) ?? 0) + (fileOutDegree.get(filePath) ?? 0);
+    if (deg > maxFileDegree) maxFileDegree = deg;
+  }
+
+  // Group files into rails -> sections
+  const railMap = new Map<string, Map<string, BreadboardPin[]>>();
+  const communityFileCounts = new Map<number, number>();
+  let totalSymbols = 0;
+  let totalOrphans = 0;
+
+  for (const [filePath, rawSyms] of fileSymbols.entries()) {
+    const { railId, sectionId, fileName } = splitPathForBreadboard(filePath);
+
+    // Pick dominant community among symbols in this file
+    const commCounts = new Map<number, number>();
+    for (const s of rawSyms) {
+      if (typeof s.community === 'number' && Number.isFinite(s.community)) {
+        commCounts.set(s.community, (commCounts.get(s.community) ?? 0) + 1);
+      }
+    }
+    let dominantCommunity: number | null = null;
+    let bestCount = -1;
+    for (const [cid, cnt] of commCounts.entries()) {
+      if (cnt > bestCount || (cnt === bestCount && (dominantCommunity === null || cid < dominantCommunity))) {
+        dominantCommunity = cid;
+        bestCount = cnt;
+      }
+    }
+    if (dominantCommunity !== null) {
+      communityFileCounts.set(dominantCommunity, (communityFileCounts.get(dominantCommunity) ?? 0) + 1);
+    }
+
+    const symbols: BreadboardSymbol[] = rawSyms
+      .map((s) => ({
+        id: s.id,
+        label: (s.label ?? s.id).trim(),
+        kind: (s.kind ?? s.file_type ?? 'symbol').trim(),
+        sourceLocation: typeof s.source_location === 'string' && s.source_location.trim() ? s.source_location.trim() : null,
+        community: typeof s.community === 'number' && Number.isFinite(s.community) ? s.community : null,
+        inDegree: symbolInDegree.get(s.id) ?? 0,
+        outDegree: symbolOutDegree.get(s.id) ?? 0,
+      }))
+      .sort((a, b) => compareStableNames(a.label, b.label));
+
+    totalSymbols += symbols.length;
+
+    const inDeg = fileInDegree.get(filePath) ?? 0;
+    const outDeg = fileOutDegree.get(filePath) ?? 0;
+    const totalDeg = inDeg + outDeg;
+    const isOrphan = totalDeg === 0;
+    if (isOrphan) totalOrphans += 1;
+
+    const pin: BreadboardPin = {
+      id: filePath,
+      filePath,
+      fileName,
+      railId,
+      sectionId,
+      community: dominantCommunity,
+      communityColor: communityColor(dominantCommunity),
+      symbolCount: symbols.length,
+      symbols,
+      inDegree: inDeg,
+      outDegree: outDeg,
+      totalDegree: totalDeg,
+      normalizedSize: maxFileDegree > 0 ? totalDeg / maxFileDegree : 0,
+      isOrphan,
+    };
+
+    let sections = railMap.get(railId);
+    if (!sections) {
+      sections = new Map<string, BreadboardPin[]>();
+      railMap.set(railId, sections);
+    }
+    let pins = sections.get(sectionId);
+    if (!pins) {
+      pins = [];
+      sections.set(sectionId, pins);
+    }
+    pins.push(pin);
+  }
+
+  const rails: BreadboardRail[] = [...railMap.entries()]
+    .sort(([a], [b]) => compareStableNames(a, b))
+    .map(([railId, sectionMap]) => {
+      const sections: BreadboardSection[] = [...sectionMap.entries()]
+        .sort(([a], [b]) => compareStableNames(a, b))
+        .map(([sectionId, pins]) => ({
+          id: sectionId,
+          label: sectionId === '(root)' ? '' : sectionId,
+          pins: pins.sort((a, b) => compareStableNames(a.fileName, b.fileName)),
+        }));
+      let fileCount = 0;
+      let symbolCount = 0;
+      let orphanCount = 0;
+      for (const sec of sections) {
+        fileCount += sec.pins.length;
+        for (const pin of sec.pins) {
+          symbolCount += pin.symbolCount;
+          if (pin.isOrphan) orphanCount += 1;
+        }
+      }
+      return {
+        id: railId,
+        label: railId,
+        sections,
+        fileCount,
+        symbolCount,
+        orphanCount,
+      };
+    });
+
+  const allCommunityIds = new Set<number>([
+    ...communityFileCounts.keys(),
+    ...communitySymbolCounts.keys(),
+  ]);
+  const communities: BreadboardCommunity[] = [...allCommunityIds]
+    .sort((a, b) => a - b)
+    .map((id) => ({
+      id,
+      label: communityLabels.get(id) ?? `Community ${id}`,
+      color: communityColor(id),
+      fileCount: communityFileCounts.get(id) ?? 0,
+      symbolCount: communitySymbolCounts.get(id) ?? 0,
+    }));
+
+  const fileCount = fileSymbols.size;
+
+  return {
+    directed: raw.directed !== false,
+    builtAt: builtAtFallback,
+    builtAtCommit: typeof raw.built_at_commit === 'string' && raw.built_at_commit.trim() ? raw.built_at_commit.trim() : null,
+    rails,
+    edges,
+    communities,
+    stats: {
+      totalNodes: fileCount + totalSymbols,
+      fileCount,
+      symbolCount: totalSymbols,
+      edgeCount: edges.length,
+      orphanCount: totalOrphans,
+      communityCount: communities.length,
+      railCount: rails.length,
+    },
+  };
+}

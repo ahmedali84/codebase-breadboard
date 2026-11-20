@@ -1,0 +1,13 @@
+node_modules/
+.DS_Store
+*.log
+
+# Build output (regenerate with `bun run build`)
+dist/
+
+# Local env / editor noise
+.env
+.env.*
+.idea/
+.vscode/
+*.swp

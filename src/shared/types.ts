@@ -1,0 +1,117 @@
+export type WorkspaceIndexStatus =
+  | 'idle'
+  | 'indexing'
+  | 'ready'
+  | 'empty'
+  | 'error'
+  | 'missing_graphify';
+
+export type GraphKind = 'map' | 'diff';
+
+export interface EnvironmentDiagnostics {
+  readonly pythonPath: string | null;
+  readonly graphifyAvailable: boolean;
+  readonly graphifyVersion: string | null;
+  readonly gitAvailable: boolean;
+  readonly error?: string;
+}
+
+export interface BreadboardSymbol {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: string;
+  readonly sourceLocation: string | null;
+  readonly community: number | null;
+  readonly inDegree: number;
+  readonly outDegree: number;
+}
+
+export interface BreadboardPin {
+  readonly id: string;
+  readonly filePath: string;
+  readonly fileName: string;
+  readonly railId: string;
+  readonly sectionId: string;
+  readonly community: number | null;
+  readonly communityColor: string;
+  readonly symbolCount: number;
+  readonly symbols: readonly BreadboardSymbol[];
+  readonly inDegree: number;
+  readonly outDegree: number;
+  readonly totalDegree: number;
+  readonly normalizedSize: number;
+  readonly isOrphan: boolean;
+}
+
+export interface BreadboardSection {
+  readonly id: string;
+  readonly label: string;
+  readonly pins: readonly BreadboardPin[];
+}
+
+export interface BreadboardRail {
+  readonly id: string;
+  readonly label: string;
+  readonly sections: readonly BreadboardSection[];
+  readonly fileCount: number;
+  readonly symbolCount: number;
+  readonly orphanCount: number;
+}
+
+export interface BreadboardEdge {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+  readonly weight: number;
+  readonly relations: Readonly<Record<string, number>>;
+}
+
+export interface BreadboardCommunity {
+  readonly id: number;
+  readonly label: string;
+  readonly color: string;
+  readonly fileCount: number;
+  readonly symbolCount: number;
+}
+
+export interface BreadboardStats {
+  readonly totalNodes: number;
+  readonly fileCount: number;
+  readonly symbolCount: number;
+  readonly edgeCount: number;
+  readonly orphanCount: number;
+  readonly communityCount: number;
+  readonly railCount: number;
+}
+
+export interface ProjectedGraph {
+  readonly directed: boolean;
+  readonly builtAt: string;
+  readonly builtAtCommit: string | null;
+  readonly rails: readonly BreadboardRail[];
+  readonly edges: readonly BreadboardEdge[];
+  readonly communities: readonly BreadboardCommunity[];
+  readonly stats: BreadboardStats;
+}
+
+export interface WorkspaceGraphResponse {
+  readonly workspacePath: string;
+  readonly graphId: string;
+  readonly graphName: string;
+  readonly graphKind: GraphKind;
+  readonly status: WorkspaceIndexStatus;
+  readonly progress: string | null;
+  readonly error: string | null;
+  readonly isGitRepo: boolean;
+  readonly headCommit: string | null;
+  readonly indexedCommit: string | null;
+  readonly stale: boolean;
+  readonly lastIndexedAt: string | null;
+  readonly durationMs: number | null;
+  readonly environment: EnvironmentDiagnostics;
+  readonly graph: ProjectedGraph | null;
+}
+
+export const BREADBOARD_API_PATH = '/api/breadboard';
+export const BREADBOARD_TAB_KIND = 'breadboard';
+export const BREADBOARD_PLUGIN_ID = '@local/breadboard';

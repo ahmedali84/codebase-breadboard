@@ -1,0 +1,279 @@
+import { existsSync } from 'node:fs';
+import {
+  BREADBOARD_API_PATH,
+  type WorkspaceGraphResponse,
+} from '../shared/types.js';
+import { BreadboardEngine } from './graphify-runner.js';
+
+export const name = 'breadboard';
+export const inject = ['connection'];
+
+interface RpcPayload {
+  readonly workspacePath?: string;
+  readonly autoIndex?: boolean;
+  readonly wait?: boolean;
+  readonly force?: boolean;
+}
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function formatSummaryText(state: WorkspaceGraphResponse): string {
+  const lines: string[] = [
+    `Breadboard (${state.graphName} · ${state.graphKind})`,
+    `Workspace: ${state.workspacePath}`,
+    `Status: ${state.status}${state.progress ? ` (${state.progress})` : ''}`,
+  ];
+  if (state.isGitRepo) {
+    const head = state.headCommit ? state.headCommit.slice(0, 7) : 'unborn';
+    const indexed = state.indexedCommit ? state.indexedCommit.slice(0, 7) : 'none';
+    lines.push(`Git: HEAD ${head} · Indexed ${indexed}${state.stale ? ' (refreshing)' : ''}`);
+  } else {
+    lines.push('Git: not a git repository (Diff graphs unavailable)');
+  }
+  if (state.graph) {
+    const s = state.graph.stats;
+    lines.push(
+      `Graph: ${s.railCount} rails · ${s.fileCount} files · ${s.symbolCount} symbols · ${s.edgeCount} directed edges · ${s.communityCount} communities · ${s.orphanCount} orphans`,
+    );
+  }
+  if (state.durationMs !== null) {
+    lines.push(`Last indexed in ${state.durationMs}ms`);
+  }
+  if (state.error) {
+    lines.push(`Error: ${state.error}`);
+  }
+  return lines.join('\n');
+}
+
+function resolveSessionWorkspace(ctx: any, agent: any, signal?: AbortSignal): Promise<string> {
+  const wd = ctx.get('workingDirectory');
+  if (wd && agent) {
+    return wd.ensure(agent, signal);
+  }
+  if (wd && typeof wd.defaultDirectory === 'string') {
+    return Promise.resolve(wd.defaultDirectory);
+  }
+  return Promise.resolve(process.cwd());
+}
+
+export function apply(ctx: any): void {
+  const engine = new BreadboardEngine();
+
+  ctx.effect(() => () => {
+    engine.dispose();
+  });
+
+  // 1. Authenticated Fetch route on DSH's shared /api channel
+  //    Uses connection.fetch.register (same pattern as @deepseek-ai/dsh-session-log-export)
+  //    so HostConnectionService never touches owner.webServer on its own inject scope.
+  ctx.connection.fetch.register({
+    path: BREADBOARD_API_PATH,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request: Request): Promise<Response> => {
+      let body: Record<string, unknown>;
+      try {
+        body = asObject(await request.json());
+      } catch {
+        return Response.json(
+          { ok: false, error: { code: 'bad_request', message: 'Invalid JSON request body' } },
+          { status: 400 },
+        );
+      }
+
+      const endpoint = typeof body.endpoint === 'string' ? body.endpoint : '';
+      const payload = asObject(body.payload) as RpcPayload;
+
+      try {
+        if (endpoint === 'checkEnvironment') {
+          const env = await engine.checkEnvironment(Boolean(payload.force));
+          return Response.json({ ok: true, value: env });
+        }
+
+        if (endpoint === 'getWorkspaceState' || endpoint === 'refresh') {
+          const workspacePath = typeof payload.workspacePath === 'string' ? payload.workspacePath.trim() : '';
+          if (!workspacePath || !existsSync(workspacePath)) {
+            return Response.json(
+              {
+                ok: false,
+                error: {
+                  code: 'invalid_workspace',
+                  message: workspacePath
+                    ? `Workspace path does not exist: ${workspacePath}`
+                    : 'workspacePath is required',
+                },
+              },
+              { status: 400 },
+            );
+          }
+
+          const value =
+            endpoint === 'refresh'
+              ? await engine.refreshWorkspace(workspacePath, { wait: Boolean(payload.wait) })
+              : await engine.getWorkspaceState(workspacePath, {
+                  autoIndex: payload.autoIndex !== false,
+                  wait: Boolean(payload.wait),
+                });
+
+          return Response.json({ ok: true, value });
+        }
+
+        return Response.json(
+          { ok: false, error: { code: 'not_found', message: `Unknown breadboard endpoint: ${endpoint}` } },
+          { status: 404 },
+        );
+      } catch (err) {
+        return Response.json(
+          {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: err instanceof Error ? err.message : String(err),
+            },
+          },
+          { status: 500 },
+        );
+      }
+    },
+  });
+
+  // 2. Human slash command: /breadboard [status|refresh]
+  ctx.inject(['commands'], (cmdCtx: any) => {
+    cmdCtx.effect(() =>
+      cmdCtx.commands.register({
+        name: 'breadboard',
+        description: 'Open the Breadboard codebase graph in the side panel or refresh its Graphify index',
+        input: {
+          hint: '[status|refresh]',
+        },
+        handler: async (invocation: any) => {
+          const arg = String(invocation.rawInput ?? '').trim().toLowerCase();
+          if (arg !== '' && arg !== 'status' && arg !== 'refresh') {
+            return {
+              kind: 'error',
+              text: 'Usage: /breadboard [status|refresh]',
+            };
+          }
+
+          const workspacePath = await resolveSessionWorkspace(cmdCtx, invocation.agent, invocation.signal);
+          const state =
+            arg === 'refresh'
+              ? await engine.refreshWorkspace(workspacePath, { wait: true })
+              : await engine.getWorkspaceState(workspacePath, { autoIndex: true, wait: false });
+
+          return {
+            kind: 'success',
+            text: formatSummaryText(state),
+          };
+        },
+      }),
+    );
+  });
+
+  // 3. Agent Tool mirroring Host engine operations (one operation, two callers)
+  ctx.inject(['tools'], (toolCtx: any) => {
+    toolCtx.effect(() =>
+      toolCtx.tools.register({
+        name: 'breadboard_index',
+        description:
+          'Inspect or refresh the managed Breadboard directed Graphify AST index for the current workspace (or an explicit workspacePath).',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['status', 'refresh'],
+              description: '"status" reads current index state (auto-indexing on first use); "refresh" forces a fresh AST index.',
+            },
+            workspacePath: {
+              type: 'string',
+              description: 'Optional absolute workspace directory. Defaults to the current session working directory.',
+            },
+          },
+          required: ['action'],
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              workspacePath: { type: 'string' },
+              graphName: { type: 'string' },
+              graphKind: { type: 'string' },
+              status: { type: 'string' },
+              isGitRepo: { type: 'boolean' },
+              headCommit: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+              indexedCommit: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+              stale: { type: 'boolean' },
+              durationMs: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+              summaryText: { type: 'string' },
+              stats: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      totalNodes: { type: 'number' },
+                      fileCount: { type: 'number' },
+                      symbolCount: { type: 'number' },
+                      edgeCount: { type: 'number' },
+                      orphanCount: { type: 'number' },
+                      communityCount: { type: 'number' },
+                      railCount: { type: 'number' },
+                    },
+                  },
+                  { type: 'null' },
+                ],
+              },
+              error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+            },
+            required: ['workspacePath', 'graphName', 'graphKind', 'status', 'isGitRepo', 'stale', 'summaryText'],
+          },
+          render: (_args: unknown, value: any) => [
+            {
+              type: 'text',
+              text: typeof value?.summaryText === 'string' ? value.summaryText : JSON.stringify(value),
+            },
+          ],
+        },
+        isConcurrencySafe: (args: any) => args?.action === 'status',
+        async execute(args: any, exec: any) {
+          const action = args?.action === 'refresh' ? 'refresh' : 'status';
+          const workspacePath =
+            typeof args?.workspacePath === 'string' && args.workspacePath.trim()
+              ? args.workspacePath.trim()
+              : await resolveSessionWorkspace(toolCtx, exec.agent, exec.signal);
+
+          if (!existsSync(workspacePath)) {
+            throw new Error(`Workspace path does not exist: ${workspacePath}`);
+          }
+
+          const state =
+            action === 'refresh'
+              ? await engine.refreshWorkspace(workspacePath, { wait: true })
+              : await engine.getWorkspaceState(workspacePath, { autoIndex: true, wait: true });
+
+          return {
+            workspacePath: state.workspacePath,
+            graphName: state.graphName,
+            graphKind: state.graphKind,
+            status: state.status,
+            isGitRepo: state.isGitRepo,
+            headCommit: state.headCommit,
+            indexedCommit: state.indexedCommit,
+            stale: state.stale,
+            durationMs: state.durationMs,
+            stats: state.graph ? state.graph.stats : null,
+            error: state.error,
+            summaryText: formatSummaryText(state),
+          };
+        },
+      }),
+    );
+  });
+}
