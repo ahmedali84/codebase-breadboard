@@ -1,9 +1,9 @@
 #!/bin/sh
-# Rebuild dist/ after a commit.
+# Rebuild dist/ after a merge or branch switch.
 #
 # dist/ is gitignored build output, but DSH loads it live from this working
 # tree through a `link:` dependency, so a stale bundle silently runs old code.
-# Keep the two in sync automatically instead of relying on remembering to build.
+# Commits are covered by the pre-commit hook; this keeps pulls/checkouts fresh.
 
 cd "$(git rev-parse --show-toplevel)" || exit 0
 
@@ -16,7 +16,7 @@ if build_log=$(bun run build 2>&1); then
   exit 0
 fi
 
-# Never block the commit; the commit itself is already recorded.
+# Never block a merge or checkout; the working tree is already updated.
 printf '%s\n' "[breadboard] WARNING: dist rebuild failed — the running plugin may be stale." >&2
 printf '%s\n' "$build_log" >&2
 exit 0
