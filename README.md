@@ -72,7 +72,8 @@ that the tab renders or that Graphify indexing works.
 4. Wheel scrolls vertically, `Shift+Wheel` horizontally, and `Ctrl+Wheel` zooms
    around the pointer. Exercise `−`, `100%`, `+` and `Fit` in the status bar,
    including the 10% and 250% clamps.
-5. Use **Copy path** and paste it; the copied text is workspace-relative.
+5. Hover the copy icon next to the active file name (tooltip **Copy path**), click
+   it, and paste; the copied text is workspace-relative.
 6. Click **Refresh**. The canvas stays visible with an indexing banner, and the
    selection survives for files that still exist. Switch workspace and confirm
    the canvas, selection and zoom reset.

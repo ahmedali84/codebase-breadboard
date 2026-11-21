@@ -151,6 +151,14 @@ export const BREADBOARD_STYLES = `
   cursor: default;
 }
 
+.bb-copybtn svg {
+  display: block;
+}
+
+.bb-copybtn[data-copy-state="error"] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 /* Main area */
 .bb-main {
   flex: 1 1 auto;
