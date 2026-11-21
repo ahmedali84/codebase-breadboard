@@ -66,9 +66,9 @@ that the tab renders or that Graphify indexing works.
    pseudo-file pins.
 3. Click a pin. The Active Node Bar appears and cyan outgoing / amber incoming
    jumper wires, each ending in a solid target dot (split cyan/amber when both
-   directions land on the same pin), are drawn over the rails; the active pin
-   gets a ring. `Ctrl+Click` a second pin to compare, `Ctrl+Click` again to remove it,
-   and click empty canvas to clear.
+   directions land on the same pin), are drawn over the rails; selected pins get a
+   row fill and the active pin's row gets a brand outline. `Ctrl+Click` a second pin
+   to compare, `Ctrl+Click` again to remove it, and click empty canvas to clear.
 4. Wheel scrolls vertically, `Shift+Wheel` horizontally, and `Ctrl+Wheel` zooms
    around the pointer. Exercise `−`, `100%`, `+` and `Fit` in the status bar,
    including the 10% and 250% clamps.

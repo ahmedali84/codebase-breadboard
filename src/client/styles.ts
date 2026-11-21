@@ -418,10 +418,6 @@ export const BREADBOARD_STYLES = `
   transition: box-shadow 120ms ease, transform 120ms ease;
 }
 
-.bb-pin[data-bb-active="true"] .bb-pin-marker {
-  box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 3.5px var(--dsw-alias-brand-primary);
-}
-
 .bb-pin-orphan .bb-pin-marker {
   opacity: 0.7;
 }
