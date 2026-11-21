@@ -11,3 +11,7 @@ dist/
 .idea/
 .vscode/
 *.swp
+
+# Per-machine agent overrides (DSH reads these instead of / alongside AGENTS.md)
+AGENTS.local.md
+CLAUDE.local.md
