@@ -1,3 +1,5 @@
+import { WIRE_IN_COLOR, WIRE_OUT_COLOR } from './canvas/model.js';
+
 export const BREADBOARD_STYLES = `
 .bb-root,
 .bb-root *,
@@ -7,8 +9,8 @@ export const BREADBOARD_STYLES = `
 }
 
 .bb-root {
-  --bb-wire-out: #38bdf8;
-  --bb-wire-in: #f59e0b;
+  --bb-wire-out: ${WIRE_OUT_COLOR};
+  --bb-wire-in: ${WIRE_IN_COLOR};
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -436,6 +438,15 @@ export const BREADBOARD_STYLES = `
 
 .bb-wire-out { stroke: var(--bb-wire-out); }
 .bb-wire-in { stroke: var(--bb-wire-in); }
+
+.bb-wire-dot-out { fill: var(--bb-wire-out); }
+.bb-wire-dot-in { fill: var(--bb-wire-in); }
+.bb-wire-dot-half-out { fill: var(--bb-wire-out); }
+.bb-wire-dot-half-in { fill: var(--bb-wire-in); }
+.bb-wire-dot-separator {
+  stroke: var(--dsw-alias-bg-base);
+  stroke-width: 1px;
+}
 
 /* Active node bar */
 .bb-activebar {

@@ -35,6 +35,15 @@ export interface WireSelection {
   readonly hiddenCount: number;
 }
 
+/** A solid plug at the landing end of one or more wires. */
+export interface WireDot {
+  readonly key: string;
+  readonly x: number;
+  readonly y: number;
+  /** `[out]`, `[in]`, or `[out, in]` when both land on this target. */
+  readonly directions: readonly WireDirection[];
+}
+
 export interface AnchoredScrollInput {
   readonly scrollLeft: number;
   readonly scrollTop: number;
@@ -124,6 +133,45 @@ export function selectWireEdges(
   }
 
   return { wires, hiddenCount };
+}
+
+/**
+ * One solid plug per target, at the target's marker center.
+ *
+ * Target-end dots replace arrowheads: the dot marks where the wire lands while
+ * the wire color keeps the active node's outgoing/incoming direction readable.
+ * A busy hub stays one marker: the renderer splits it into halves when both
+ * directions land there instead of stacking ambiguous dots.
+ */
+export function wireDots(
+  wires: readonly WireEdge[],
+  anchors: ReadonlyMap<string, Point>,
+): readonly WireDot[] {
+  const groups = new Map<string, { x: number; y: number; directions: Set<WireDirection> }>();
+  for (const { edge, direction } of wires) {
+    const source = anchors.get(edge.source);
+    const target = anchors.get(edge.target);
+    if (!source || !target) continue;
+
+    let group = groups.get(edge.target);
+    if (!group) {
+      group = { x: target.x, y: target.y, directions: new Set() };
+      groups.set(edge.target, group);
+    }
+    group.directions.add(direction);
+  }
+
+  return [...groups.entries()].map(([key, group]) => ({
+    key,
+    x: group.x,
+    y: group.y,
+    directions:
+      group.directions.size > 1
+        ? (['out', 'in'] as const)
+        : group.directions.has('out')
+          ? (['out'] as const)
+          : (['in'] as const),
+  }));
 }
 
 function roundCoordinate(value: number): number {

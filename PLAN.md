@@ -16,8 +16,8 @@ Instead of circular force-directed hairballs that waste vertical space and force
   - **Size:** Normalized connection degree (clamped so god-nodes preserve uniform vertical spacing).
   - **Orphans:** Hollow/dotted outline with muted opacity.
 - **Directed wires (shown only for selected nodes):**
-  - Rendered as curved SVG jumper-wire arcs over the DOM rails.
-  - **Both arrowheads and fixed binary direction colors** (outgoing = blue/cyan, incoming = amber/orange) so direction stays readable even when the remote endpoint is off-screen.
+  - Rendered as curved SVG jumper-wire arcs over the DOM rails, ending in a solid dot at the target (half cyan/amber when both directions land there).
+  - **Fixed binary direction colors** (outgoing = blue/cyan, incoming = amber/orange); the color, not an arrowhead, keeps direction readable even when the remote endpoint is off-screen.
 
 ### Surfaces inside DSH
 1. **Right Side-Panel Tab (`sidebar.right.pane.tab`, kind `breadboard`)**:
@@ -75,7 +75,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Phase 1 side-panel tab displaying live indexing progress, environment diagnostics, projected rail/file summary, and status bar.
 2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)** *(Current)*
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
-   - SVG directed Bézier jumper wires (arrowheads + binary in/out colors) on selection (`Click` / `Ctrl+Click` / canvas deselect).
+   - SVG directed Bézier jumper wires (binary in/out colors + solid target dot) on selection (`Click` / `Ctrl+Click` / canvas deselect).
    - Spreadsheet scroll (`Wheel` / `Shift+Wheel`), `Ctrl+Wheel` zoom + status bar zoom controls, Top Bar, Active Node Bar, and Status Bar.
 3. **Phase 3 — Expand, Zoom, Context Menu & Persistence**
    - Node **Expand** (shared adjacent depth rail) and **Zoom** (in-place dissolution), right-click context menu, **Collapse All**.

@@ -8,6 +8,7 @@ import {
   MIN_ZOOM,
   markerSize,
   selectWireEdges,
+  wireDots,
   WIRE_IN_COLOR,
   WIRE_OUT_COLOR,
 } from '../src/client/canvas/model.js';
@@ -109,6 +110,56 @@ describe('selectWireEdges', () => {
     const { wires, hiddenCount } = selectWireEdges(many, ['hub'], 'hub', 2);
     expect(wires).toHaveLength(2);
     expect(hiddenCount).toBe(3);
+  });
+});
+
+describe('wireDots', () => {
+  const anchors = new Map([
+    ['a', { x: 10, y: 20 }],
+    ['b', { x: 30, y: 40 }],
+    ['c', { x: 50, y: 60 }],
+  ]);
+
+  test('places one solid dot at the target end of each wire', () => {
+    const dots = wireDots([{ edge: edge('a', 'b'), direction: 'out' }], anchors);
+    expect(dots).toHaveLength(1);
+    expect(dots[0]).toMatchObject({ x: 30, y: 40, directions: ['out'] });
+  });
+
+  test('dedupes a busy target and records its direction', () => {
+    const dots = wireDots(
+      [
+        { edge: edge('a', 'c'), direction: 'out' },
+        { edge: edge('b', 'c'), direction: 'out' },
+        { edge: edge('a', 'b'), direction: 'in' },
+        { edge: edge('b', 'a'), direction: 'in' },
+      ],
+      anchors,
+    );
+    expect(dots).toHaveLength(3);
+    expect(dots.map((dot) => [dot.x, dot.y, dot.directions])).toEqual([
+      [50, 60, ['out']],
+      [30, 40, ['in']],
+      [10, 20, ['in']],
+    ]);
+  });
+
+  test('splits one target dot when both directions land there', () => {
+    const dots = wireDots(
+      [
+        { edge: edge('c', 'b'), direction: 'in' },
+        { edge: edge('a', 'b'), direction: 'out' },
+        { edge: edge('a', 'b'), direction: 'out' },
+      ],
+      anchors,
+    );
+    expect(dots).toHaveLength(1);
+    expect(dots[0]).toMatchObject({ x: 30, y: 40, directions: ['out', 'in'] });
+  });
+
+  test('skips a wire when either endpoint is not mounted', () => {
+    expect(wireDots([{ edge: edge('a', 'missing'), direction: 'out' }], anchors)).toEqual([]);
+    expect(wireDots([{ edge: edge('missing', 'a'), direction: 'out' }], anchors)).toEqual([]);
   });
 });
 

@@ -65,8 +65,9 @@ that the tab renders or that Graphify indexing works.
    pins on the right (degree-sized), dashed orphans, and no `node:fs`-style
    pseudo-file pins.
 3. Click a pin. The Active Node Bar appears and cyan outgoing / amber incoming
-   jumper wires with arrowheads are drawn over the rails; the active pin gets a
-   ring. `Ctrl+Click` a second pin to compare, `Ctrl+Click` again to remove it,
+   jumper wires, each ending in a solid target dot (split cyan/amber when both
+   directions land on the same pin), are drawn over the rails; the active pin
+   gets a ring. `Ctrl+Click` a second pin to compare, `Ctrl+Click` again to remove it,
    and click empty canvas to clear.
 4. Wheel scrolls vertically, `Shift+Wheel` horizontally, and `Ctrl+Wheel` zooms
    around the pointer. Exercise `−`, `100%`, `+` and `Fit` in the status bar,
