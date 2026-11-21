@@ -1,9 +1,10 @@
 {
-  "name": "@local/breadboard",
+  "name": "dsh-breadboard-graph",
   "version": "0.1.0",
   "private": true,
   "description": "Visualize workspace codebases as vertical breadboard graphs powered by Graphify.",
   "type": "module",
+  "main": "./dist/index.js",
   "exports": {
     ".": "./dist/index.js",
     "./client": "./dist/client.js",
@@ -16,7 +17,17 @@
     "scripts/graphify_index.py",
     "cordis.patch.yml",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "graphify",
+    "codebase-visualization"
   ],
   "scripts": {
     "build": "bun scripts/build.mjs",

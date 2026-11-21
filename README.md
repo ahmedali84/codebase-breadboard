@@ -1,0 +1,71 @@
+# dsh-breadboard-graph (Breadboard)
+
+A DeepSeek Harness plugin that visualizes a workspace codebase as a vertical
+electronic breadboard: top-level directories are rails, files are pins, and
+dependencies are directed jumper wires drawn on selection. The graph comes from
+a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
+manual Graphify setup is required.
+
+Product design and the UX contract live in [PLAN.md](PLAN.md).
+
+## Naming contract
+
+The plugin uses one identity string everywhere DSH resolves a package:
+
+| Declaration | Value |
+|---|---|
+| `package.json` `name` | `dsh-breadboard-graph` |
+| Host plugin `export const name` | `dsh-breadboard-graph` |
+| `cordis.patch.yml` row `id` and `name` | `dsh-breadboard-graph` |
+| Client `window.__ModuleLoader__.load({ id })` | `dsh-breadboard-graph` |
+
+`bun run verify` enforces these invariants. The shorter user-facing names stay
+stable: the display title is **Breadboard**, the right-sidebar tab kind is
+`breadboard`, the command is `/breadboard`, and the agent tool is
+`breadboard_index`.
+
+The unscoped npm name `dsh-breadboard` is deliberately not used: an unrelated
+embedded-hardware DSH plugin already publishes as `@noob-stupid/dsh-breadboard`.
+The `-graph` qualifier keeps the Breadboard brand while making this plugin's
+identity unambiguous.
+
+## Install locally
+
+The package is `private: true` and is meant to be linked from a checkout:
+
+```sh
+dsh plugin --profile web add /path/to/breadboard
+```
+
+or, with the agent's `plugin_manager`, install the absolute package directory as
+a bundle. DSH appends `dsh-breadboard-graph` to the profile's bundle list because
+the manifest declares `dsh.bundle`.
+
+Restart `dsh web` (or let HMR recompose) and open the Breadboard tab from the
+right sidebar, or run `/breadboard` in a session.
+
+## Develop
+
+```sh
+bun run hooks:install   # once per clone: pre-commit build check
+bun run build           # dist/index.js + dist/client.js
+bun run verify          # build + artifact and identity assertions
+```
+
+`dist/` is gitignored and loaded live through the profile's `link:` dependency.
+The pre-commit hook and CI only prove that the bundle builds; they do not prove
+that the tab renders or that Graphify indexing works.
+
+## Manual smoke test
+
+1. `bun run verify`, then rebuild and restart DSH.
+2. Open the **Breadboard** tab in a git-backed workspace and confirm the tab
+   title, indexing progress, rails/pins preview, and status bar.
+3. Run `/breadboard status` and `/breadboard refresh`.
+4. Call the `breadboard_index` tool with `status` and `refresh`.
+5. Confirm the Plugins page lists bundle `dsh-breadboard-graph` with the
+   **Breadboard** title from `locale/en.json`.
+
+Plugin data, including the Graphify index, is stored under
+`$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the
+package identity.

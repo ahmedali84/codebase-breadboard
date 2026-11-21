@@ -70,7 +70,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
 ## 4. Phased Build Roadmap
 
 1. **Phase 1 — Plugin Shell + Managed Graphify Engine (AST)** *(Current)*
-   - DSH plugin package (`@local/breadboard`), build pipeline, right-sidebar tab registration, `/breadboard` command, Host RPC + `breadboard_index` tool.
+   - DSH plugin package (`dsh-breadboard-graph`), build pipeline, right-sidebar tab registration, `/breadboard` command, Host RPC + `breadboard_index` tool.
    - Auto-detected Python/Graphify runner with `directed=True`, external plugin data storage, `.git/HEAD` watcher, and initial folder/file/edge projection.
    - Phase 1 side-panel tab displaying live indexing progress, environment diagnostics, projected rail/file summary, and status bar.
 2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)**

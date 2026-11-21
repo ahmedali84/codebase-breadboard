@@ -1,5 +1,5 @@
 import React from 'react';
-import { BREADBOARD_PLUGIN_ID, BREADBOARD_TAB_KIND } from '../shared/types.js';
+import { BREADBOARD_PACKAGE_NAME, BREADBOARD_TAB_KIND } from '../shared/types.js';
 import { BreadboardGlyph, BreadboardTab } from './BreadboardTab.js';
 import { BreadboardRpcClient } from './rpc.js';
 
@@ -24,7 +24,7 @@ export function apply(ctx: any): void {
   // 1. Register Breadboard as a right-sidebar page tab type (with guide entry)
   ctx.effect(() =>
     ctx.sidebarRightTabs.register({
-      id: BREADBOARD_PLUGIN_ID,
+      id: BREADBOARD_PACKAGE_NAME,
       kind: BREADBOARD_TAB_KIND,
       priority: 'extension',
       keepMounted: true,
@@ -58,7 +58,7 @@ export function apply(ctx: any): void {
       ctx.slots.register(
         {
           name: 'sidebar.right.pane.tab',
-          key: BREADBOARD_PLUGIN_ID,
+          key: BREADBOARD_PACKAGE_NAME,
         },
         BreadboardBodySlot,
       ),
@@ -71,7 +71,7 @@ export function apply(ctx: any): void {
       ctx.slots.register(
         {
           name: 'sidebar.right.pane.tab.title',
-          key: BREADBOARD_PLUGIN_ID,
+          key: BREADBOARD_PACKAGE_NAME,
         },
         BreadboardTabTitle,
       ),

@@ -6,6 +6,17 @@ const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(rootDir, 'dist');
 mkdirSync(distDir, { recursive: true });
 
+// The package name is the single source of truth for the plugin identity:
+// it is also the Cordis row name (cordis.patch.yml), the host plugin name,
+// and the client module-loader id. Reading it here keeps the wrapper from
+// drifting when the package is renamed.
+const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf-8'));
+if (typeof pkg.name !== 'string' || pkg.name.length === 0) {
+  console.error('package.json must declare a non-empty "name"');
+  process.exit(1);
+}
+const pluginId = pkg.name;
+
 // 1. Host bundle (Node ESM, zero runtime external dependencies)
 const hostBuild = await Bun.build({
   entrypoints: [resolve(rootDir, 'src/host/index.ts')],
@@ -40,7 +51,7 @@ if (!clientBuild.success) {
 const rawClientPath = resolve(distDir, 'client.raw.js');
 const rawClient = readFileSync(rawClientPath, 'utf-8');
 const wrappedClient = `window.__ModuleLoader__.load({
-  id: '@local/breadboard',
+  id: ${JSON.stringify(pluginId)},
   factory(require) {
     var module = { exports: {} };
     var exports = module.exports;

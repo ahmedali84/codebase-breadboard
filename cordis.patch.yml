@@ -1,4 +1,4 @@
 - insert:
-    - id: breadboard
-      name: '@local/breadboard'
+    - id: dsh-breadboard-graph
+      name: 'dsh-breadboard-graph'
       config: {}

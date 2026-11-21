@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
 import {
   BREADBOARD_API_PATH,
+  BREADBOARD_PACKAGE_NAME,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 import { BreadboardEngine } from './graphify-runner.js';
 
-export const name = 'breadboard';
+export const name = BREADBOARD_PACKAGE_NAME;
 export const inject = ['connection'];
 
 interface RpcPayload {
