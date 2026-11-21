@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build plugin bundles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build
+        run: bun run build
+
+      # The build can succeed while emitting nothing useful, and dist/ is not
+      # committed, so assert the artifacts actually exist and are wrapped.
+      - name: Verify artifacts
+        run: |
+          set -eu
+          test -s dist/index.js
+          test -s dist/client.js
+          grep -q "__ModuleLoader__" dist/client.js
+          grep -q '"\./dist/client\.js"' package.json
+          grep -q '"\./dist/index\.js"' package.json

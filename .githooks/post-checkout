@@ -1,0 +1,5 @@
+#!/bin/sh
+# Rebuild on branch switches. $3 is 1 for a branch checkout, 0 for a file
+# checkout (e.g. `git checkout -- path`), which needs no rebuild.
+[ "$3" = "1" ] || exit 0
+exec "$(dirname -- "$0")/post-commit"

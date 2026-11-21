@@ -19,7 +19,8 @@
     "icon.svg"
   ],
   "scripts": {
-    "build": "bun scripts/build.mjs"
+    "build": "bun scripts/build.mjs",
+    "hooks:install": "git config core.hooksPath .githooks"
   },
   "dsh": {
     "bundle": {

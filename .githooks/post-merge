@@ -1,0 +1,3 @@
+#!/bin/sh
+# Rebuild after a merge / pull so the linked plugin picks up new sources.
+exec "$(dirname -- "$0")/post-commit"
