@@ -48,8 +48,9 @@ right sidebar, or run `/breadboard` in a session.
 
 ```sh
 bun run hooks:install   # once per clone: pre-commit build check
+bun test                # geometry, selection and projection tests
 bun run build           # dist/index.js + dist/client.js
-bun run verify          # build + artifact and identity assertions
+bun run verify          # tests + build + artifact and identity assertions
 ```
 
 `dist/` is gitignored and loaded live through the profile's `link:` dependency.
@@ -58,13 +59,25 @@ that the tab renders or that Graphify indexing works.
 
 ## Manual smoke test
 
-1. `bun run verify`, then rebuild and restart DSH.
-2. Open the **Breadboard** tab in a git-backed workspace and confirm the tab
-   title, indexing progress, rails/pins preview, and status bar.
-3. Run `/breadboard status` and `/breadboard refresh`.
-4. Call the `breadboard_index` tool with `status` and `refresh`.
-5. Confirm the Plugins page lists bundle `dsh-breadboard-graph` with the
-   **Breadboard** title from `locale/en.json`.
+1. `bun run verify`, then rebuild and restart (or reload) DSH.
+2. Open the **Breadboard** tab in a git-backed workspace. Confirm the rails in
+   stable order, subdir sections, labels on the left, community-colored square
+   pins on the right (degree-sized), dashed orphans, and no `node:fs`-style
+   pseudo-file pins.
+3. Click a pin. The Active Node Bar appears and cyan outgoing / amber incoming
+   jumper wires with arrowheads are drawn over the rails; the active pin gets a
+   ring. `Ctrl+Click` a second pin to compare, `Ctrl+Click` again to remove it,
+   and click empty canvas to clear.
+4. Wheel scrolls vertically, `Shift+Wheel` horizontally, and `Ctrl+Wheel` zooms
+   around the pointer. Exercise `−`, `100%`, `+` and `Fit` in the status bar,
+   including the 10% and 250% clamps.
+5. Use **Copy path** and paste it; the copied text is workspace-relative.
+6. Click **Refresh**. The canvas stays visible with an indexing banner, and the
+   selection survives for files that still exist. Switch workspace and confirm
+   the canvas, selection and zoom reset.
+7. Run `/breadboard status` and `/breadboard refresh`; call the
+   `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
+   lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
 
 Plugin data, including the Graphify index, is stored under
 `$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the

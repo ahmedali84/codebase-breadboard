@@ -69,11 +69,11 @@ Instead of circular force-directed hairballs that waste vertical space and force
 
 ## 4. Phased Build Roadmap
 
-1. **Phase 1 — Plugin Shell + Managed Graphify Engine (AST)** *(Current)*
+1. **Phase 1 — Plugin Shell + Managed Graphify Engine (AST)** *(Done)*
    - DSH plugin package (`dsh-breadboard-graph`), build pipeline, right-sidebar tab registration, `/breadboard` command, Host RPC + `breadboard_index` tool.
    - Auto-detected Python/Graphify runner with `directed=True`, external plugin data storage, `.git/HEAD` watcher, and initial folder/file/edge projection.
    - Phase 1 side-panel tab displaying live indexing progress, environment diagnostics, projected rail/file summary, and status bar.
-2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)**
+2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)** *(Current)*
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
    - SVG directed Bézier jumper wires (arrowheads + binary in/out colors) on selection (`Click` / `Ctrl+Click` / canvas deselect).
    - Spreadsheet scroll (`Wheel` / `Shift+Wheel`), `Ctrl+Wheel` zoom + status bar zoom controls, Top Bar, Active Node Bar, and Status Bar.

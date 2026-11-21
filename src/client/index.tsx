@@ -1,6 +1,7 @@
 import React from 'react';
 import { BREADBOARD_PACKAGE_NAME, BREADBOARD_TAB_KIND } from '../shared/types.js';
-import { BreadboardGlyph, BreadboardTab } from './BreadboardTab.js';
+import { BreadboardGlyph } from './BreadboardGlyph.js';
+import { BreadboardTab } from './BreadboardTab.js';
 import { BreadboardRpcClient } from './rpc.js';
 
 export const inject = ['slots', 'sidebarRightTabs', 'sidebarRight'];

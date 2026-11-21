@@ -31,8 +31,9 @@
   ],
   "scripts": {
     "build": "bun scripts/build.mjs",
-    "verify": "bun scripts/build.mjs && bun scripts/verify-dist.mjs",
-    "hooks:install": "git config core.hooksPath .githooks"
+    "verify": "bun test && bun scripts/build.mjs && bun scripts/verify-dist.mjs",
+    "hooks:install": "git config core.hooksPath .githooks",
+    "test": "bun test"
   },
   "dsh": {
     "bundle": {

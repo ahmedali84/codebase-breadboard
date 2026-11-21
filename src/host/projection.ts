@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 import type {
   BreadboardCommunity,
   BreadboardEdge,
@@ -60,6 +61,70 @@ function normalizePosixPath(raw: string): string {
     .replace(/^\/+/, '');
 }
 
+/**
+ * Whether a Graphify `source_file` is a real file inside the workspace.
+ *
+ * Graphify emits stub nodes for unresolved imports (`node:fs`, external
+ * packages), and a graph can reference files that no longer exist. Neither is a
+ * breadboard pin, so the projection drops them instead of inventing rails or
+ * root-level rows for them. Config files that really exist (package.json,
+ * tsconfig.json) are kept.
+ */
+function isWorkspaceFile(workspacePath: string, sourceFile: string): boolean {
+  if (!sourceFile) return false;
+  // Windows drive letters and URL-ish stubs (`node:fs`, `npm:react`) never
+  // resolve to a workspace-relative file.
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(sourceFile)) return false;
+  if (sourceFile.startsWith('../') || sourceFile === '..') return false;
+  try {
+    const absolute = resolve(workspacePath, sourceFile);
+    const inside = relative(workspacePath, absolute);
+    if (!inside || inside.startsWith('..') || isAbsolute(inside)) return false;
+    return statSync(absolute).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Drop nodes whose `source_file` is not a workspace file, plus every link that
+ * touches a dropped node. Graphify's raw index stays untouched; this is a
+ * projection-layer guard so a stale or external stub never becomes a pin.
+ */
+function filterGraphToWorkspace(raw: RawGraphJson, workspacePath: string): RawGraphJson {
+  const nodes = (Array.isArray(raw.nodes) ? raw.nodes : []).filter(
+    (node): node is RawGraphNode => Boolean(node) && typeof node.id === 'string',
+  );
+  const links = (Array.isArray(raw.links) ? raw.links : []).filter(Boolean);
+
+  const fileCache = new Map<string, boolean>();
+  const isProjectable = (node: RawGraphNode): boolean => {
+    const sourceFile = normalizePosixPath(node.source_file ?? '');
+    if (!sourceFile) return false;
+    let projectable = fileCache.get(sourceFile);
+    if (projectable === undefined) {
+      projectable = isWorkspaceFile(workspacePath, sourceFile);
+      fileCache.set(sourceFile, projectable);
+    }
+    return projectable;
+  };
+
+  const keptNodes = nodes.filter(isProjectable);
+  const keptIds = new Set(keptNodes.map((node) => node.id));
+  const keptLinks = links.filter(
+    (link) =>
+      typeof link.source === 'string' &&
+      typeof link.target === 'string' &&
+      keptIds.has(link.source) &&
+      keptIds.has(link.target),
+  );
+
+  if (keptNodes.length === nodes.length && keptLinks.length === links.length) {
+    return raw;
+  }
+  return { ...raw, nodes: keptNodes, links: keptLinks };
+}
+
 function splitPathForBreadboard(filePath: string): {
   railId: string;
   sectionId: string;
@@ -91,9 +156,13 @@ export function communityColor(communityId: number | null): string {
   return COMMUNITY_PALETTE[communityId % COMMUNITY_PALETTE.length] ?? UNCLUSTERED_COLOR;
 }
 
-export function loadAndProjectGraph(graphJsonPath: string, builtAtFallback: string): ProjectedGraph {
+export function loadAndProjectGraph(
+  graphJsonPath: string,
+  builtAtFallback: string,
+  workspacePath: string,
+): ProjectedGraph {
   const raw = JSON.parse(readFileSync(graphJsonPath, 'utf-8')) as RawGraphJson;
-  return projectGraphJson(raw, builtAtFallback);
+  return projectGraphJson(filterGraphToWorkspace(raw, workspacePath), builtAtFallback);
 }
 
 export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): ProjectedGraph {

@@ -242,7 +242,7 @@ export class BreadboardEngine {
       try {
         const stat = statSync(rt.paths.graphJsonPath);
         const builtAt = meta?.lastIndexedAt ?? stat.mtime.toISOString();
-        const projected = loadAndProjectGraph(rt.paths.graphJsonPath, builtAt);
+        const projected = loadAndProjectGraph(rt.paths.graphJsonPath, builtAt, rt.paths.workspacePath);
         if (projected.directed) {
           rt.graph = projected;
           rt.indexedCommit = projected.builtAtCommit ?? meta?.indexedCommit ?? null;
@@ -477,7 +477,7 @@ export class BreadboardEngine {
       }
 
       try {
-        rt.graph = loadAndProjectGraph(rt.paths.graphJsonPath, nowIso);
+        rt.graph = loadAndProjectGraph(rt.paths.graphJsonPath, nowIso, rt.paths.workspacePath);
         rt.status = rt.graph.stats.fileCount > 0 ? 'ready' : 'empty';
       } catch (err) {
         rt.graph = null;
