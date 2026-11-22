@@ -7,7 +7,7 @@ import type {
 import type { BreadboardRpcClient } from './rpc.js';
 import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, StatusBar, TopBar } from './BreadboardChrome.js';
-import { PinContextMenu } from './BreadboardMenu.js';
+import { PinContextMenu, SymbolContextMenu } from './BreadboardMenu.js';
 import { RailCanvas } from './canvas/RailCanvas.js';
 import {
   buildRailViews,
@@ -71,6 +71,13 @@ interface MenuState {
   readonly y: number;
 }
 
+interface SymbolMenuState {
+  readonly symbolId: string;
+  /** Pointer position relative to the Breadboard root. */
+  readonly x: number;
+  readonly y: number;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -85,6 +92,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [rawSelection, setRawSelection] = React.useState<readonly string[]>([]);
   const [rawSymbolSelection, setRawSymbolSelection] = React.useState<readonly string[]>([]);
   const [menu, setMenu] = React.useState<MenuState | null>(null);
+  const [symbolMenu, setSymbolMenu] = React.useState<SymbolMenuState | null>(null);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [rootSize, setRootSize] = React.useState({ width: 0, height: 0 });
 
@@ -173,6 +181,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setRawSelection([]);
     setRawSymbolSelection([]);
     setMenu(null);
+    setSymbolMenu(null);
     setNotice(null);
     resetViewport();
   }, [cwd, resetViewport]);
@@ -284,6 +293,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     if (!pin || !isPinVisible(uiState, pin)) setMenu(null);
   }, [menu, pinsById, uiState]);
 
+  React.useEffect(() => {
+    if (!symbolMenu) return;
+    if (!symbolsById.has(symbolMenu.symbolId) || !visibleSymbolIds.has(symbolMenu.symbolId)) {
+      setSymbolMenu(null);
+    }
+  }, [symbolMenu, symbolsById, visibleSymbolIds]);
+
   const communityLabel = React.useMemo(() => {
     if (!activePin) return 'Unclustered';
     if (activePin.community === null) return 'Unclustered';
@@ -361,6 +377,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
   const expandedCount = React.useMemo(() => expandedNodeCount(railViews), [railViews]);
   const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
+  const symbolMenuEntry = symbolMenu ? symbolsById.get(symbolMenu.symbolId) ?? null : null;
 
   const handlePinPress = React.useCallback(
     (id: string, additive: boolean) => {
@@ -434,6 +451,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       event.preventDefault();
       event.stopPropagation();
       setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
+      setSymbolMenu(null);
       setRawSelection((previous) => {
         const current = previous.filter((entry) => pinsById.has(entry));
         return current.includes(pinId) ? current : [pinId];
@@ -465,6 +483,31 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       setRawSelection([pin.id]);
     },
     [pinsById, updateUiState],
+  );
+
+  const handleSymbolContextMenu = React.useCallback(
+    (symbolId: string, event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const entry = symbolsById.get(symbolId);
+      if (!entry) return;
+      setMenu(null);
+      setRawSelection([]);
+      setRawSymbolSelection((previous) => {
+        const current = previous.filter(
+          (id) => symbolsById.has(id) && visibleSymbolIds.has(id),
+        );
+        if (!current.includes(symbolId)) return [symbolId];
+        return [...current.filter((id) => id !== symbolId), symbolId];
+      });
+      const rect = rootRef.current?.getBoundingClientRect();
+      setSymbolMenu({
+        symbolId,
+        x: event.clientX - (rect?.left ?? 0),
+        y: event.clientY - (rect?.top ?? 0),
+      });
+    },
+    [symbolsById, visibleSymbolIds],
   );
 
   const handleCollapseAll = React.useCallback(() => {
@@ -720,6 +763,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       onPinToggle={handlePinToggle}
                       onPinContextMenu={handlePinContextMenu}
                       onSymbolPress={handleSymbolPress}
+                      onSymbolContextMenu={handleSymbolContextMenu}
                       onReorderRail={handleReorderRail}
                       onReorderPin={handleReorderPin}
                       onSetRailColumns={handleSetRailColumns}
@@ -774,6 +818,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
           onOpenPreview={() => handleOpenPreview(menuPin)}
           onClose={() => setMenu(null)}
+        />
+      ) : null}
+      {symbolMenu && symbolMenuEntry ? (
+        <SymbolContextMenu
+          symbol={symbolMenuEntry.symbol}
+          point={{ x: symbolMenu.x, y: symbolMenu.y }}
+          containerSize={rootSize}
+          onPreview={() => handleOpenPreview(symbolMenuEntry.pin, symbolMenuEntry.symbol)}
+          onClose={() => setSymbolMenu(null)}
         />
       ) : null}
     </div>

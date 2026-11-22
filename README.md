@@ -96,9 +96,10 @@ that the tab renders or that Graphify indexing works.
    symbol to add it. A remote symbol whose row is visible draws symbol-to-symbol;
    if its file is collapsed, its symbol row is capped, or its section/rail is
    folded/hidden, one wire aggregates onto the file pin or `+` anchor with a
-   count. Inferred edges are dashed. Click the file row to return to file-level
-   wires. Use the Active Node Bar **Connections** list to reveal/unfold/expand a
-   dense target file.
+   count. Inferred edges are dashed. Right-click a symbol and choose **Preview**
+   to open its parent file at that symbol's source line. Click the file row to
+   return to file-level wires. Use the Active Node Bar **Connections** list to
+   reveal/unfold/expand a dense target file.
 9. Right-click a pin. The menu appears at the pointer, stays inside the panel,
    disables actions that do not apply, and closes on Escape or an outside click.
    Exercise **Copy filepath**, **Expand**, **Collapse**, and **Preview** (the file

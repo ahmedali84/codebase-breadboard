@@ -25,6 +25,7 @@ function symbol(id: string): BreadboardSymbol {
     community: 0,
     inDegree: 0,
     outDegree: 0,
+    normalizedSize: 0.5,
   };
 }
 

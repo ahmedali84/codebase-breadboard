@@ -389,16 +389,28 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
       communityFileCounts.set(dominantCommunity, (communityFileCounts.get(dominantCommunity) ?? 0) + 1);
     }
 
+    const maxSymbolDegree = declarations.reduce((max, symbol) => {
+      const degree = (symbolInDegree.get(symbol.id) ?? 0) + (symbolOutDegree.get(symbol.id) ?? 0);
+      return Math.max(max, degree);
+    }, 0);
     const symbols: BreadboardSymbol[] = declarations
-      .map((s) => ({
-        id: s.id,
-        label: (s.label ?? s.id).trim(),
-        kind: (s.kind ?? s.file_type ?? 'symbol').trim(),
-        sourceLocation: typeof s.source_location === 'string' && s.source_location.trim() ? s.source_location.trim() : null,
-        community: typeof s.community === 'number' && Number.isFinite(s.community) ? s.community : null,
-        inDegree: symbolInDegree.get(s.id) ?? 0,
-        outDegree: symbolOutDegree.get(s.id) ?? 0,
-      }))
+      .map((s) => {
+        const inDegree = symbolInDegree.get(s.id) ?? 0;
+        const outDegree = symbolOutDegree.get(s.id) ?? 0;
+        return {
+          id: s.id,
+          label: (s.label ?? s.id).trim(),
+          kind: (s.kind ?? s.file_type ?? 'symbol').trim(),
+          sourceLocation:
+            typeof s.source_location === 'string' && s.source_location.trim()
+              ? s.source_location.trim()
+              : null,
+          community: typeof s.community === 'number' && Number.isFinite(s.community) ? s.community : null,
+          inDegree,
+          outDegree,
+          normalizedSize: maxSymbolDegree > 0 ? (inDegree + outDegree) / maxSymbolDegree : 0,
+        };
+      })
       .sort((a, b) => compareStableNames(a.label, b.label));
 
     totalSymbols += symbols.length;

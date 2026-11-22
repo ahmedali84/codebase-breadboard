@@ -37,6 +37,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
 - `Click` empty canvas → deselect all.
 - `Double-click` node → toggle **Expand** (symbols dissolve inline beneath the file row).
 - `Right-click` node → context menu: Copy filepath · Expand · Collapse · Preview.
+- `Right-click` symbol → Preview (opens the parent file at the symbol's source line).
   - *State rule:* Each node’s expansion state is mutually exclusive (`collapsed | expanded`). **Collapse All** resets it. Expanded symbols render inline beneath the file row, which stays selectable and anchored for its wires, and each symbol marker uses the same right-hand pin slot as its file. Only declaration nodes are listed: Graphify’s `rationale` annotations and file-level container nodes are projection-only and stay in the raw graph.
 - **Navigation (spreadsheet conventions):**
   - `Wheel` → scroll vertically

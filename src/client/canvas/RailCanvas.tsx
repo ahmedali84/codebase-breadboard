@@ -37,6 +37,10 @@ export interface RailCanvasProps {
   readonly onPinToggle: (id: string) => void;
   readonly onPinContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly onSymbolPress: (id: string, additive: boolean) => void;
+  readonly onSymbolContextMenu: (
+    id: string,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => void;
   readonly onReorderRail: (fromId: string, toId: string, position: DropPosition) => void;
   readonly onReorderPin: (
     railId: string,
@@ -124,6 +128,7 @@ export function RailCanvas({
   onPinToggle,
   onPinContextMenu,
   onSymbolPress,
+  onSymbolContextMenu,
   onReorderRail,
   onReorderPin,
   onSetRailColumns,
@@ -282,6 +287,7 @@ export function RailCanvas({
         connectedSymbolIds={connectedSymbolIds}
         muteInactiveSymbols={muteInactiveSymbols && !pinMuted}
         onSymbolPress={onSymbolPress}
+        onSymbolContextMenu={onSymbolContextMenu}
         registerSymbol={registerSymbol}
       />
     );

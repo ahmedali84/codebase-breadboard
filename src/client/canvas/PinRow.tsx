@@ -54,6 +54,10 @@ export interface PinRowProps {
   readonly connectedSymbolIds: ReadonlySet<string>;
   readonly muteInactiveSymbols: boolean;
   readonly onSymbolPress: (id: string, additive: boolean) => void;
+  readonly onSymbolContextMenu: (
+    id: string,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => void;
   readonly registerSymbol: (id: string, element: HTMLButtonElement | null) => void;
 }
 
@@ -98,6 +102,7 @@ const PinRow = React.memo(function PinRow({
   connectedSymbolIds,
   muteInactiveSymbols,
   onSymbolPress,
+  onSymbolContextMenu,
   registerSymbol,
 }: PinRowProps) {
   const size = markerSize(pin.normalizedSize);
@@ -178,6 +183,7 @@ const PinRow = React.memo(function PinRow({
           connectedIds={connectedSymbolIds}
           muteInactive={muteInactiveSymbols}
           onPress={onSymbolPress}
+          onContextMenu={onSymbolContextMenu}
           register={registerSymbol}
         />
       ) : null}

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadAndProjectGraph } from '../src/host/projection.js';
+import { loadAndProjectGraph, projectGraphJson } from '../src/host/projection.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -108,6 +108,40 @@ describe('projection workspace filtering', () => {
       ['b1', 'c1', 'calls', 'UNKNOWN'],
     ]);
     expect(graph.stats.symbolEdgeCount).toBe(3);
+  });
+
+  test('normalizes symbol sizes within their own file', () => {
+    const graph = projectGraphJson(
+      {
+        directed: true,
+        nodes: [
+          { id: 'a1', label: 'alpha', source_file: 'src/a.ts' },
+          { id: 'a2', label: 'beta', source_file: 'src/a.ts' },
+          { id: 'a3', label: 'gamma', source_file: 'src/a.ts' },
+          { id: 'b1', label: 'delta', source_file: 'src/b.ts' },
+        ],
+        links: [
+          { source: 'a1', target: 'a2', relation: 'calls' },
+          { source: 'a1', target: 'a3', relation: 'calls' },
+        ],
+      },
+      '2026-01-01T00:00:00.000Z',
+    );
+    const aPin = graph.rails
+      .find((rail) => rail.id === 'src')!
+      .sections.flatMap((section) => section.pins)
+      .find((pin) => pin.filePath === 'src/a.ts')!;
+    const bPin = graph.rails
+      .find((rail) => rail.id === 'src')!
+      .sections.flatMap((section) => section.pins)
+      .find((pin) => pin.filePath === 'src/b.ts')!;
+
+    expect(aPin.symbols.map((symbol) => [symbol.label, symbol.normalizedSize])).toEqual([
+      ['alpha', 1],
+      ['beta', 0.5],
+      ['gamma', 0.5],
+    ]);
+    expect(bPin.symbols[0]!.normalizedSize).toBe(0);
   });
 
   test('groups real files into rails and sections with stable ordering', () => {

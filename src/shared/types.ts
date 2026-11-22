@@ -88,6 +88,8 @@ export interface BreadboardSymbol {
   readonly community: number | null;
   readonly inDegree: number;
   readonly outDegree: number;
+  /** Total degree normalized against the busiest symbol in this file. */
+  readonly normalizedSize: number;
 }
 
 export interface BreadboardPin {

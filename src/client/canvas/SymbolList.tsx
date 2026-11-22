@@ -1,5 +1,6 @@
 import React from 'react';
 import type { BreadboardSymbol } from '../../shared/types.js';
+import { markerSize } from './model.js';
 
 export interface SymbolListProps {
   readonly symbols: readonly BreadboardSymbol[];
@@ -12,6 +13,7 @@ export interface SymbolListProps {
   readonly connectedIds: ReadonlySet<string>;
   readonly muteInactive: boolean;
   readonly onPress: (id: string, additive: boolean) => void;
+  readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly register: (id: string, element: HTMLButtonElement | null) => void;
 }
 
@@ -39,6 +41,7 @@ export function SymbolList({
   connectedIds,
   muteInactive,
   onPress,
+  onContextMenu,
   register,
 }: SymbolListProps) {
   if (symbols.length === 0) return null;
@@ -51,6 +54,7 @@ export function SymbolList({
     >
       {symbols.map((symbol) => {
         const selected = selectedIds.has(symbol.id);
+        const size = markerSize(symbol.normalizedSize);
         const muted = muteInactive && !selected && !connectedIds.has(symbol.id);
         const className = [
           'bb-symbol',
@@ -75,12 +79,20 @@ export function SymbolList({
             onClick={(event) => {
               onPress(symbol.id, event.ctrlKey || event.metaKey);
             }}
+            onContextMenu={(event) => {
+              onContextMenu(symbol.id, event);
+            }}
           >
             <span className="bb-symbol-name">{symbol.label}</span>
             <span className="bb-symbol-slot" data-bb-symbol-slot>
               <span
                 className="bb-symbol-marker"
-                style={{ borderColor: color, backgroundColor: `${color}22` }}
+                style={{
+                  width: size,
+                  height: size,
+                  borderColor: color,
+                  backgroundColor: `${color}22`,
+                }}
                 aria-hidden="true"
               />
             </span>
