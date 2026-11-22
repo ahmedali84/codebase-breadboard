@@ -89,8 +89,9 @@ that the tab renders or that Graphify indexing works.
    again to collapse it.
 7. Select a pin and use the Active Node Bar's **Expand / Collapse** toggle: it
    renders the symbols inline beneath the still-selectable file row (wires stay
-   anchored to its marker) and removes them again. **Collapse All** in the Top Bar
-   clears every expanded pin without clearing the selection.
+   anchored to its marker) and removes them again. Collapsing a symbol's parent
+   selects that parent file. **Collapse All** in the Top Bar clears every expanded
+   pin and, when symbols were selected, selects their parent file(s).
 8. Expand a file and click a symbol row. The symbol becomes selected and its
    incident declaration edges draw at the symbol marker. `Ctrl+Click` another
    symbol to add it. A remote symbol whose row is visible draws symbol-to-symbol;

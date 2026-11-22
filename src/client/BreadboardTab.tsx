@@ -252,6 +252,18 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     () => rawSymbolSelection.filter((id) => symbolsById.has(id) && visibleSymbolIds.has(id)),
     [rawSymbolSelection, symbolsById, visibleSymbolIds],
   );
+  const selectedParentPinIds = React.useMemo(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const id of symbolSelection) {
+      const entry = symbolsById.get(id);
+      if (!entry || seen.has(entry.pin.id)) continue;
+      seen.add(entry.pin.id);
+      ids.push(entry.pin.id);
+    }
+    return ids;
+  }, [symbolSelection, symbolsById]);
+
   const selectionMode: 'files' | 'symbols' = symbolSelection.length > 0 ? 'symbols' : 'files';
   const activeFileId = selection.length > 0 ? selection[selection.length - 1]! : null;
   const activeSymbolId =
@@ -511,8 +523,21 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   );
 
   const handleCollapseAll = React.useCallback(() => {
+    if (selectedParentPinIds.length > 0) {
+      setRawSymbolSelection([]);
+      setRawSelection(selectedParentPinIds);
+    }
     updateUiState((previous) => collapseAllNodes(previous));
-  }, [updateUiState]);
+  }, [selectedParentPinIds, updateUiState]);
+
+  const handleToggleActive = React.useCallback(() => {
+    if (!activePin) return;
+    if (selectionMode === 'symbols' && nodeStateOf(uiState, activePin.id) === 'expanded') {
+      setRawSymbolSelection([]);
+      setRawSelection([activePin.id]);
+    }
+    handleNodeAction(activePin.id, 'toggle');
+  }, [activePin, handleNodeAction, selectionMode, uiState]);
 
   const handleReorderRail = React.useCallback(
     (fromId: string, toId: string, position: DropPosition) => {
@@ -790,7 +815,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           connections={connections}
           canPreview={canPreview}
           onClear={clearSelection}
-          onToggleExpand={() => handleNodeAction(activePin.id, 'toggle')}
+          onToggleExpand={handleToggleActive}
           onOpenPreview={() => handleOpenPreview(activePin, activeSymbol)}
           onConnectionPress={handleConnectionPress}
         />
