@@ -8,28 +8,35 @@ import type {
   WorkspaceIndexStatus,
 } from '../shared/types.js';
 import { BreadboardGlyph } from './BreadboardGlyph.js';
+import { diffStatusLabel, pinTone } from './canvas/diff.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
 import type { BreadboardConnection } from './canvas/symbol-wires.js';
 import { copyToClipboard } from './clipboard.js';
 
 export interface TopBarProps {
   readonly graphName: string;
-  readonly graphKind: GraphKind;
+  readonly view: GraphKind;
   readonly status: WorkspaceIndexStatus;
   readonly isIndexing: boolean;
   readonly refreshDisabled: boolean;
+  readonly diffDisabled: boolean;
+  readonly diffDisabledReason: string;
   readonly expandedCount: number;
+  readonly onSelectView: (view: GraphKind) => void;
   readonly onRefresh: () => void;
   readonly onCollapseAll: () => void;
 }
 
 export function TopBar({
   graphName,
-  graphKind,
+  view,
   status,
   isIndexing,
   refreshDisabled,
+  diffDisabled,
+  diffDisabledReason,
   expandedCount,
+  onSelectView,
   onRefresh,
   onCollapseAll,
 }: TopBarProps) {
@@ -53,10 +60,29 @@ export function TopBar({
     <div className="bb-topbar">
       <div className="bb-topbar-left">
         <BreadboardGlyph size={16} />
-        <span className="bb-title" title={`${graphName} ${graphKind === 'diff' ? 'Diff' : 'Map'} graph`}>
+        <span className="bb-title" title={`${graphName} ${view === 'diff' ? 'Diff' : 'Map'} graph`}>
           {graphName}
         </span>
-        <span className="bb-badge">{graphKind === 'diff' ? 'Diff' : 'Map'}</span>
+        <div className="bb-viewswitch" role="group" aria-label="Graph view">
+          <button
+            type="button"
+            className={`bb-viewswitch-btn${view === 'map' ? ' bb-viewswitch-active' : ''}`}
+            aria-pressed={view === 'map'}
+            onClick={() => onSelectView('map')}
+          >
+            Map
+          </button>
+          <button
+            type="button"
+            className={`bb-viewswitch-btn${view === 'diff' ? ' bb-viewswitch-active' : ''}`}
+            aria-pressed={view === 'diff'}
+            disabled={diffDisabled}
+            title={diffDisabled ? diffDisabledReason : 'Overlay Git statuses on the graph'}
+            onClick={() => onSelectView('diff')}
+          >
+            Diff
+          </button>
+        </div>
         {syncBadge}
       </div>
       <div className="bb-topbar-actions">
@@ -169,6 +195,7 @@ export function ActiveNodeBar({
 
   const copyTitle = copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy failed' : 'Copy path';
   const degreeSource = symbol ?? pin;
+  const tone = pinTone(pin);
 
   return (
     <div
@@ -180,9 +207,10 @@ export function ActiveNodeBar({
         <span
           className="bb-active-marker"
           style={{
-            borderColor: pin.communityColor,
-            borderStyle: pin.isOrphan ? 'dashed' : 'solid',
-            backgroundColor: pin.isOrphan ? 'transparent' : `${pin.communityColor}33`,
+            borderColor: tone.color,
+            borderStyle: tone.dashed ? 'dashed' : 'solid',
+            backgroundColor: tone.filled ? `${tone.color}33` : 'transparent',
+            opacity: tone.dimmed ? 0.55 : undefined,
           }}
           aria-hidden="true"
         />
@@ -194,7 +222,13 @@ export function ActiveNodeBar({
         </span>
         {symbol ? <span className="bb-badge">{symbol.kind}</span> : null}
         {selectionCount > 1 ? <span className="bb-badge">{selectionCount} selected</span> : null}
-        {pin.isOrphan ? <span className="bb-badge">orphan</span> : null}
+        {pin.diffStatus !== undefined ? (
+          <span className={`bb-badge bb-diff-badge bb-diff-badge-${pin.diffStatus}`}>
+            {diffStatusLabel(pin.diffStatus)}
+          </span>
+        ) : pin.isOrphan ? (
+          <span className="bb-badge">orphan</span>
+        ) : null}
         <span className="bb-active-actions">
           <button
             type="button"
@@ -227,10 +261,12 @@ export function ActiveNodeBar({
             {pin.fileName}
           </span>
         ) : null}
-        <span className="bb-community">
-          <span className="bb-dot" style={{ background: pin.communityColor }} />
-          {communityLabel}
-        </span>
+        {pin.diffStatus === undefined ? (
+          <span className="bb-community">
+            <span className="bb-dot" style={{ background: pin.communityColor }} />
+            {communityLabel}
+          </span>
+        ) : null}
         <span>{pin.symbolCount} symbols</span>
         {nodeState === 'expanded' ? <span className="bb-badge">Expanded</span> : null}
         <span className="bb-degree bb-degree-out" title="Outgoing wires are cyan">
@@ -239,7 +275,7 @@ export function ActiveNodeBar({
         <span className="bb-degree bb-degree-in" title="Incoming wires are amber">
           {degreeSource.inDegree} in
         </span>
-        {pin.isOrphan ? <span>no wires</span> : null}
+        {pin.diffStatus === undefined && pin.isOrphan ? <span>no wires</span> : null}
         {wireCount > 0 ? (
           <span className="bb-wire-count">
             {wireCount} wires
@@ -247,6 +283,14 @@ export function ActiveNodeBar({
           </span>
         ) : null}
       </div>
+      {symbol && pin.diffStatus === 'modified' ? (
+        <div
+          className="bb-diff-note"
+          title="Git status is tracked per file; Breadboard has no per-symbol line map to attribute individual hunks."
+        >
+          File modified; symbol-level changes are not tracked.
+        </div>
+      ) : null}
       <div className="bb-actionrow">
         <button
           type="button"
@@ -264,9 +308,11 @@ export function ActiveNodeBar({
           disabled={!canPreview}
           onClick={onOpenPreview}
           title={
-            symbol?.sourceLocation
-              ? `Open this file in a DSH preview tab at ${symbol.sourceLocation}`
-              : 'Open this file in a DSH preview tab'
+            !canPreview && pin.diffStatus === 'deleted'
+              ? 'Deleted files cannot be previewed'
+              : symbol?.sourceLocation
+                ? `Open this file in a DSH preview tab at ${symbol.sourceLocation}`
+                : 'Open this file in a DSH preview tab'
           }
         >
           Preview
@@ -359,6 +405,21 @@ function statsTitle(state: WorkspaceGraphResponse | null): string {
       `${stats.edgeCount} directed wires · ${stats.orphanCount} orphans · ${stats.railCount} rails · ${stats.communityCount} communities`,
     );
   }
+  if (state.diff) {
+    lines.push(`Diff: ${state.diff.rangeLabel}`);
+    if (state.diff.status === 'ready') {
+      lines.push(
+        `+${state.diff.counts.added} ~${state.diff.counts.modified} -${state.diff.counts.deleted} · ${state.diff.counts.unchanged} unchanged`,
+      );
+      if (state.diff.truncated) lines.push(`Truncated to the first changed files (large diff).`);
+      if (state.diff.baseCommit) lines.push(`Base commit: ${state.diff.baseCommit}`);
+      if (state.diff.targetCommit) lines.push(`Target commit: ${state.diff.targetCommit}`);
+    } else if (state.diff.status === 'error') {
+      lines.push(`Diff error: ${state.diff.error ?? 'unknown error'}`);
+    } else {
+      lines.push(`Diff unavailable: ${state.diff.error ?? 'not a Git repository'}`);
+    }
+  }
   if (state.lastIndexedAt) lines.push(`Last indexed: ${state.lastIndexedAt}`);
   if (state.durationMs !== null) lines.push(`Index duration: ${state.durationMs}ms`);
   if (state.environment.graphifyVersion) lines.push(`Graphify: ${state.environment.graphifyVersion}`);
@@ -380,6 +441,8 @@ export function StatusBar({
   const hasGraph = stats !== null;
   const status = state?.status;
   const tone = syncTone(status);
+  const diff = state?.graphKind === 'diff' ? state.diff : null;
+  const diffReady = diff?.status === 'ready';
 
   return (
     <div className="bb-statusbar">
@@ -388,7 +451,23 @@ export function StatusBar({
           <span className="bb-sync-dot" />
           {syncLabel(status)}
         </span>
-        {stats ? (
+        {diffReady && diff ? (
+          <>
+            <span
+              className="bb-diffstats"
+              aria-label={`${diff.counts.added} added, ${diff.counts.modified} modified, ${diff.counts.deleted} deleted`}
+            >
+              <span className="bb-diffstat bb-diffstat-added">+{diff.counts.added}</span>
+              <span className="bb-diffstat bb-diffstat-modified">~{diff.counts.modified}</span>
+              <span className="bb-diffstat bb-diffstat-deleted">-{diff.counts.deleted}</span>
+            </span>
+            <span className="bb-diffrange" title={diff.rangeLabel}>
+              {diff.rangeLabel}
+            </span>
+          </>
+        ) : diff ? (
+          <span>{diff.status === 'error' ? 'Diff failed' : 'Diff unavailable'}</span>
+        ) : stats ? (
           <>
             <span>
               {stats.fileCount} files · {stats.symbolCount} symbols

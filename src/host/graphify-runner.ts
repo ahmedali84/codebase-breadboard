@@ -3,12 +3,23 @@ import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import type {
-  EnvironmentDiagnostics,
-  ProjectedGraph,
-  WorkspaceGraphResponse,
-  WorkspaceIndexStatus,
+import {
+  emptyDiffCounts,
+  type BreadboardDiffCounts,
+  type BreadboardDiffInfo,
+  type EnvironmentDiagnostics,
+  type GraphKind,
+  type ProjectedGraph,
+  type WorkspaceGraphResponse,
+  type WorkspaceIndexStatus,
 } from '../shared/types.js';
+import { applyDiffOverlay } from './diff-overlay.js';
+import {
+  computeGitDiff,
+  diffRangeLabel,
+  normalizeDiffRequest,
+  type GitDiffEntry,
+} from './git-diff.js';
 import { loadAndProjectGraph } from './projection.js';
 import {
   canonicalWorkspacePath,
@@ -41,6 +52,22 @@ interface WorkspaceRuntime {
   watchers: FSWatcher[];
   watchedRefPath: string | null;
   debounceTimer: ReturnType<typeof setTimeout> | null;
+}
+
+export interface WorkspaceViewOptions {
+  readonly autoIndex?: boolean;
+  readonly wait?: boolean;
+  readonly graphKind?: GraphKind;
+  readonly diffBase?: string;
+  readonly diffTarget?: string | null;
+}
+
+interface GraphView {
+  readonly graphKind: GraphKind;
+  readonly graphId: string;
+  readonly graphName: string;
+  readonly graph: ProjectedGraph | null;
+  readonly diff: BreadboardDiffInfo | null;
 }
 
 interface IndexerStdoutResult {
@@ -178,6 +205,18 @@ function findIgnoreFile(workspacePath: string): string | null {
     if (existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+function countsFromEntries(entries: readonly GitDiffEntry[]): BreadboardDiffCounts {
+  let added = 0;
+  let modified = 0;
+  let deleted = 0;
+  for (const entry of entries) {
+    if (entry.status === 'added') added += 1;
+    else if (entry.status === 'modified') modified += 1;
+    else if (entry.status === 'deleted') deleted += 1;
+  }
+  return { added, modified, deleted, unchanged: 0 };
 }
 
 export class BreadboardEngine {
@@ -493,7 +532,7 @@ export class BreadboardEngine {
 
   async getWorkspaceState(
     workspacePath: string,
-    options: { autoIndex?: boolean; wait?: boolean } = {},
+    options: WorkspaceViewOptions = {},
   ): Promise<WorkspaceGraphResponse> {
     const rt = this.getOrCreateRuntime(workspacePath);
     const [env, git] = await Promise.all([
@@ -519,12 +558,13 @@ export class BreadboardEngine {
       await rt.activeRun;
     }
 
-    return this.snapshot(rt, env, git);
+    const view = await this.buildView(rt, env, git, options);
+    return this.snapshot(rt, env, git, view);
   }
 
   async refreshWorkspace(
     workspacePath: string,
-    options: { wait?: boolean } = {},
+    options: WorkspaceViewOptions = {},
   ): Promise<WorkspaceGraphResponse> {
     const rt = this.getOrCreateRuntime(workspacePath);
     const [env, git] = await Promise.all([
@@ -537,20 +577,154 @@ export class BreadboardEngine {
     if (options.wait) {
       await run;
     }
-    return this.snapshot(rt, env, git);
+    const view = await this.buildView(rt, env, git, options);
+    return this.snapshot(rt, env, git, view);
+  }
+
+  /**
+   * Resolve the requested graph view.
+   *
+   * Map is the cached AST projection. Diff recomputes the Git comparison on
+   * every request and layers it over that same projection, so a refreshed
+   * index or a new range is reflected without any extra cache invalidation.
+   */
+  private async buildView(
+    rt: WorkspaceRuntime,
+    env: EnvironmentDiagnostics,
+    git: GitInfo,
+    options: WorkspaceViewOptions,
+  ): Promise<GraphView> {
+    if (options.graphKind !== 'diff') {
+      return {
+        graphKind: 'map',
+        graphId: 'standard',
+        graphName: 'Standard',
+        graph: rt.graph,
+        diff: null,
+      };
+    }
+
+    const rawBase =
+      typeof options.diffBase === 'string' && options.diffBase.trim()
+        ? options.diffBase.trim()
+        : 'HEAD';
+    const rawTarget =
+      typeof options.diffTarget === 'string' && options.diffTarget.trim()
+        ? options.diffTarget.trim()
+        : null;
+    const rangeLabel = diffRangeLabel(rawBase, rawTarget);
+
+    const emptyInfo = (
+      status: BreadboardDiffInfo['status'],
+      error: string | null,
+    ): BreadboardDiffInfo => ({
+      status,
+      mode: rawTarget ? 'range' : 'worktree',
+      base: rawBase,
+      target: rawTarget,
+      rangeLabel,
+      baseCommit: null,
+      targetCommit: null,
+      counts: emptyDiffCounts(),
+      truncated: false,
+      error,
+    });
+
+    if (!git.isGitRepo) {
+      return {
+        graphKind: 'diff',
+        graphId: 'diff',
+        graphName: 'Standard',
+        graph: null,
+        diff: emptyInfo(
+          'unavailable',
+          env.gitAvailable
+            ? 'Diff graphs require a Git repository.'
+            : 'Git is not installed or available on PATH.',
+        ),
+      };
+    }
+
+    const normalized = normalizeDiffRequest(options.diffBase, options.diffTarget);
+    if ('error' in normalized) {
+      return {
+        graphKind: 'diff',
+        graphId: 'diff',
+        graphName: 'Standard',
+        graph: null,
+        diff: emptyInfo('error', normalized.error),
+      };
+    }
+
+    const request = normalized.request;
+    const result = await computeGitDiff(rt.paths.workspacePath, request);
+    const baseInfo = {
+      mode: request.target === null ? ('worktree' as const) : ('range' as const),
+      base: request.base,
+      target: request.target,
+      rangeLabel: diffRangeLabel(request.base, request.target),
+      baseCommit: result.baseCommit,
+      targetCommit: result.targetCommit,
+      truncated: result.truncated,
+    };
+
+    if (result.status === 'error') {
+      return {
+        graphKind: 'diff',
+        graphId: 'diff',
+        graphName: 'Standard',
+        graph: null,
+        diff: {
+          ...baseInfo,
+          status: 'error',
+          counts: emptyDiffCounts(),
+          error: result.error ?? 'Git could not compute this comparison.',
+        },
+      };
+    }
+
+    if (!rt.graph) {
+      return {
+        graphKind: 'diff',
+        graphId: 'diff',
+        graphName: 'Standard',
+        graph: null,
+        diff: {
+          ...baseInfo,
+          status: 'ready',
+          counts: countsFromEntries(result.entries),
+          error: null,
+        },
+      };
+    }
+
+    const overlay = applyDiffOverlay(rt.graph, result.entries);
+    return {
+      graphKind: 'diff',
+      graphId: 'diff',
+      graphName: 'Standard',
+      graph: overlay.graph,
+      diff: {
+        ...baseInfo,
+        status: 'ready',
+        counts: overlay.counts,
+        error: null,
+      },
+    };
   }
 
   private snapshot(
     rt: WorkspaceRuntime,
     env: EnvironmentDiagnostics,
     git: GitInfo,
+    view: GraphView,
   ): WorkspaceGraphResponse {
     const stale = Boolean(git.headCommit && rt.indexedCommit && git.headCommit !== rt.indexedCommit);
     return {
       workspacePath: rt.paths.workspacePath,
-      graphId: 'standard',
-      graphName: 'Standard',
-      graphKind: 'map',
+      graphId: view.graphId,
+      graphName: view.graphName,
+      graphKind: view.graphKind,
       status: rt.status,
       progress: rt.progress,
       error: rt.error,
@@ -561,7 +735,8 @@ export class BreadboardEngine {
       lastIndexedAt: rt.lastIndexedAt,
       durationMs: rt.durationMs,
       environment: env,
-      graph: rt.graph,
+      graph: view.graph,
+      diff: view.diff,
     };
   }
 

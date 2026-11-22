@@ -78,7 +78,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
    - SVG directed Bézier jumper wires (binary in/out colors + solid target dot) on selection (`Click` / `Ctrl+Click` / canvas deselect).
    - Spreadsheet scroll (`Wheel` / `Shift+Wheel`), `Ctrl+Wheel` zoom + status bar zoom controls, Top Bar, Active Node Bar, and Status Bar.
-3. **Phase 3 — Canvas Interaction, Persistence & Layout** *(Current)*
+3. **Phase 3 — Canvas Interaction, Persistence & Layout** *(Done)*
    - **3A (done):** Node **Expand** (inline symbols beneath the file row, with symbol markers continuing the file pin's right-hand slot), double-click toggle, right-click context menu, **Collapse All**; Active Node Bar actions for Expand / Collapse, copy filepath and DSH preview tab.
    - **3B (done):** Drag-and-drop rail/pin reordering (pins only inside their own path-derived section) and per-graph persisted visual state (`railOrder`, `pinOrder`, `nodeStates`) in `<plugin-data>/<workspace-key>/ui-state.json`. The host owns a versioned envelope with atomic temp-file+rename writes, defensive sanitization, corrupt/future-version fallback and `getUiState`/`saveUiState` RPC; the client loads once per workspace+graph, serializes saves, and replays mutations made before load onto the saved state.
    - **3C (done):** Rail layout and visibility.
@@ -93,9 +93,11 @@ Instead of circular force-directed hairballs that waste vertical space and force
      - The Active Node Bar shows the active symbol's name, kind, parent file and symbol degrees, retains file actions, and adds a compact **Connections** list for dense files grouped by remote file with relation counts; clicking a row reveals, unfolds, expands and selects the target file. This is the escape hatch when wires would become a hairball.
      - Project only workspace declaration-to-declaration dependency edges (`calls`, `uses`, `references`, `inherits`, `indirect_call`); exclude `contains`, `method`, `rationale_for`, and file import relations. `EXTRACTED`/`INFERRED` confidence is preserved.
      - Symbol-level wire routing uses symbol-row anchors, a selection kind, endpoint aggregation, and cap/overflow handling. Data volume is manageable; lazy per-file edge loading remains an option if payloads grow.
-4. **Phase 4 — Diff Graphs**
-   - Git diff overlay (`HEAD → working tree` & `base..target`), `A`/`M`/`D`/unchanged color scheme, AST refresh for post-index commits, diff stats in status bar, non-git workspace guard.
-5. **Phase 5 — Multi-Graph Manager + LLM Custom Graphs**
+4. **Phase 4 — Diff Graphs** *(Done)*
+   - **4A (done):** Host Git comparison engine. Resolved-SHA `git diff --name-status -z --no-renames --relative` over `HEAD → working tree` or `base..target`, plus untracked additions, an unborn-HEAD fallback, workspace-relative paths when the workspace is a repo subdirectory, rename-as-delete+add, structured errors, and a 2,000-file cap. Commands run through `execFile` with no shell and never modify the repository.
+   - **4B (done):** Diff projection overlay. Every pin gets `added | modified | deleted | unchanged`; changed paths missing from the AST index (deleted files, docs/configs, files added after the last index) become symbol-less pins. Rail/section ordering stays deterministic and stats are recomputed. Diff layout persists separately under graph id `diff`; `ui-state` stays version 2.
+   - **4C (done):** UI: Map/Diff switch, `Working tree` / `Last commit` / `Custom range…` controls, `A` green / `M` red / `D` hollow dashed red / unchanged muted grey file pins, `+A ~M -D` plus range in the status bar, Active Node Bar status badge, deleted-file Preview guard, truncation warning, and non-git/invalid-revision guards. Symbol rows stay neutral in Diff view (Git status is file-level; no hunk-to-symbol map), and selecting a symbol in a modified file shows that caveat explicitly. Post-commit refresh reuses the existing HEAD watcher and stale auto-index; each state request recomputes the comparison. Overlays always reflect the current AST index, not a historical checkout; live working-tree auto-refresh remains Phase 6.
+5. **Phase 5 — Multi-Graph Manager + LLM Custom Graphs** *(Next)*
    - Main Panel (`sidebar.panellist`) with unified graph list, duplicate/edit/delete, active graph sync with side view.
    - Graph Recipe engine (custom scopes, rail axes, category classifications, Graphify params) + Host LLM tools + optional semantic doc enrichment.
 6. **Phase 6 — Polish**

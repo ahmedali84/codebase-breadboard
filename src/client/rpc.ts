@@ -2,6 +2,7 @@ import {
   BREADBOARD_API_PATH,
   type BreadboardGraphUiState,
   type EnvironmentDiagnostics,
+  type GraphKind,
   type GraphUiStateResponse,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
@@ -21,6 +22,12 @@ function resolveApiUrl(): string {
     return new URL(rel, document.baseURI).toString();
   }
   return BREADBOARD_API_PATH;
+}
+
+export interface GraphViewOptions {
+  readonly graphKind?: GraphKind;
+  readonly diffBase?: string;
+  readonly diffTarget?: string | null;
 }
 
 export class BreadboardRpcClient {
@@ -49,24 +56,37 @@ export class BreadboardRpcClient {
 
   getWorkspaceState(
     workspacePath: string,
-    options: { autoIndex?: boolean; wait?: boolean } = {},
+    options: { autoIndex?: boolean; wait?: boolean } & GraphViewOptions = {},
     signal?: AbortSignal,
   ): Promise<WorkspaceGraphResponse> {
     return this.invoke<WorkspaceGraphResponse>(
       'getWorkspaceState',
-      { workspacePath, autoIndex: options.autoIndex ?? true, wait: options.wait ?? false },
+      {
+        workspacePath,
+        autoIndex: options.autoIndex ?? true,
+        wait: options.wait ?? false,
+        graphKind: options.graphKind ?? 'map',
+        diffBase: options.diffBase,
+        diffTarget: options.diffTarget ?? null,
+      },
       signal,
     );
   }
 
   refreshWorkspace(
     workspacePath: string,
-    options: { wait?: boolean } = {},
+    options: { wait?: boolean } & GraphViewOptions = {},
     signal?: AbortSignal,
   ): Promise<WorkspaceGraphResponse> {
     return this.invoke<WorkspaceGraphResponse>(
       'refresh',
-      { workspacePath, wait: options.wait ?? false },
+      {
+        workspacePath,
+        wait: options.wait ?? false,
+        graphKind: options.graphKind ?? 'map',
+        diffBase: options.diffBase,
+        diffTarget: options.diffTarget ?? null,
+      },
       signal,
     );
   }

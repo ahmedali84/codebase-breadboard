@@ -9,6 +9,7 @@ export interface PinContextMenuProps {
   /** Pointer position relative to the Breadboard root. */
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
+  readonly canPreview: boolean;
   readonly onCopyPath: () => void;
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
@@ -31,6 +32,7 @@ export function PinContextMenu({
   nodeState,
   point,
   containerSize,
+  canPreview,
   onCopyPath,
   onExpand,
   onCollapse,
@@ -130,7 +132,14 @@ export function PinContextMenu({
         Collapse
       </button>
       <div className="bb-menu-sep" role="separator" />
-      <button type="button" role="menuitem" className="bb-menu-item" onClick={run(onOpenPreview)}>
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        disabled={!canPreview}
+        title={canPreview ? undefined : 'Preview is unavailable for this file'}
+        onClick={run(onOpenPreview)}
+      >
         Preview
       </button>
     </div>

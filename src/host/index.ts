@@ -22,6 +22,9 @@ interface RpcPayload {
   readonly wait?: boolean;
   readonly force?: boolean;
   readonly filePath?: string;
+  readonly graphKind?: string;
+  readonly diffBase?: string | null;
+  readonly diffTarget?: string | null;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -128,12 +131,62 @@ export function apply(ctx: any): void {
             return invalidWorkspaceResponse(workspacePath);
           }
 
+          if (payload.graphKind !== undefined && payload.graphKind !== 'map' && payload.graphKind !== 'diff') {
+            return Response.json(
+              {
+                ok: false,
+                error: {
+                  code: 'invalid_graph_kind',
+                  message: 'graphKind must be "map" or "diff"',
+                },
+              },
+              { status: 400 },
+            );
+          }
+          if (
+            payload.diffBase !== undefined &&
+            payload.diffBase !== null &&
+            typeof payload.diffBase !== 'string'
+          ) {
+            return Response.json(
+              {
+                ok: false,
+                error: { code: 'invalid_diff_range', message: 'diffBase must be a string' },
+              },
+              { status: 400 },
+            );
+          }
+          if (
+            payload.diffTarget !== undefined &&
+            payload.diffTarget !== null &&
+            typeof payload.diffTarget !== 'string'
+          ) {
+            return Response.json(
+              {
+                ok: false,
+                error: { code: 'invalid_diff_range', message: 'diffTarget must be a string' },
+              },
+              { status: 400 },
+            );
+          }
+
+          const graphKind = payload.graphKind === 'diff' ? 'diff' : 'map';
+          const viewOptions = {
+            graphKind,
+            diffBase: typeof payload.diffBase === 'string' ? payload.diffBase : undefined,
+            diffTarget: typeof payload.diffTarget === 'string' ? payload.diffTarget : null,
+          } as const;
+
           const value =
             endpoint === 'refresh'
-              ? await engine.refreshWorkspace(workspacePath, { wait: Boolean(payload.wait) })
+              ? await engine.refreshWorkspace(workspacePath, {
+                  wait: Boolean(payload.wait),
+                  ...viewOptions,
+                })
               : await engine.getWorkspaceState(workspacePath, {
                   autoIndex: payload.autoIndex !== false,
                   wait: Boolean(payload.wait),
+                  ...viewOptions,
                 });
 
           return Response.json({ ok: true, value });

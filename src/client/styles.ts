@@ -75,12 +75,133 @@ export const BREADBOARD_STYLES = `
 .bb-badge-warn { color: var(--dsw-alias-state-warn-primary); }
 .bb-badge-err { color: var(--dsw-alias-state-error-primary); }
 
+/* Map / Diff view switch (replaces the old static kind badge) */
+.bb-viewswitch {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  flex: 0 0 auto;
+}
+
+.bb-viewswitch-btn {
+  padding: 0 7px;
+  height: 17px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 17px;
+  cursor: pointer;
+}
+
+.bb-viewswitch-btn:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+}
+
+.bb-viewswitch-btn.bb-viewswitch-active {
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+
+.bb-viewswitch-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .bb-topbar-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
 }
+
+/* Diff comparison bar */
+.bb-diffbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-base);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.bb-diffbar-label {
+  color: var(--dsw-alias-label-tertiary);
+  font-weight: 500;
+  flex: 0 0 auto;
+}
+
+.bb-diffrange-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.bb-diffbar-sep {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.bb-select,
+.bb-input {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.bb-select {
+  max-width: 132px;
+  cursor: pointer;
+}
+
+.bb-input {
+  width: 96px;
+  min-width: 0;
+  user-select: text;
+}
+
+.bb-select:focus-visible,
+.bb-input:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -1px;
+}
+
+/* Diff stats and status badges */
+.bb-diffstats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.bb-diffstat-added { color: var(--dsw-alias-state-success-primary); }
+.bb-diffstat-modified,
+.bb-diffstat-deleted { color: var(--dsw-alias-state-error-primary); }
+
+.bb-diffrange {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.bb-diff-badge-added { color: var(--dsw-alias-state-success-primary); }
+.bb-diff-badge-modified,
+.bb-diff-badge-deleted { color: var(--dsw-alias-state-error-primary); }
+.bb-diff-badge-unchanged { color: var(--dsw-alias-label-tertiary); }
 
 /* Buttons */
 .bb-btn {
@@ -659,6 +780,15 @@ export const BREADBOARD_STYLES = `
   color: var(--dsw-alias-label-tertiary);
 }
 
+.bb-pin[data-bb-diff="unchanged"] .bb-pin-label {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.bb-pin[data-bb-diff="deleted"] .bb-pin-label {
+  color: var(--dsw-alias-label-tertiary);
+  text-decoration: line-through;
+}
+
 .bb-pin-slot {
   flex: 0 0 24px;
   width: 24px;
@@ -946,6 +1076,13 @@ export const BREADBOARD_STYLES = `
   font-size: 10.5px;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* File-level diff caveat under a selected symbol in a modified file. */
+.bb-diff-note {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .bb-community {

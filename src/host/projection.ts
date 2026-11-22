@@ -76,7 +76,7 @@ function normalizeConfidence(value: unknown): BreadboardConfidence {
   return normalized === 'EXTRACTED' || normalized === 'INFERRED' ? normalized : 'UNKNOWN';
 }
 
-function normalizePosixPath(raw: string): string {
+export function normalizePosixPath(raw: string): string {
   return raw
     .trim()
     .replace(/\\/g, '/')
@@ -193,7 +193,7 @@ function filterGraphToWorkspace(raw: RawGraphJson, workspacePath: string): RawGr
   return { ...raw, nodes: keptNodes, links: keptLinks };
 }
 
-function splitPathForBreadboard(filePath: string): {
+export function splitPathForBreadboard(filePath: string): {
   railId: string;
   sectionId: string;
   fileName: string;
@@ -213,7 +213,7 @@ function splitPathForBreadboard(filePath: string): {
   return { railId, sectionId, fileName };
 }
 
-function compareStableNames(a: string, b: string): number {
+export function compareStableNames(a: string, b: string): number {
   if (a === '(root)' && b !== '(root)') return -1;
   if (b === '(root)' && a !== '(root)') return 1;
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });

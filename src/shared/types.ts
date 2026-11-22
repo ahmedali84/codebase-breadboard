@@ -8,6 +8,40 @@ export type WorkspaceIndexStatus =
 
 export type GraphKind = 'map' | 'diff';
 
+/** Git status of one file inside a Diff graph. */
+export type BreadboardDiffStatus = 'added' | 'modified' | 'deleted' | 'unchanged';
+
+/** Whether a Diff graph compares a revision against the working tree or another revision. */
+export type BreadboardDiffMode = 'worktree' | 'range';
+
+export interface BreadboardDiffCounts {
+  readonly added: number;
+  readonly modified: number;
+  readonly deleted: number;
+  readonly unchanged: number;
+}
+
+export interface BreadboardDiffInfo {
+  readonly status: 'ready' | 'unavailable' | 'error';
+  readonly mode: BreadboardDiffMode;
+  /** User-supplied base revision; `HEAD` by default. */
+  readonly base: string;
+  /** User-supplied target revision; null means the working tree. */
+  readonly target: string | null;
+  /** Compact label such as `HEAD → working tree` or `main..feature`. */
+  readonly rangeLabel: string;
+  readonly baseCommit: string | null;
+  readonly targetCommit: string | null;
+  readonly counts: BreadboardDiffCounts;
+  /** True when the change list exceeded the per-diff cap. */
+  readonly truncated: boolean;
+  readonly error: string | null;
+}
+
+export function emptyDiffCounts(): BreadboardDiffCounts {
+  return { added: 0, modified: 0, deleted: 0, unchanged: 0 };
+}
+
 export interface EnvironmentDiagnostics {
   readonly pythonPath: string | null;
   readonly graphifyAvailable: boolean;
@@ -107,6 +141,8 @@ export interface BreadboardPin {
   readonly totalDegree: number;
   readonly normalizedSize: number;
   readonly isOrphan: boolean;
+  /** Set only by a Diff graph overlay; Map pins leave this undefined. */
+  readonly diffStatus?: BreadboardDiffStatus;
 }
 
 export interface BreadboardSection {
@@ -190,6 +226,8 @@ export interface WorkspaceGraphResponse {
   readonly durationMs: number | null;
   readonly environment: EnvironmentDiagnostics;
   readonly graph: ProjectedGraph | null;
+  /** Present only for Diff graphs; null for Map graphs. */
+  readonly diff: BreadboardDiffInfo | null;
 }
 
 export const BREADBOARD_API_PATH = '/api/breadboard';

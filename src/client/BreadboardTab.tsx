@@ -2,12 +2,14 @@ import React from 'react';
 import type {
   BreadboardPin,
   BreadboardSymbol,
+  GraphKind,
   WorkspaceGraphResponse,
 } from '../shared/types.js';
 import type { BreadboardRpcClient } from './rpc.js';
 import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, StatusBar, TopBar } from './BreadboardChrome.js';
 import { PinContextMenu, SymbolContextMenu } from './BreadboardMenu.js';
+import { DiffBar, type DiffPreset } from './DiffBar.js';
 import { RailCanvas } from './canvas/RailCanvas.js';
 import {
   buildRailViews,
@@ -95,8 +97,19 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [symbolMenu, setSymbolMenu] = React.useState<SymbolMenuState | null>(null);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [rootSize, setRootSize] = React.useState({ width: 0, height: 0 });
+  const [view, setView] = React.useState<GraphKind>('map');
+  const [diffPreset, setDiffPreset] = React.useState<DiffPreset>('worktree');
+  const [diffBase, setDiffBase] = React.useState('HEAD');
+  const [diffTarget, setDiffTarget] = React.useState<string | null>(null);
+  const [baseDraft, setBaseDraft] = React.useState('HEAD');
+  const [targetDraft, setTargetDraft] = React.useState('');
 
-  const graph = state?.graph ?? null;
+  // A response that belongs to the previous view stays out of the canvas while
+  // the new request is in flight; it still supplies workspace/Git facts for the
+  // chrome so the Map/Diff switch does not flicker.
+  const viewState = state && state.graphKind === view ? state : null;
+  const diffInfo = viewState?.diff ?? null;
+  const graph = viewState?.graph ?? null;
   const viewport = useCanvasViewport(Boolean(graph));
   const resetViewport = viewport.reset;
   const cwdRef = React.useRef<string | undefined>(cwd);
@@ -119,7 +132,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setNotice({ text, tone });
   }, []);
 
-  const graphId = state?.graphId ?? null;
+  const graphId = viewState?.graphId ?? null;
   const { state: uiState, update: updateUiState } = useGraphUiState({
     rpc,
     workspacePath: cwd,
@@ -142,7 +155,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       if (!cwd) return;
       try {
         setRpcError(null);
-        const next = await rpc.getWorkspaceState(cwd, { autoIndex, wait: false }, signal);
+        const next = await rpc.getWorkspaceState(
+          cwd,
+          { autoIndex, wait: false, graphKind: view, diffBase, diffTarget },
+          signal,
+        );
         if (!signal?.aborted && cwdRef.current === cwd) setState(next);
       } catch (err) {
         if (!signal?.aborted && cwdRef.current === cwd) {
@@ -150,7 +167,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         }
       }
     },
-    [cwd, rpc],
+    [cwd, rpc, view, diffBase, diffTarget],
   );
 
   const handleRefresh = React.useCallback(async () => {
@@ -158,14 +175,19 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setLoading(true);
     setRpcError(null);
     try {
-      const next = await rpc.refreshWorkspace(cwd, { wait: false });
+      const next = await rpc.refreshWorkspace(cwd, {
+        wait: false,
+        graphKind: view,
+        diffBase,
+        diffTarget,
+      });
       if (cwdRef.current === cwd) setState(next);
     } catch (err) {
       if (cwdRef.current === cwd) setRpcError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [cwd, rpc]);
+  }, [cwd, rpc, view, diffBase, diffTarget]);
 
   // DSH right-sidebar refresh shortcut
   React.useEffect(() => {
@@ -183,10 +205,17 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setMenu(null);
     setSymbolMenu(null);
     setNotice(null);
+    setView('map');
+    setDiffPreset('worktree');
+    setDiffBase('HEAD');
+    setDiffTarget(null);
+    setBaseDraft('HEAD');
+    setTargetDraft('');
     resetViewport();
   }, [cwd, resetViewport]);
 
-  // Initial load & reload when the workspace changes or the tab becomes visible.
+  // Initial load, plus a reload whenever the workspace, view or comparison range
+  // changes or the tab becomes visible.
   React.useEffect(() => {
     if (!cwd || !tab.visible) return;
     const controller = new AbortController();
@@ -281,6 +310,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   // Refresh can remove a file and hiding/folding can make one unreachable;
   // forget stale or hidden ids so they cannot resurrect a stale selection.
   React.useEffect(() => {
+    // While a view switch is in flight the canvas has no pins; keep the
+    // selection so returning to the same view restores it. A loaded graph with
+    // a removed/hidden pin still prunes as usual.
+    if (!graph) return;
     setRawSelection((previous) => {
       const next = previous.filter((id) => {
         const pin = pinsById.get(id);
@@ -288,14 +321,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       });
       return next.length === previous.length ? previous : next;
     });
-  }, [pinsById, uiState]);
+  }, [graph, pinsById, uiState]);
 
   React.useEffect(() => {
+    if (!graph) return;
     setRawSymbolSelection((previous) => {
       const next = previous.filter((id) => symbolsById.has(id) && visibleSymbolIds.has(id));
       return next.length === previous.length ? previous : next;
     });
-  }, [symbolsById, visibleSymbolIds]);
+  }, [graph, symbolsById, visibleSymbolIds]);
 
   // A refresh can remove the pin whose menu is open, and hiding its rail or
   // folding its section makes it unreachable.
@@ -578,6 +612,42 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     [updateUiState],
   );
 
+  const handlePresetChange = React.useCallback(
+    (preset: DiffPreset) => {
+      setDiffPreset(preset);
+      if (preset === 'worktree') {
+        setDiffBase('HEAD');
+        setDiffTarget(null);
+        setBaseDraft('HEAD');
+        setTargetDraft('');
+        return;
+      }
+      if (preset === 'lastCommit') {
+        setDiffBase('HEAD~1');
+        setDiffTarget('HEAD');
+        setBaseDraft('HEAD~1');
+        setTargetDraft('HEAD');
+        return;
+      }
+      setBaseDraft(diffBase);
+      setTargetDraft(diffTarget ?? '');
+    },
+    [diffBase, diffTarget],
+  );
+
+  const handleApplyCustomRange = React.useCallback(() => {
+    setDiffBase(baseDraft.trim() || 'HEAD');
+    setDiffTarget(targetDraft.trim() || null);
+  }, [baseDraft, targetDraft]);
+
+  const handleUseWorktree = React.useCallback(() => {
+    setDiffPreset('worktree');
+    setDiffBase('HEAD');
+    setDiffTarget(null);
+    setBaseDraft('HEAD');
+    setTargetDraft('');
+  }, []);
+
   const handleCopyPath = React.useCallback(
     async (pin: BreadboardPin) => {
       const copied = await copyToClipboard(pin.filePath);
@@ -588,6 +658,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
   const handleOpenPreview = React.useCallback(
     (pin: BreadboardPin, symbol: BreadboardSymbol | null = null) => {
+      if (pin.diffStatus === 'deleted') {
+        showNotice('Deleted files cannot be previewed.', 'error');
+        return;
+      }
       if (typeof openResource !== 'function') {
         showNotice('DSH preview is unavailable in this build.', 'error');
         return;
@@ -608,8 +682,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     [openResource, sessionId, showNotice],
   );
 
-  const canPreview = typeof openResource === 'function' && Boolean(sessionId);
+  const previewAvailable = typeof openResource === 'function' && Boolean(sessionId);
+  const canPreview = previewAvailable && activePin?.diffStatus !== 'deleted';
   const isIndexing = state?.status === 'indexing' || loading;
+  const isViewPending = Boolean(state && state.graphKind !== view);
+  const diffDisabled = state?.isGitRepo === false;
+  const diffDisabledReason =
+    state?.environment.gitAvailable === false
+      ? 'Git is not installed or available on PATH.'
+      : 'Diff graphs require a Git repository.';
 
   let centered: React.ReactNode;
 
@@ -631,6 +712,22 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           <button type="button" className="bb-btn" onClick={() => void fetchState(true)}>
             Retry
           </button>
+        </div>
+      </div>
+    );
+  } else if (isViewPending) {
+    centered = (
+      <div className="bb-center-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="bb-spinner" />
+          <span className="bb-card-title">
+            {view === 'diff' ? 'Computing diff…' : 'Loading map…'}
+          </span>
+        </div>
+        <div className="bb-card-desc">
+          {view === 'diff'
+            ? 'Comparing the selected revisions against the current AST index.'
+            : 'Loading the codebase map.'}
         </div>
       </div>
     );
@@ -659,6 +756,35 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         <div>
           <button type="button" className="bb-btn" onClick={() => void handleRefresh()}>
             Retry
+          </button>
+        </div>
+      </div>
+    );
+  } else if (view === 'diff' && diffInfo?.status === 'unavailable') {
+    centered = (
+      <div className="bb-center-card">
+        <div className="bb-card-title">Diff graphs need Git</div>
+        <div className="bb-card-desc">
+          {diffInfo.error ?? 'Diff graphs require a Git repository.'}
+        </div>
+        <div>
+          <button type="button" className="bb-btn" onClick={() => setView('map')}>
+            Back to Map
+          </button>
+        </div>
+      </div>
+    );
+  } else if (view === 'diff' && diffInfo?.status === 'error') {
+    centered = (
+      <div className="bb-center-card">
+        <div className="bb-card-title">Diff comparison failed</div>
+        <div className="bb-card-desc">{diffInfo.error ?? 'Git could not compute this comparison.'}</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button type="button" className="bb-btn" onClick={handleUseWorktree}>
+            Use working tree
+          </button>
+          <button type="button" className="bb-btn" onClick={() => setView('map')}>
+            Back to Map
           </button>
         </div>
       </div>
@@ -694,14 +820,30 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
       <TopBar
         graphName={state?.graphName ?? 'Standard'}
-        graphKind={state?.graphKind ?? 'map'}
+        view={view}
         status={state?.status ?? 'idle'}
         isIndexing={isIndexing}
         refreshDisabled={!cwd || isIndexing}
+        diffDisabled={diffDisabled}
+        diffDisabledReason={diffDisabledReason}
         expandedCount={expandedCount}
+        onSelectView={setView}
         onRefresh={() => void handleRefresh()}
         onCollapseAll={handleCollapseAll}
       />
+
+      {view === 'diff' ? (
+        <DiffBar
+          diff={diffInfo}
+          preset={diffPreset}
+          baseDraft={baseDraft}
+          targetDraft={targetDraft}
+          onPresetChange={handlePresetChange}
+          onBaseDraftChange={setBaseDraft}
+          onTargetDraftChange={setTargetDraft}
+          onApply={handleApplyCustomRange}
+        />
+      ) : null}
 
       <div className="bb-main">
         {!graph ? (
@@ -822,7 +964,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       ) : null}
 
       <StatusBar
-        state={state}
+        state={viewState}
         zoom={viewport.zoom}
         canZoomIn={viewport.canZoomIn}
         canZoomOut={viewport.canZoomOut}
@@ -838,6 +980,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           nodeState={nodeStateOf(uiState, menuPin.id)}
           point={{ x: menu.x, y: menu.y }}
           containerSize={rootSize}
+          canPreview={previewAvailable && menuPin.diffStatus !== 'deleted'}
           onCopyPath={() => void handleCopyPath(menuPin)}
           onExpand={() => handleNodeAction(menuPin.id, 'expand')}
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}

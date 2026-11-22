@@ -70,6 +70,41 @@ describe('breadboard RPC route', () => {
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
   });
 
+  test('validates diff graph options', async () => {
+    const route = registerRoute();
+    const root = makeWorkspace();
+
+    const badKind = await post(route, {
+      endpoint: 'getWorkspaceState',
+      payload: { workspacePath: root, graphKind: 'tree', autoIndex: false },
+    });
+    expect(badKind.status).toBe(400);
+    expect(await badKind.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_graph_kind' },
+    });
+
+    const badBase = await post(route, {
+      endpoint: 'getWorkspaceState',
+      payload: { workspacePath: root, graphKind: 'diff', diffBase: 7, autoIndex: false },
+    });
+    expect(badBase.status).toBe(400);
+    expect(await badBase.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_diff_range' },
+    });
+
+    const badTarget = await post(route, {
+      endpoint: 'refresh',
+      payload: { workspacePath: root, graphKind: 'diff', diffTarget: {}, wait: false },
+    });
+    expect(badTarget.status).toBe(400);
+    expect(await badTarget.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_diff_range' },
+    });
+  });
+
   test('validates graph UI state requests', async () => {
     const route = registerRoute();
     const root = makeWorkspace();

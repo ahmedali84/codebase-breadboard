@@ -9,7 +9,10 @@ with a right-click menu, Collapse All, and DSH preview.
 Selecting a symbol draws symbol-level wires; inferred edges are dashed. Long rails
 can be widened into file columns; subfolder sections fold and rails hide into
 compact `+` anchors. Rail and pin order, column counts, folds and hidden rails
-persist per workspace and graph.
+persist per workspace and graph. A **Map / Diff** switch overlays Git status on
+the same canvas (`HEAD → working tree` or a custom `base..target` range): additions
+are green, modifications red, deletions hollow dashed red, and unchanged pins
+muted grey, with `+A ~M -D` and the range in the status bar.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
 
@@ -53,7 +56,7 @@ right sidebar, or run `/breadboard` in a session.
 
 ```sh
 bun run hooks:install   # once per clone: pre-commit build check
-bun test                # geometry, layout, symbol-wire, selection, preview, projection and UI-state tests
+bun test                # geometry, layout, symbol-wire, selection, preview, projection, diff and UI-state tests
 bun run build           # dist/index.js + dist/client.js
 bun run verify          # tests + build + artifact and identity assertions
 ```
@@ -139,10 +142,31 @@ that the tab renders or that Graphify indexing works.
     selection and node expansion state survive for files that still exist. Switch
     workspace and confirm the canvas and viewport reset and the other workspace's
     saved layout/expansion loads.
-17. Run `/breadboard status` and `/breadboard refresh`; call the
+17. Switch to **Diff** in a Git workspace with staged, unstaged and untracked
+    changes. Confirm additions are green, modifications red, deletions hollow
+    dashed red and unchanged pins muted grey; the status bar shows `+A ~M -D` and
+    `HEAD → working tree`. Non-code changes (docs, configs) appear as symbol-less
+    pins; renamed files appear as a deleted old path plus an added new path.
+    Symbol rows stay neutral; selecting a symbol in a modified file shows the
+    “symbol-level changes are not tracked” hint.
+18. Choose **Last commit**, then **Custom range…** and enter `HEAD~1..HEAD`.
+    Confirm the canvas updates; an invalid revision shows a recoverable error card.
+    Confirm a deleted pin cannot be previewed and that selecting a pin still draws
+    its current wires.
+19. Switch to a non-git workspace and confirm **Diff** is disabled with a guard
+    tooltip. In a Git workspace, commit a change, click **Refresh**, and confirm
+    the index syncs and the diff recomputes. Reorder/fold in Diff, switch to Map
+    and back, then reload; the two layouts must persist independently.
+20. Run `/breadboard status` and `/breadboard refresh`; call the
     `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
     lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
 
 Plugin data, including the Graphify index and `ui-state.json`, is stored under
 `$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the
 package identity.
+
+Diff overlays always use the current AST index: symbols and wires reflect the
+indexed working tree, not the historical `base`/`target` revision. Status is
+tracked per file, so symbol rows stay neutral rather than implying that every
+declaration in a modified file changed. A comparison with more than 2,000
+changed files is truncated and marked in the diff bar.

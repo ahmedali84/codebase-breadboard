@@ -5,6 +5,7 @@ import type {
   BreadboardSymbol,
 } from '../../shared/types.js';
 import type { DropPosition } from './layout.js';
+import { diffStatusLabel, pinTone, symbolToneColor } from './diff.js';
 import { markerSize } from './model.js';
 import { SymbolList } from './SymbolList.js';
 
@@ -63,7 +64,7 @@ export interface PinRowProps {
 
 function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState): string {
   const parts = [
-    pin.filePath,
+    pin.diffStatus ? `${pin.filePath} (${diffStatusLabel(pin.diffStatus)})` : pin.filePath,
     `${pin.symbolCount} symbols · ${pin.outDegree} out / ${pin.inDegree} in`,
   ];
   if (pin.isOrphan) parts.push('orphan (no file-level edges)');
@@ -106,6 +107,7 @@ const PinRow = React.memo(function PinRow({
   registerSymbol,
 }: PinRowProps) {
   const size = markerSize(pin.normalizedSize);
+  const tone = pinTone(pin);
   const setRef = React.useCallback(
     (element: HTMLButtonElement | null) => {
       register(pin.id, element);
@@ -115,9 +117,10 @@ const PinRow = React.memo(function PinRow({
   const markerStyle: React.CSSProperties = {
     width: size,
     height: size,
-    borderColor: pin.communityColor,
-    borderStyle: pin.isOrphan ? 'dashed' : 'solid',
-    backgroundColor: pin.isOrphan ? 'transparent' : `${pin.communityColor}33`,
+    borderColor: tone.color,
+    borderStyle: tone.dashed ? 'dashed' : 'solid',
+    backgroundColor: tone.filled ? `${tone.color}33` : 'transparent',
+    opacity: tone.dimmed ? 0.55 : pin.diffStatus !== undefined ? 1 : undefined,
   };
   const unitClass = [
     'bb-pin-unit',
@@ -150,6 +153,7 @@ const PinRow = React.memo(function PinRow({
         data-bb-active={active ? 'true' : undefined}
         data-bb-pin={pin.id}
         data-bb-node-state={nodeState}
+        data-bb-diff={pin.diffStatus ?? undefined}
         title={pinTitle(pin, nodeState)}
         draggable
         ref={setRef}
@@ -176,7 +180,7 @@ const PinRow = React.memo(function PinRow({
         <SymbolList
           symbols={symbols}
           hiddenSymbolCount={hiddenSymbolCount}
-          color={pin.communityColor}
+          color={symbolToneColor(pin)}
           inline
           selectedIds={symbolSelection}
           activeId={activeSymbolId}
