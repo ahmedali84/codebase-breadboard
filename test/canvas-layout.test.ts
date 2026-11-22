@@ -29,6 +29,7 @@ import { projectGraphJson } from '../src/host/projection.js';
 import {
   emptyGraphUiState,
   normalizeGraphUiState,
+  type BreadboardDiffStatus,
   type BreadboardGraphUiState,
 } from '../src/shared/types.js';
 
@@ -51,6 +52,24 @@ const rawGraph = {
 
 function makeGraph() {
   return projectGraphJson(rawGraph, '2026-01-01T00:00:00.000Z');
+}
+
+function withDiffStatuses(
+  graph: ReturnType<typeof makeGraph>,
+  statuses: Record<string, BreadboardDiffStatus>,
+) {
+  return {
+    ...graph,
+    rails: graph.rails.map((rail) => ({
+      ...rail,
+      sections: rail.sections.map((section) => ({
+        ...section,
+        pins: section.pins.map((pin) =>
+          statuses[pin.filePath] ? { ...pin, diffStatus: statuses[pin.filePath] } : pin,
+        ),
+      })),
+    })),
+  };
 }
 
 function makeWideGraph() {
@@ -229,6 +248,40 @@ describe('rail layout state', () => {
     expect(src.sections[0]).toMatchObject({ id: '(root)', folded: false, fileCount: 2 });
     expect(src.sections[1]).toMatchObject({ id: 'deep', folded: true, fileCount: 1, pins: [] });
     expect(root.hidden).toBe(true);
+  });
+
+  test('keeps diff summaries while rails are hidden and sections are folded', () => {
+    const graph = withDiffStatuses(makeGraph(), {
+      'src/a.ts': 'modified',
+      'src/b.ts': 'added',
+      'src/deep/c.ts': 'deleted',
+    });
+    const state = setRailHidden(
+      setSectionFolded(emptyGraphUiState(), 'src', 'deep', true),
+      'src',
+      true,
+    );
+    const views = buildRailViews(graph, state);
+    const src = rail(views, 'src');
+
+    expect(src.hidden).toBe(true);
+    expect(src.sections.every((section) => section.pins.length === 0)).toBe(true);
+    expect(src.diffSummary).toEqual({ added: 1, modified: 1, deleted: 1, changed: 3 });
+    expect(src.sections[0]!.diffSummary).toEqual({
+      added: 1,
+      modified: 1,
+      deleted: 0,
+      changed: 2,
+    });
+    expect(src.sections[1]!.diffSummary).toEqual({
+      added: 0,
+      modified: 0,
+      deleted: 1,
+      changed: 1,
+    });
+
+    const mapSummary = rail(buildRailViews(makeGraph(), emptyGraphUiState()), 'src').diffSummary;
+    expect(mapSummary).toEqual({ added: 0, modified: 0, deleted: 0, changed: 0 });
   });
 
   test('groups consecutive hidden rails into one strip item', () => {

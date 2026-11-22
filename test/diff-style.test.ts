@@ -4,8 +4,13 @@ import {
   DIFF_DELETED_COLOR,
   DIFF_MODIFIED_COLOR,
   DIFF_UNCHANGED_COLOR,
+  diffCueColor,
   diffStatusLabel,
+  diffSummaryDescription,
+  diffSummarySegments,
+  diffSummaryText,
   pinTone,
+  summarizeDiffPins,
   symbolToneColor,
 } from '../src/client/canvas/diff.js';
 import type { BreadboardDiffStatus, BreadboardPin } from '../src/shared/types.js';
@@ -76,6 +81,45 @@ describe('pin tones', () => {
     for (const status of ['added', 'modified', 'deleted', 'unchanged'] as const) {
       expect(symbolToneColor(pin(status))).toBe(DIFF_UNCHANGED_COLOR);
     }
+  });
+
+  test('summarizes changed files for collapsed rails and folded sections', () => {
+    const summary = summarizeDiffPins([
+      pin(),
+      pin('unchanged'),
+      pin('added'),
+      pin('modified'),
+      pin('modified'),
+      pin('deleted'),
+    ]);
+
+    expect(summary).toEqual({ added: 1, modified: 2, deleted: 1, changed: 4 });
+    expect(summarizeDiffPins([pin(), pin('unchanged')])).toEqual({
+      added: 0,
+      modified: 0,
+      deleted: 0,
+      changed: 0,
+    });
+    expect(diffSummaryText(summary)).toBe('+1 ~2 -1');
+    expect(diffSummaryText(summarizeDiffPins([]))).toBe('');
+    expect(diffSummaryDescription(summary)).toBe('1 added, 2 modified, 1 deleted');
+    expect(diffSummarySegments(summary)).toEqual([
+      { color: DIFF_ADDED_COLOR, count: 1, label: 'added' },
+      { color: DIFF_MODIFIED_COLOR, count: 2, label: 'modified' },
+      { color: DIFF_DELETED_COLOR, count: 1, label: 'deleted' },
+    ]);
+  });
+
+  test('uses one accent for a collapsed cue and none when unchanged', () => {
+    const zero = summarizeDiffPins([]);
+    const added = summarizeDiffPins([pin('added')]);
+    const modified = summarizeDiffPins([pin('modified')]);
+    const mixed = summarizeDiffPins([pin('added'), pin('deleted')]);
+
+    expect(diffCueColor(zero)).toBeNull();
+    expect(diffCueColor(added)).toBe(DIFF_ADDED_COLOR);
+    expect(diffCueColor(modified)).toBe(DIFF_MODIFIED_COLOR);
+    expect(diffCueColor(mixed)).toBe(DIFF_MODIFIED_COLOR);
   });
 
   test('status labels are readable', () => {

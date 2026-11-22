@@ -10,6 +10,21 @@ export const DIFF_MODIFIED_COLOR = '#F85149';
 export const DIFF_DELETED_COLOR = '#F85149';
 export const DIFF_UNCHANGED_COLOR = '#94A3B8';
 
+/** File-level change tally shown on collapsed rails and folded sections. */
+export interface DiffSummary {
+  readonly added: number;
+  readonly modified: number;
+  readonly deleted: number;
+  /** added + modified + deleted */
+  readonly changed: number;
+}
+
+export interface DiffSummarySegment {
+  readonly color: string;
+  readonly count: number;
+  readonly label: string;
+}
+
 export interface PinTone {
   readonly color: string;
   readonly dashed: boolean;
@@ -66,6 +81,61 @@ export function diffTone(status: BreadboardDiffStatus): PinTone {
         statusLabel: 'Unchanged',
       };
   }
+}
+
+/** Count the changed files among a rail's or section's pins. */
+export function summarizeDiffPins(pins: readonly BreadboardPin[]): DiffSummary {
+  let added = 0;
+  let modified = 0;
+  let deleted = 0;
+  for (const pin of pins) {
+    if (pin.diffStatus === 'added') added += 1;
+    else if (pin.diffStatus === 'modified') modified += 1;
+    else if (pin.diffStatus === 'deleted') deleted += 1;
+  }
+  return { added, modified, deleted, changed: added + modified + deleted };
+}
+
+/** Compact counts such as `+2 ~1 -1`; empty when nothing changed. */
+export function diffSummaryText(summary: DiffSummary): string {
+  const parts: string[] = [];
+  if (summary.added > 0) parts.push(`+${summary.added}`);
+  if (summary.modified > 0) parts.push(`~${summary.modified}`);
+  if (summary.deleted > 0) parts.push(`-${summary.deleted}`);
+  return parts.join(' ');
+}
+
+/** Spelling-out form for titles and ARIA labels. */
+export function diffSummaryDescription(summary: DiffSummary): string {
+  const parts: string[] = [];
+  if (summary.added > 0) parts.push(`${summary.added} added`);
+  if (summary.modified > 0) parts.push(`${summary.modified} modified`);
+  if (summary.deleted > 0) parts.push(`${summary.deleted} deleted`);
+  return parts.join(', ');
+}
+
+/**
+ * One accent for a collapsed rail/section: green when it only gained files,
+ * red as soon as anything was modified or deleted. Counts carry the detail.
+ */
+export function diffCueColor(summary: DiffSummary): string | null {
+  if (summary.changed === 0) return null;
+  return summary.modified + summary.deleted > 0 ? DIFF_MODIFIED_COLOR : DIFF_ADDED_COLOR;
+}
+
+/** Colored proportional segments for the micro-bar on a hidden rail chip. */
+export function diffSummarySegments(summary: DiffSummary): readonly DiffSummarySegment[] {
+  const segments: DiffSummarySegment[] = [];
+  if (summary.added > 0) {
+    segments.push({ color: DIFF_ADDED_COLOR, count: summary.added, label: 'added' });
+  }
+  if (summary.modified > 0) {
+    segments.push({ color: DIFF_MODIFIED_COLOR, count: summary.modified, label: 'modified' });
+  }
+  if (summary.deleted > 0) {
+    segments.push({ color: DIFF_DELETED_COLOR, count: summary.deleted, label: 'deleted' });
+  }
+  return segments;
 }
 
 /**

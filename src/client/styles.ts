@@ -609,6 +609,24 @@ export const BREADBOARD_STYLES = `
   right: -5px;
 }
 
+/* Proportional A/M/D strip at the bottom of a hidden rail's + chip. */
+.bb-hidden-rail-diff {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 2px;
+  height: 3px;
+  display: flex;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.bb-hidden-rail-diff > span {
+  height: 100%;
+  min-width: 2px;
+  border-radius: 999px;
+}
+
 .bb-section + .bb-section {
   margin-top: 10px;
 }
@@ -659,6 +677,19 @@ export const BREADBOARD_STYLES = `
   flex: 0 0 auto;
   color: var(--dsw-alias-label-tertiary);
   font-weight: 500;
+}
+
+.bb-section-fold-cue {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.bb-diffcounts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .bb-pin-columns {

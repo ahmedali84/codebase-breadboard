@@ -148,7 +148,9 @@ that the tab renders or that Graphify indexing works.
     `HEAD → working tree`. Non-code changes (docs, configs) appear as symbol-less
     pins; renamed files appear as a deleted old path plus an added new path.
     Symbol rows stay neutral; selecting a symbol in a modified file shows the
-    “symbol-level changes are not tracked” hint.
+    “symbol-level changes are not tracked” hint. Hide a rail or fold a section
+    containing changes: its collapsed `+` carries a status-colored cue (counts
+    for a folded section) that clears when it is opened.
 18. Choose **Last commit**, then **Custom range…** and enter `HEAD~1..HEAD`.
     Confirm the canvas updates; an invalid revision shows a recoverable error card.
     Confirm a deleted pin cannot be previewed and that selecting a pin still draws

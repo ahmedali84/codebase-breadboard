@@ -14,6 +14,12 @@ import {
   type PinView,
   type RailView,
 } from './layout.js';
+import {
+  diffCueColor,
+  diffSummaryDescription,
+  diffSummarySegments,
+  type DiffSummary,
+} from './diff.js';
 import { type CanvasWire, type Point } from './model.js';
 import { elementAnchor, pinAnchor, symbolAnchor } from './measure.js';
 import { PinRow, type PinDragController } from './PinRow.js';
@@ -88,6 +94,47 @@ function anchorsEqual(a: ReadonlyMap<string, Point>, b: ReadonlyMap<string, Poin
 
 function railLabel(railId: string, label: string): string {
   return railId === '(root)' ? 'root' : label;
+}
+
+function diffPrefix(label: string): string {
+  if (label === 'added') return '+';
+  if (label === 'modified') return '~';
+  return '-';
+}
+
+/** A compact color bar for a hidden rail's `+` chip. */
+function DiffMicroBar({ summary }: { readonly summary: DiffSummary }) {
+  const segments = diffSummarySegments(summary);
+  if (segments.length === 0) return null;
+  return (
+    <span className="bb-hidden-rail-diff" aria-hidden="true">
+      {segments.map((segment) => (
+        <span
+          key={segment.label}
+          style={{ flexGrow: segment.count, background: segment.color }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** `+A ~M -D` counts for a folded section header. */
+function DiffCounts({ summary }: { readonly summary: DiffSummary }) {
+  const segments = diffSummarySegments(summary);
+  if (segments.length === 0) return null;
+  return (
+    <span
+      className="bb-diffcounts"
+      aria-label={`${diffSummaryDescription(summary)} changed`}
+    >
+      {segments.map((segment) => (
+        <span key={segment.label} className={`bb-diffstat-${segment.label}`}>
+          {diffPrefix(segment.label)}
+          {segment.count}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 function horizontalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition {
@@ -303,15 +350,26 @@ export function RailCanvas({
                 {item.rails.map((rail) => {
                   const anchorId = hiddenRailAnchorId(rail.id);
                   const count = hiddenAnchorCounts.get(anchorId) ?? 0;
+                  const summary = rail.diffSummary;
+                  const cue = diffCueColor(summary);
                   return (
                     <button
                       type="button"
                       className="bb-hidden-rail"
                       key={rail.id}
+                      style={cue ? { borderColor: cue } : undefined}
                       title={`Show ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
                         count > 0 ? ` · ${count} links` : ''
+                      }${
+                        summary.changed > 0
+                          ? ` · ${diffSummaryDescription(summary)} changed`
+                          : ''
                       }`}
-                      aria-label={`Show ${railLabel(rail.id, rail.label)}`}
+                      aria-label={`Show ${railLabel(rail.id, rail.label)}${
+                        summary.changed > 0
+                          ? `, ${diffSummaryDescription(summary)} changed`
+                          : ''
+                      }`}
                       ref={(element) => {
                         registerHiddenAnchor(anchorId, element);
                       }}
@@ -319,6 +377,7 @@ export function RailCanvas({
                     >
                       <span aria-hidden="true">+</span>
                       {count > 0 ? <span className="bb-hidden-count">{count}</span> : null}
+                      <DiffMicroBar summary={summary} />
                     </button>
                   );
                 })}
@@ -402,23 +461,36 @@ export function RailCanvas({
                   const foldable = isSectionFoldable(section.id);
                   const sectionHiddenAnchor = hiddenSectionAnchorId(rail.id, section.id);
                   const sectionCount = hiddenAnchorCounts.get(sectionHiddenAnchor) ?? 0;
+                  const summary = section.diffSummary;
+                  const cue = section.folded ? diffCueColor(summary) : null;
+                  const headTitle = [
+                    section.label,
+                    sectionCount > 0 ? `${sectionCount} hidden links` : '',
+                    section.folded && summary.changed > 0
+                      ? `${diffSummaryDescription(summary)} changed`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
 
                   return (
                     <div className="bb-section" key={section.id}>
                       {foldable ? (
-                        <div
-                          className="bb-section-head"
-                          title={
-                            sectionCount > 0
-                              ? `${section.label} · ${sectionCount} hidden links`
-                              : section.label
-                          }
-                        >
+                        <div className="bb-section-head" title={headTitle}>
                           <button
                             type="button"
-                            className="bb-section-fold"
+                            className={`bb-section-fold${cue ? ' bb-section-fold-cue' : ''}`}
+                            style={cue ? { borderColor: cue } : undefined}
                             aria-expanded={!section.folded}
-                            aria-label={section.folded ? `Unfold ${section.label}` : `Fold ${section.label}`}
+                            aria-label={
+                              section.folded
+                                ? `Unfold ${section.label}${
+                                    summary.changed > 0
+                                      ? `, ${diffSummaryDescription(summary)} changed`
+                                      : ''
+                                  }`
+                                : `Fold ${section.label}`
+                            }
                             title={section.folded ? 'Unfold section' : 'Fold section'}
                             ref={(element) => {
                               if (section.folded) registerHiddenAnchor(sectionHiddenAnchor, element);
@@ -434,6 +506,7 @@ export function RailCanvas({
                               {sectionCount > 0 ? (
                                 <span className="bb-hidden-count">{sectionCount}</span>
                               ) : null}
+                              <DiffCounts summary={summary} />
                             </span>
                           ) : null}
                         </div>

@@ -6,6 +6,7 @@ import type {
   BreadboardSymbol,
   ProjectedGraph,
 } from '../../shared/types.js';
+import { summarizeDiffPins, type DiffSummary } from './diff.js';
 
 /**
  * Presentation model for the breadboard canvas.
@@ -45,6 +46,8 @@ export interface SectionView {
   readonly fileCount: number;
   readonly folded: boolean;
   readonly pins: readonly PinView[];
+  /** Changed files in this section, whether folded or visible. */
+  readonly diffSummary: DiffSummary;
 }
 
 export interface RailView {
@@ -57,6 +60,8 @@ export interface RailView {
   readonly columns: number;
   readonly hidden: boolean;
   readonly sections: readonly SectionView[];
+  /** Changed files in this rail, whether hidden or visible. */
+  readonly diffSummary: DiffSummary;
 }
 
 /** One visible rail or one run of consecutive hidden rails in the strip. */
@@ -353,6 +358,9 @@ export function buildRailViews(
     const savedPinOrder = state.pinOrder[rail.id];
     const columns = railColumnsFor(state, rail.id);
     const hidden = isRailHidden(state, rail.id);
+    const railDiffSummary = summarizeDiffPins(
+      rail.sections.flatMap((section) => section.pins),
+    );
 
     const sections: SectionView[] = rail.sections.map((section) => {
       const folded = isSectionFolded(state, rail.id, section.id);
@@ -375,6 +383,7 @@ export function buildRailViews(
         fileCount: section.pins.length,
         folded,
         pins,
+        diffSummary: summarizeDiffPins(section.pins),
       };
     });
 
@@ -387,6 +396,7 @@ export function buildRailViews(
       columns,
       hidden,
       sections,
+      diffSummary: railDiffSummary,
     };
   });
 }
