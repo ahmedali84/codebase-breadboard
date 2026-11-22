@@ -5,6 +5,7 @@ import {
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 import { BreadboardEngine } from './graphify-runner.js';
+import { InvalidWorkspaceFileError, openInSystemEditor } from './open-file.js';
 
 export const name = BREADBOARD_PACKAGE_NAME;
 export const inject = ['connection'];
@@ -14,12 +15,32 @@ interface RpcPayload {
   readonly autoIndex?: boolean;
   readonly wait?: boolean;
   readonly force?: boolean;
+  readonly filePath?: string;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function workspacePathOf(payload: RpcPayload): string {
+  return typeof payload.workspacePath === 'string' ? payload.workspacePath.trim() : '';
+}
+
+function invalidWorkspaceResponse(workspacePath: string): Response {
+  return Response.json(
+    {
+      ok: false,
+      error: {
+        code: 'invalid_workspace',
+        message: workspacePath
+          ? `Workspace path does not exist: ${workspacePath}`
+          : 'workspacePath is required',
+      },
+    },
+    { status: 400 },
+  );
 }
 
 function formatSummaryText(state: WorkspaceGraphResponse): string {
@@ -96,20 +117,9 @@ export function apply(ctx: any): void {
         }
 
         if (endpoint === 'getWorkspaceState' || endpoint === 'refresh') {
-          const workspacePath = typeof payload.workspacePath === 'string' ? payload.workspacePath.trim() : '';
+          const workspacePath = workspacePathOf(payload);
           if (!workspacePath || !existsSync(workspacePath)) {
-            return Response.json(
-              {
-                ok: false,
-                error: {
-                  code: 'invalid_workspace',
-                  message: workspacePath
-                    ? `Workspace path does not exist: ${workspacePath}`
-                    : 'workspacePath is required',
-                },
-              },
-              { status: 400 },
-            );
+            return invalidWorkspaceResponse(workspacePath);
           }
 
           const value =
@@ -121,6 +131,38 @@ export function apply(ctx: any): void {
                 });
 
           return Response.json({ ok: true, value });
+        }
+
+        if (endpoint === 'openInSystemEditor') {
+          const workspacePath = workspacePathOf(payload);
+          if (!workspacePath || !existsSync(workspacePath)) {
+            return invalidWorkspaceResponse(workspacePath);
+          }
+          const filePath = typeof payload.filePath === 'string' ? payload.filePath.trim() : '';
+          if (!filePath) {
+            return Response.json(
+              {
+                ok: false,
+                error: { code: 'invalid_path', message: 'filePath is required' },
+              },
+              { status: 400 },
+            );
+          }
+
+          try {
+            const value = await openInSystemEditor(workspacePath, filePath);
+            return Response.json({ ok: true, value });
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            const invalid = err instanceof InvalidWorkspaceFileError;
+            return Response.json(
+              {
+                ok: false,
+                error: { code: invalid ? 'invalid_path' : 'open_failed', message },
+              },
+              { status: invalid ? 400 : 500 },
+            );
+          }
         }
 
         return Response.json(

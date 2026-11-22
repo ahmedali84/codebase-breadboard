@@ -10,7 +10,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
 
 ### Visual Model
 - **Default granularity:** Top-level directories = **vertical rails**; subdirectories = inline **section headers** inside a rail; files = **pins**.
-- **Order stability:** Deterministic default order (matching `graph_folder_view.py`’s clean root-first / alphabetical ordering) to preserve spatial memory across sessions. Optional popularity sorting (left / middle / right) and manual drag-and-drop reordering persist per graph.
+- **Order stability:** Deterministic default order (matching `graph_folder_view.py`’s clean root-first / alphabetical ordering) to preserve spatial memory across sessions. Manual drag-and-drop reordering (rails, and pins inside their path-derived section) persists per graph. Popularity sorting is intentionally deferred: degree sizing already surfaces popularity without moving anything.
 - **Pin encoding:**
   - **Color:** Community color in `Map` graphs; Git diff status (`A` green, `M` red, `D` hollow dashed red, unchanged muted grey) in `Diff` graphs.
   - **Size:** Normalized connection degree (clamped so god-nodes preserve uniform vertical spacing).
@@ -25,7 +25,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Triggered from the right-sidebar Guide (`+`) or via `/breadboard` in chat.
    - **Top Bar:** Active graph name (quick-switcher dropdown) · Collapse All · Refresh · Manage Graphs.
    - **Canvas:** Breadboard rails + SVG jumper wires.
-   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Expand / Zoom / Collapse, Open in DSH preview / system editor (`xdg-open`).
+   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Zoom / Collapse, Open in DSH preview / system editor (`xdg-open`).
    - **Status Bar:** Node stats (total / files / symbols; in Diff mode `+A ~M -D` + git range) · Graphify sync badge · Zoom controls (`- 100% + Fit`).
 2. **Main Plugin Manager (`sidebar.panellist` + main panel)** *(Phase 5)*:
    - Unified graph list (`Map` / `Diff` badges + filter pills), active indicator, git-unavailable guard.
@@ -35,9 +35,9 @@ Instead of circular force-directed hairballs that waste vertical space and force
 - `Click` node → select single node (becomes active node).
 - `Ctrl + Click` node → toggle multi-selection (latest added becomes active node).
 - `Click` empty canvas → deselect all.
-- `Double-click` node → toggle **Expand** (opens child symbols/sub-nodes on a shared adjacent depth rail, stacking multiple expanded parents vertically with headers).
-- `Right-click` node → context menu: Copy filepath · Expand (new rail) · Zoom (dissolve node in-place on the same rail) · Collapse · Open in editor.
-  - *State rule:* Each node’s expansion state is mutually exclusive (`collapsed | expanded | zoomed`). **Collapse All** resets both.
+- `Double-click` node → toggle **Zoom** (symbols dissolve inline beneath the file row).
+- `Right-click` node → context menu: Copy filepath · Zoom · Collapse · Open in editor.
+  - *State rule:* Each node’s zoom state is mutually exclusive (`collapsed | zoomed`). **Collapse All** resets it. Zoomed symbols render inline beneath the file row, which stays selectable and anchored for its wires, and each symbol marker uses the same right-hand pin slot as its file.
 - **Navigation (spreadsheet conventions):**
   - `Wheel` → scroll vertically
   - `Shift + Wheel` → scroll horizontally
@@ -73,14 +73,13 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - DSH plugin package (`dsh-breadboard-graph`), build pipeline, right-sidebar tab registration, `/breadboard` command, Host RPC + `breadboard_index` tool.
    - Auto-detected Python/Graphify runner with `directed=True`, external plugin data storage, `.git/HEAD` watcher, and initial folder/file/edge projection.
    - Phase 1 side-panel tab displaying live indexing progress, environment diagnostics, projected rail/file summary, and status bar.
-2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)** *(Current)*
+2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)** *(Done)*
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
    - SVG directed Bézier jumper wires (binary in/out colors + solid target dot) on selection (`Click` / `Ctrl+Click` / canvas deselect).
    - Spreadsheet scroll (`Wheel` / `Shift+Wheel`), `Ctrl+Wheel` zoom + status bar zoom controls, Top Bar, Active Node Bar, and Status Bar.
-3. **Phase 3 — Expand, Zoom, Context Menu & Persistence**
-   - Node **Expand** (shared adjacent depth rail) and **Zoom** (in-place dissolution), right-click context menu, **Collapse All**.
-   - Drag-and-drop rail/pin reordering, popularity sorting modes (left/middle/right), per-graph persisted visual state.
-   - Active Node Bar actions: copy filepath, open in DSH preview tab, open in default system editor.
+3. **Phase 3 — Zoom, Context Menu & Persistence** *(Current)*
+   - **3A (current):** Node **Zoom** (inline symbols beneath the file row, with symbol markers continuing the file pin's right-hand slot), double-click toggle, right-click context menu, **Collapse All**; Active Node Bar actions for Zoom / Collapse, copy filepath, DSH preview tab, and host system editor.
+   - **3B (next):** Drag-and-drop rail/pin reordering (pins only inside their own path-derived section) and per-graph persisted visual state (`railOrder`, `pinOrder`, `nodeStates`) in the plugin data directory.
 4. **Phase 4 — Diff Graphs**
    - Git diff overlay (`HEAD → working tree` & `base..target`), `A`/`M`/`D`/unchanged color scheme, AST refresh for post-index commits, diff stats in status bar, non-git workspace guard.
 5. **Phase 5 — Multi-Graph Manager + LLM Custom Graphs**
@@ -88,3 +87,9 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Graph Recipe engine (custom scopes, rail axes, category classifications, Graphify params) + Host LLM tools + optional semantic doc enrichment.
 6. **Phase 6 — Polish**
    - Hover wire previews, search/filter bar, off-screen wire jump indicators, keyboard shortcuts, and debounced working-tree diff auto-refresh.
+
+---
+
+## Deferred by design
+
+- **Popularity sorting modes (left / middle / right):** intentionally not planned. Deterministic order plus manual reordering preserves spatial memory; a live popularity mode would reshuffle on every index and compete with manual order. Degree sizing already surfaces popularity without moving anything. If revisited, make it a one-shot **Arrange by popularity** action with an explicit **Reset order**, never a persistent mode.

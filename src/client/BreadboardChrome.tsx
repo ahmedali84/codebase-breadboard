@@ -1,11 +1,14 @@
 import React from 'react';
 import type {
+  BreadboardNodeState,
   BreadboardPin,
   GraphKind,
   WorkspaceGraphResponse,
   WorkspaceIndexStatus,
 } from '../shared/types.js';
 import { BreadboardGlyph } from './BreadboardGlyph.js';
+import { nodeActionAvailability } from './canvas/node-actions.js';
+import { copyToClipboard } from './clipboard.js';
 
 export interface TopBarProps {
   readonly graphName: string;
@@ -13,10 +16,21 @@ export interface TopBarProps {
   readonly status: WorkspaceIndexStatus;
   readonly isIndexing: boolean;
   readonly refreshDisabled: boolean;
+  readonly zoomedCount: number;
   readonly onRefresh: () => void;
+  readonly onCollapseAll: () => void;
 }
 
-export function TopBar({ graphName, graphKind, status, isIndexing, refreshDisabled, onRefresh }: TopBarProps) {
+export function TopBar({
+  graphName,
+  graphKind,
+  status,
+  isIndexing,
+  refreshDisabled,
+  zoomedCount,
+  onRefresh,
+  onCollapseAll,
+}: TopBarProps) {
   let syncBadge: React.ReactNode = null;
   if (isIndexing) {
     syncBadge = (
@@ -46,6 +60,15 @@ export function TopBar({ graphName, graphKind, status, isIndexing, refreshDisabl
       <div className="bb-topbar-actions">
         <button
           type="button"
+          className="bb-btn bb-btn-small"
+          disabled={zoomedCount === 0}
+          onClick={onCollapseAll}
+          title="Collapse all zoomed pins"
+        >
+          Collapse All
+        </button>
+        <button
+          type="button"
           className="bb-btn"
           disabled={refreshDisabled}
           onClick={onRefresh}
@@ -58,42 +81,20 @@ export function TopBar({ graphName, graphKind, status, isIndexing, refreshDisabl
   );
 }
 
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to the legacy path below (permissions, insecure context).
-  }
-
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.top = '0';
-    area.style.left = '0';
-    area.style.opacity = '0';
-    area.style.pointerEvents = 'none';
-    document.body.appendChild(area);
-    area.select();
-    const copied = document.execCommand('copy');
-    area.remove();
-    return copied;
-  } catch {
-    return false;
-  }
-}
-
 export interface ActiveNodeBarProps {
   readonly pin: BreadboardPin;
   readonly communityLabel: string;
+  readonly nodeState: BreadboardNodeState;
   readonly selectionCount: number;
   readonly wireCount: number;
   readonly hiddenWireCount: number;
+  readonly canPreview: boolean;
+  readonly canEdit: boolean;
   readonly onClear: () => void;
+  readonly onZoom: () => void;
+  readonly onCollapse: () => void;
+  readonly onOpenPreview: () => void;
+  readonly onOpenEditor: () => void;
 }
 
 type CopyState = 'idle' | 'copied' | 'error';
@@ -135,12 +136,20 @@ function CheckIcon() {
 export function ActiveNodeBar({
   pin,
   communityLabel,
+  nodeState,
   selectionCount,
   wireCount,
   hiddenWireCount,
+  canPreview,
+  canEdit,
   onClear,
+  onZoom,
+  onCollapse,
+  onOpenPreview,
+  onOpenEditor,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
+  const availability = nodeActionAvailability(pin.symbols.length, nodeState);
 
   React.useEffect(() => {
     if (copyState === 'idle') return;
@@ -199,6 +208,7 @@ export function ActiveNodeBar({
           {communityLabel}
         </span>
         <span>{pin.symbolCount} symbols</span>
+        {nodeState === 'zoomed' ? <span className="bb-badge">Zoomed</span> : null}
         <span className="bb-degree bb-degree-out" title="Outgoing wires are cyan">
           {pin.outDegree} out
         </span>
@@ -212,6 +222,45 @@ export function ActiveNodeBar({
             {hiddenWireCount > 0 ? ` · +${hiddenWireCount} hidden` : ''}
           </span>
         ) : null}
+      </div>
+      <div className="bb-actionrow">
+        <button
+          type="button"
+          className="bb-btn bb-btn-small"
+          disabled={!availability.zoom}
+          onClick={onZoom}
+          title="Show symbols inline on this rail"
+        >
+          Zoom
+        </button>
+        <button
+          type="button"
+          className="bb-btn bb-btn-small"
+          disabled={!availability.collapse}
+          onClick={onCollapse}
+          title="Collapse this pin"
+        >
+          Collapse
+        </button>
+        <span className="bb-actionrow-gap" />
+        <button
+          type="button"
+          className="bb-btn bb-btn-small bb-btn-quiet"
+          disabled={!canPreview}
+          onClick={onOpenPreview}
+          title="Open this file in a DSH preview tab"
+        >
+          Preview
+        </button>
+        <button
+          type="button"
+          className="bb-btn bb-btn-small bb-btn-quiet"
+          disabled={!canEdit}
+          onClick={onOpenEditor}
+          title="Open this file in the host's default editor"
+        >
+          Editor
+        </button>
       </div>
     </div>
   );

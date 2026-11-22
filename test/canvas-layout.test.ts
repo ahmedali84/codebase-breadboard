@@ -1,0 +1,231 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  buildRailViews,
+  collapseAllNodes,
+  MAX_VISIBLE_SYMBOLS,
+  moveWithinList,
+  nextNodeState,
+  orderedPins,
+  reorderPins,
+  reorderRails,
+  zoomedNodeCount,
+  withNodeState,
+  type RailView,
+} from '../src/client/canvas/layout.js';
+import { nodeActionAvailability } from '../src/client/canvas/node-actions.js';
+import { projectGraphJson } from '../src/host/projection.js';
+import { emptyGraphUiState, type BreadboardGraphUiState } from '../src/shared/types.js';
+
+const rawGraph = {
+  directed: true,
+  nodes: [
+    { id: 'a1', label: 'alpha', source_file: 'src/a.ts', community: 0, community_name: 'Alpha' },
+    { id: 'a2', label: 'beta', source_file: 'src/a.ts', community: 0, community_name: 'Alpha' },
+    { id: 'b1', label: 'gamma', source_file: 'src/b.ts', community: 1, community_name: 'Beta' },
+    { id: 'c1', label: 'delta', source_file: 'src/deep/c.ts', community: 2 },
+    { id: 'x1', label: 'epsilon', source_file: 'lib/x.ts', community: 0, community_name: 'Alpha' },
+    { id: 'p1', label: 'name', source_file: 'package.json' },
+  ],
+  links: [
+    { source: 'a1', target: 'b1', relation: 'imports', weight: 1 },
+    { source: 'b1', target: 'c1', relation: 'imports', weight: 1 },
+    { source: 'x1', target: 'a1', relation: 'imports', weight: 1 },
+  ],
+};
+
+function makeGraph() {
+  return projectGraphJson(rawGraph, '2026-01-01T00:00:00.000Z');
+}
+
+function makeWideGraph() {
+  return projectGraphJson(
+    {
+      directed: true,
+      nodes: Array.from({ length: MAX_VISIBLE_SYMBOLS + 3 }, (_, index) => ({
+        id: `wide-${index}`,
+        label: `symbol ${String(index).padStart(3, '0')}`,
+        source_file: 'src/wide.ts',
+        community: 0,
+      })),
+      links: [],
+    },
+    '2026-01-01T00:00:00.000Z',
+  );
+}
+
+function stateWith(patch: Partial<BreadboardGraphUiState>): BreadboardGraphUiState {
+  return { ...emptyGraphUiState(), ...patch };
+}
+
+function rail(view: readonly RailView[], id: string): RailView {
+  const found = view.find((entry) => entry.id === id);
+  if (!found) throw new Error(`missing rail ${id}`);
+  return found;
+}
+
+describe('buildRailViews', () => {
+  test('defaults to the projection order and keeps pins collapsed', () => {
+    const views = buildRailViews(makeGraph(), emptyGraphUiState());
+
+    expect(views.map((entry) => entry.id)).toEqual(['(root)', 'lib', 'src']);
+    expect(rail(views, 'src').sections.map((section) => section.label)).toEqual(['', 'deep']);
+    expect(rail(views, 'src').sections[0]!.pins.map((pin) => pin.pin.id)).toEqual([
+      'src/a.ts',
+      'src/b.ts',
+    ]);
+    expect(rail(views, 'src').sections[0]!.pins[0]!.nodeState).toBe('collapsed');
+    expect(zoomedNodeCount(views)).toBe(0);
+  });
+
+  test('applies rail order and ignores unknown saved ids', () => {
+    const views = buildRailViews(
+      makeGraph(),
+      stateWith({ railOrder: ['src', 'missing', '(root)', 'lib'] }),
+    );
+    expect(views.map((entry) => entry.id)).toEqual(['src', '(root)', 'lib']);
+  });
+
+  test('applies pin order within a section only', () => {
+    const views = buildRailViews(
+      makeGraph(),
+      stateWith({
+        pinOrder: {
+          src: ['src/b.ts', 'src/a.ts', 'src/deep/c.ts'],
+        },
+      }),
+    );
+
+    const src = rail(views, 'src');
+    expect(src.sections[0]!.pins.map((pin) => pin.pin.id)).toEqual(['src/b.ts', 'src/a.ts']);
+    expect(src.sections[1]!.pins.map((pin) => pin.pin.id)).toEqual(['src/deep/c.ts']);
+  });
+
+  test('zoomed pins carry their symbols inline and stay in the base rail', () => {
+    const views = buildRailViews(
+      makeGraph(),
+      stateWith({ nodeStates: { 'src/b.ts': 'zoomed' } }),
+    );
+
+    const src = rail(views, 'src');
+    const zoomed = src.sections[0]!.pins.find((pin) => pin.pin.id === 'src/b.ts')!;
+    expect(zoomed.nodeState).toBe('zoomed');
+    expect(zoomed.symbols.map((symbol) => symbol.label)).toEqual(['gamma']);
+    expect(zoomedNodeCount(views)).toBe(1);
+  });
+
+  test('ignores states for pins that do not exist', () => {
+    const views = buildRailViews(
+      makeGraph(),
+      stateWith({ nodeStates: { 'src/gone.ts': 'zoomed' } }),
+    );
+    expect(
+      views.every((entry) =>
+        entry.sections.every((section) =>
+          section.pins.every((pin) => pin.nodeState === 'collapsed'),
+        ),
+      ),
+    ).toBe(true);
+    expect(zoomedNodeCount(views)).toBe(0);
+  });
+
+  test('caps rendered symbols and reports the remainder', () => {
+    const graph = makeWideGraph();
+    const zoomed = buildRailViews(graph, stateWith({ nodeStates: { 'src/wide.ts': 'zoomed' } }));
+    const inline = rail(zoomed, 'src').sections[0]!.pins[0]!;
+    expect(inline.symbols).toHaveLength(MAX_VISIBLE_SYMBOLS);
+    expect(inline.hiddenSymbolCount).toBe(3);
+  });
+});
+
+describe('node action availability', () => {
+  test('a collapsed pin with symbols can zoom', () => {
+    expect(nodeActionAvailability(3, 'collapsed')).toEqual({
+      zoom: true,
+      collapse: false,
+    });
+  });
+
+  test('a zoomed pin can only collapse', () => {
+    expect(nodeActionAvailability(3, 'zoomed')).toEqual({
+      zoom: false,
+      collapse: true,
+    });
+  });
+
+  test('a pin without symbols cannot zoom or collapse', () => {
+    expect(nodeActionAvailability(0, 'collapsed')).toEqual({
+      zoom: false,
+      collapse: false,
+    });
+    expect(nodeActionAvailability(0, 'zoomed')).toEqual({
+      zoom: false,
+      collapse: true,
+    });
+  });
+});
+
+describe('node state transitions', () => {
+  test('toggle opens a collapsed pin and closes a zoomed one', () => {
+    expect(nextNodeState('collapsed', 'toggle')).toBe('zoomed');
+    expect(nextNodeState('zoomed', 'toggle')).toBe('collapsed');
+    expect(nextNodeState('collapsed', 'zoom')).toBe('zoomed');
+    expect(nextNodeState('zoomed', 'collapse')).toBe('collapsed');
+  });
+
+  test('withNodeState stores a zoomed state and drops the collapsed entry', () => {
+    const base = emptyGraphUiState();
+    const zoomed = withNodeState(base, 'src/a.ts', 'zoomed');
+    expect(zoomed.nodeStates).toEqual({ 'src/a.ts': 'zoomed' });
+    expect(base.nodeStates).toEqual({});
+
+    const collapsed = withNodeState(zoomed, 'src/a.ts', 'collapsed');
+    expect(collapsed.nodeStates).toEqual({});
+    expect(withNodeState(collapsed, 'src/a.ts', 'collapsed')).toBe(collapsed);
+  });
+
+  test('collapseAllNodes clears zoomed pins and preserves order', () => {
+    const open = stateWith({
+      railOrder: ['src', '(root)'],
+      pinOrder: { src: ['src/b.ts', 'src/a.ts'] },
+      nodeStates: { 'src/a.ts': 'zoomed', 'src/b.ts': 'zoomed' },
+    });
+    const collapsed = collapseAllNodes(open);
+    expect(collapsed.nodeStates).toEqual({});
+    expect(collapsed.railOrder).toEqual(['src', '(root)']);
+    expect(collapsed.pinOrder).toEqual({ src: ['src/b.ts', 'src/a.ts'] });
+    expect(collapseAllNodes(collapsed)).toBe(collapsed);
+  });
+});
+
+describe('ordering helpers', () => {
+  test('orderedPins keeps untouched pins stable after saved ones', () => {
+    const graph = makeGraph();
+    const pins = graph.rails.find((entry) => entry.id === 'src')!.sections[0]!.pins;
+    expect(orderedPins(pins, undefined)).toBe(pins);
+    expect(orderedPins(pins, ['src/b.ts']).map((pin) => pin.id)).toEqual(['src/b.ts', 'src/a.ts']);
+  });
+
+  test('moveWithinList moves before and after without reordering the rest', () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    expect(moveWithinList(ids, 'a', 'c', 'after')).toEqual(['b', 'c', 'a', 'd']);
+    expect(moveWithinList(ids, 'd', 'b', 'before')).toEqual(['a', 'd', 'b', 'c']);
+    expect(moveWithinList(ids, 'a', 'a', 'before')).toBe(ids);
+    expect(moveWithinList(ids, 'a', 'missing', 'before')).toBe(ids);
+  });
+
+  test('reorderRails stores the full visible rail order', () => {
+    const graph = makeGraph();
+    const next = reorderRails(graph, emptyGraphUiState(), 'src', '(root)', 'before');
+    expect(next.railOrder).toEqual(['src', '(root)', 'lib']);
+    expect(reorderRails(graph, next, 'src', 'src', 'before')).toBe(next);
+  });
+
+  test('reorderPins moves within its section and rejects cross-section drops', () => {
+    const graph = makeGraph();
+    const moved = reorderPins(graph, emptyGraphUiState(), 'src', '(root)', 'src/b.ts', 'src/a.ts', 'before');
+    expect(moved.pinOrder.src).toEqual(['src/b.ts', 'src/a.ts', 'src/deep/c.ts']);
+
+    const rejected = reorderPins(graph, emptyGraphUiState(), 'src', '(root)', 'src/a.ts', 'src/deep/c.ts', 'before');
+    expect(rejected).toEqual(emptyGraphUiState());
+  });
+});

@@ -1,0 +1,138 @@
+import React from 'react';
+import type { BreadboardNodeState, BreadboardPin } from '../shared/types.js';
+import { nodeActionAvailability } from './canvas/node-actions.js';
+import { clampMenuPosition } from './menu.js';
+
+export interface PinContextMenuProps {
+  readonly pin: BreadboardPin;
+  readonly nodeState: BreadboardNodeState;
+  /** Pointer position relative to the Breadboard root. */
+  readonly point: { readonly x: number; readonly y: number };
+  readonly containerSize: { readonly width: number; readonly height: number };
+  readonly onCopyPath: () => void;
+  readonly onZoom: () => void;
+  readonly onCollapse: () => void;
+  readonly onOpenEditor: () => void;
+  readonly onClose: () => void;
+}
+
+const MENU_WIDTH = 210;
+const MENU_HEIGHT_ESTIMATE = 190;
+
+/**
+ * Breadboard-specific pin menu.
+ *
+ * The shared DSH file context menu is intentionally not used: Zoom is a canvas
+ * action that must not appear on every file in DSH, and a private menu keeps the
+ * plugin free of internal UI package imports.
+ */
+export function PinContextMenu({
+  pin,
+  nodeState,
+  point,
+  containerSize,
+  onCopyPath,
+  onZoom,
+  onCollapse,
+  onOpenEditor,
+  onClose,
+}: PinContextMenuProps) {
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const [position, setPosition] = React.useState(() =>
+    clampMenuPosition(point, containerSize, {
+      width: MENU_WIDTH,
+      height: MENU_HEIGHT_ESTIMATE,
+    }),
+  );
+
+  React.useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const next = clampMenuPosition(
+      point,
+      containerSize,
+      { width: menu.offsetWidth || MENU_WIDTH, height: menu.offsetHeight || MENU_HEIGHT_ESTIMATE },
+    );
+    setPosition((previous) =>
+      previous.left === next.left && previous.top === next.top ? previous : next,
+    );
+  }, [point, containerSize]);
+
+  React.useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const menu = menuRef.current;
+      if (menu && event.target instanceof Node && menu.contains(event.target)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      onClose();
+    };
+    const onBlur = () => onClose();
+    const onScroll = () => onClose();
+
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('scroll', onScroll, true);
+    document.addEventListener('wheel', onScroll, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('wheel', onScroll, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [onClose]);
+
+  React.useEffect(() => {
+    const first = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    first?.focus({ preventScroll: true });
+  }, []);
+
+  const availability = nodeActionAvailability(pin.symbols.length, nodeState);
+  const run = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+
+  return (
+    <div
+      ref={menuRef}
+      className="bb-menu"
+      role="menu"
+      aria-label={`Actions for ${pin.fileName}`}
+      data-bb-menu="pin"
+      style={{ left: position.left, top: position.top }}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      <button type="button" role="menuitem" className="bb-menu-item" onClick={run(onCopyPath)}>
+        Copy filepath
+      </button>
+      <div className="bb-menu-sep" role="separator" />
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        disabled={!availability.zoom}
+        onClick={run(onZoom)}
+      >
+        Zoom
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        disabled={!availability.collapse}
+        onClick={run(onCollapse)}
+      >
+        Collapse
+      </button>
+      <div className="bb-menu-sep" role="separator" />
+      <button type="button" role="menuitem" className="bb-menu-item" onClick={run(onOpenEditor)}>
+        Open in editor
+      </button>
+    </div>
+  );
+}

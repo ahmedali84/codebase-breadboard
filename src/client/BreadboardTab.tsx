@@ -1,11 +1,28 @@
 import React from 'react';
-import type { BreadboardPin, WorkspaceGraphResponse } from '../shared/types.js';
+import { emptyGraphUiState } from '../shared/types.js';
+import type {
+  BreadboardGraphUiState,
+  BreadboardPin,
+  WorkspaceGraphResponse,
+} from '../shared/types.js';
 import type { BreadboardRpcClient } from './rpc.js';
 import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, StatusBar, TopBar } from './BreadboardChrome.js';
+import { PinContextMenu } from './BreadboardMenu.js';
 import { RailCanvas } from './canvas/RailCanvas.js';
+import {
+  buildRailViews,
+  collapseAllNodes,
+  nextNodeState,
+  nodeStateOf,
+  zoomedNodeCount,
+  withNodeState,
+  type NodeAction,
+} from './canvas/layout.js';
 import { selectWireEdges } from './canvas/model.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
+import { copyToClipboard } from './clipboard.js';
+import { sessionFileAddress } from './preview.js';
 
 export interface BreadboardTabProps {
   readonly rpc: BreadboardRpcClient;
@@ -16,9 +33,26 @@ export interface BreadboardTabProps {
       readonly visible: boolean;
       readonly actions: {
         readonly bindCommands: (commands: { readonly refresh?: () => void }) => () => void;
+        readonly openResource: (address: string) => void;
       };
     };
   };
+}
+
+interface Notice {
+  readonly text: string;
+  readonly tone: 'info' | 'error';
+}
+
+interface MenuState {
+  readonly pinId: string;
+  /** Pointer position relative to the Breadboard root. */
+  readonly x: number;
+  readonly y: number;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: BreadboardTabProps) {
@@ -29,12 +63,43 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [rpcError, setRpcError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(false);
   const [rawSelection, setRawSelection] = React.useState<readonly string[]>([]);
+  const [uiState, setUiState] = React.useState<BreadboardGraphUiState>(emptyGraphUiState);
+  const [menu, setMenu] = React.useState<MenuState | null>(null);
+  const [notice, setNotice] = React.useState<Notice | null>(null);
+  const [rootSize, setRootSize] = React.useState({ width: 0, height: 0 });
 
   const graph = state?.graph ?? null;
   const viewport = useCanvasViewport(Boolean(graph));
   const resetViewport = viewport.reset;
   const cwdRef = React.useRef<string | undefined>(cwd);
   cwdRef.current = cwd;
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const openResource = tab.actions.openResource;
+
+  React.useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => setRootSize({ width: root.clientWidth, height: root.clientHeight });
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [tab.visible]);
+
+  const showNotice = React.useCallback((text: string, tone: Notice['tone'] = 'info') => {
+    setNotice({ text, tone });
+  }, []);
+
+  React.useEffect(() => {
+    if (!notice || notice.tone !== 'info') return;
+    const timer = window.setTimeout(() => setNotice(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  React.useEffect(() => {
+    if (!tab.visible) setMenu(null);
+  }, [tab.visible]);
 
   const fetchState = React.useCallback(
     async (autoIndex: boolean, signal?: AbortSignal) => {
@@ -71,12 +136,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     return tab.actions.bindCommands({ refresh: () => void handleRefresh() });
   }, [tab.actions, handleRefresh]);
 
-  // A different session workspace invalidates the graph, selection and viewport.
+  // A different session workspace invalidates the graph, selection, viewport,
+  // node zoom state and any open menu.
   React.useEffect(() => {
     setState(null);
     setRpcError(null);
     setLoading(false);
     setRawSelection([]);
+    setUiState(emptyGraphUiState());
+    setMenu(null);
+    setNotice(null);
     resetViewport();
   }, [cwd, resetViewport]);
 
@@ -88,7 +157,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     return () => controller.abort();
   }, [cwd, tab.visible, fetchState]);
 
-  // Poll while indexing; selection and viewport survive the graph replacement.
+  // Poll while indexing; selection, node zoom and viewport survive the graph
+  // replacement.
   React.useEffect(() => {
     if (!cwd || !tab.visible || state?.status !== 'indexing') return;
     const controller = new AbortController();
@@ -126,8 +196,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       return next.length === previous.length ? previous : next;
     });
   }, [pinsById]);
+
+  // A refresh can remove the pin whose menu is open.
+  React.useEffect(() => {
+    if (!menu) return;
+    if (!pinsById.has(menu.pinId)) setMenu(null);
+  }, [menu, pinsById]);
+
   const activeId = selection.length > 0 ? selection[selection.length - 1]! : null;
   const activePin = activeId !== null ? pinsById.get(activeId) ?? null : null;
+  const activeNodeState = activePin ? nodeStateOf(uiState, activePin.id) : 'collapsed';
 
   const communityLabel = React.useMemo(() => {
     if (!activePin) return 'Unclustered';
@@ -140,6 +218,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     () => (graph ? selectWireEdges(graph.edges, selection, activeId) : { wires: [], hiddenCount: 0 }),
     [graph, selection, activeId],
   );
+
+  const railViews = React.useMemo(
+    () => (graph ? buildRailViews(graph, uiState) : []),
+    [graph, uiState],
+  );
+  const zoomedCount = React.useMemo(() => zoomedNodeCount(railViews), [railViews]);
+  const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
 
   const handlePinPress = React.useCallback(
     (id: string, additive: boolean) => {
@@ -159,10 +244,98 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
   const handleCanvasClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement | null;
-    if (target && typeof target.closest === 'function' && target.closest('.bb-pin')) return;
+    if (target && typeof target.closest === 'function') {
+      if (target.closest('.bb-pin, .bb-symbols, .bb-menu')) return;
+    }
     setRawSelection((previous) => (previous.length === 0 ? previous : []));
   }, []);
 
+  const handleNodeAction = React.useCallback(
+    (pinId: string, action: NodeAction) => {
+      const pin = pinsById.get(pinId);
+      if (!pin) return;
+      if (pin.symbols.length === 0 && action !== 'collapse') return;
+      setUiState((previous) =>
+        withNodeState(previous, pinId, nextNodeState(nodeStateOf(previous, pinId), action)),
+      );
+    },
+    [pinsById],
+  );
+
+  const handlePinToggle = React.useCallback(
+    (pinId: string) => {
+      handleNodeAction(pinId, 'toggle');
+    },
+    [handleNodeAction],
+  );
+
+  const handlePinContextMenu = React.useCallback(
+    (pinId: string, event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setRawSelection((previous) => {
+        const current = previous.filter((entry) => pinsById.has(entry));
+        return current.includes(pinId) ? current : [pinId];
+      });
+      const rect = rootRef.current?.getBoundingClientRect();
+      setMenu({
+        pinId,
+        x: event.clientX - (rect?.left ?? 0),
+        y: event.clientY - (rect?.top ?? 0),
+      });
+    },
+    [pinsById],
+  );
+
+  const handleCollapseAll = React.useCallback(() => {
+    setUiState((previous) => collapseAllNodes(previous));
+  }, []);
+
+  const handleCopyPath = React.useCallback(
+    async (pin: BreadboardPin) => {
+      const copied = await copyToClipboard(pin.filePath);
+      showNotice(copied ? `Copied ${pin.filePath}` : 'Could not copy path', copied ? 'info' : 'error');
+    },
+    [showNotice],
+  );
+
+  const handleOpenPreview = React.useCallback(
+    (pin: BreadboardPin) => {
+      if (typeof openResource !== 'function') {
+        showNotice('DSH preview is unavailable in this build; use Open in editor.', 'error');
+        return;
+      }
+      if (!sessionId) {
+        showNotice('No active session for the DSH preview.', 'error');
+        return;
+      }
+      try {
+        openResource(sessionFileAddress(sessionId, pin.filePath));
+      } catch (error) {
+        showNotice(`Could not open DSH preview: ${errorMessage(error)}`, 'error');
+      }
+    },
+    [openResource, sessionId, showNotice],
+  );
+
+  const handleOpenEditor = React.useCallback(
+    async (pin: BreadboardPin) => {
+      if (!cwd) {
+        showNotice('No workspace directory to open.', 'error');
+        return;
+      }
+      try {
+        await rpc.openInSystemEditor(cwd, pin.filePath);
+        showNotice(`Opened ${pin.fileName} in the system editor`, 'info');
+      } catch (error) {
+        showNotice(`Could not open system editor: ${errorMessage(error)}`, 'error');
+      }
+    },
+    [cwd, rpc, showNotice],
+  );
+
+  const canPreview = typeof openResource === 'function' && Boolean(sessionId);
+  const canEdit = Boolean(cwd);
   const isIndexing = state?.status === 'indexing' || loading;
 
   let centered: React.ReactNode;
@@ -243,7 +416,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }
 
   return (
-    <div className="bb-root">
+    <div className="bb-root" ref={rootRef}>
       <style>{BREADBOARD_STYLES}</style>
 
       <TopBar
@@ -252,7 +425,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         status={state?.status ?? 'idle'}
         isIndexing={isIndexing}
         refreshDisabled={!cwd || isIndexing}
+        zoomedCount={zoomedCount}
         onRefresh={() => void handleRefresh()}
+        onCollapseAll={handleCollapseAll}
       />
 
       <div className="bb-main">
@@ -298,6 +473,19 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                 </button>
               </div>
             ) : null}
+            {notice ? (
+              <div
+                className={`bb-banner ${notice.tone === 'error' ? 'bb-banner-error' : 'bb-banner-info'}`}
+                role={notice.tone === 'error' ? 'alert' : 'status'}
+              >
+                <div className="bb-banner-text">
+                  <span>{notice.text}</span>
+                </div>
+                <button type="button" className="bb-btn bb-btn-small" onClick={() => setNotice(null)}>
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
 
             <div className="bb-canvas-wrap">
               <div
@@ -310,13 +498,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                 <div className="bb-spacer" style={viewport.spacerStyle}>
                   <div className="bb-content" ref={viewport.contentRef} style={viewport.contentStyle}>
                     <RailCanvas
-                      graph={graph}
+                      rails={railViews}
                       selection={selection}
                       activeId={activeId}
                       wires={wireSelection.wires}
                       contentRef={viewport.contentRef}
                       contentSize={viewport.contentSize}
                       onPinPress={handlePinPress}
+                      onPinToggle={handlePinToggle}
+                      onPinContextMenu={handlePinContextMenu}
                     />
                   </div>
                 </div>
@@ -330,10 +520,17 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         <ActiveNodeBar
           pin={activePin}
           communityLabel={communityLabel}
+          nodeState={activeNodeState}
           selectionCount={selection.length}
           wireCount={wireSelection.wires.length}
           hiddenWireCount={wireSelection.hiddenCount}
+          canPreview={canPreview}
+          canEdit={canEdit}
           onClear={clearSelection}
+          onZoom={() => handleNodeAction(activePin.id, 'zoom')}
+          onCollapse={() => handleNodeAction(activePin.id, 'collapse')}
+          onOpenPreview={() => handleOpenPreview(activePin)}
+          onOpenEditor={() => void handleOpenEditor(activePin)}
         />
       ) : null}
 
@@ -347,6 +544,20 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         onResetZoom={viewport.resetZoom}
         onFit={viewport.fit}
       />
+
+      {menu && menuPin ? (
+        <PinContextMenu
+          pin={menuPin}
+          nodeState={nodeStateOf(uiState, menuPin.id)}
+          point={{ x: menu.x, y: menu.y }}
+          containerSize={rootSize}
+          onCopyPath={() => void handleCopyPath(menuPin)}
+          onZoom={() => handleNodeAction(menuPin.id, 'zoom')}
+          onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
+          onOpenEditor={() => void handleOpenEditor(menuPin)}
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
     </div>
   );
 }

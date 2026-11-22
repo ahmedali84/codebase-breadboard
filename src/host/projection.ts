@@ -62,6 +62,19 @@ function normalizePosixPath(raw: string): string {
 }
 
 /**
+ * Graphify emits Python/JS docstrings and `# NOTE:`-style comments as separate
+ * `rationale` nodes linked by `rationale_for`.
+ *
+ * They annotate code rather than declare it, so the breadboard projection
+ * excludes them: keeping them would add phantom symbol rows, inflate symbol
+ * counts and pollute per-symbol degrees. The raw Graphify graph is untouched,
+ * so a future semantic recipe can still use them.
+ */
+function isRationaleAnnotation(node: RawGraphNode): boolean {
+  return node.file_type === 'rationale';
+}
+
+/**
  * Whether a Graphify `source_file` is a real file inside the workspace.
  *
  * Graphify emits stub nodes for unresolved imports (`node:fs`, external
@@ -179,6 +192,9 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
 
   for (const node of nodes) {
     if (!node || typeof node.id !== 'string') continue;
+    // Docstring/rationale annotations are not code symbols; skip them before
+    // they can join fileSymbols, community counts or degree maps.
+    if (isRationaleAnnotation(node)) continue;
     const src = normalizePosixPath(node.source_file ?? '');
     if (!src) continue;
     nodeFile.set(node.id, src);

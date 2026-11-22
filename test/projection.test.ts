@@ -38,6 +38,13 @@ const rawGraph = {
     { id: 'escape1', label: 'escape', source_file: '../outside.ts' },
     { id: 'dir1', label: 'directory', source_file: 'src' },
     { id: 'nosrc', label: 'no source' },
+    {
+      id: 'r1',
+      label: 'why alpha exists',
+      source_file: 'src/a.ts',
+      source_location: 'L3',
+      file_type: 'rationale',
+    },
   ],
   links: [
     { source: 'a1', target: 'b1', relation: 'imports', weight: 2 },
@@ -50,6 +57,8 @@ const rawGraph = {
     { source: 'escape1', target: 'a1', relation: 'imports', weight: 1 },
     { source: 'b1', target: 'dir1', relation: 'contains', weight: 1 },
     { source: 'nosrc', target: 'a1', relation: 'imports', weight: 1 },
+    { source: 'r1', target: 'a1', relation: 'rationale_for', weight: 1 },
+    { source: 'r1', target: 'b1', relation: 'rationale_for', weight: 1 },
   ],
 };
 
@@ -115,6 +124,27 @@ describe('projection workspace filtering', () => {
     expect(byPath.get('package.json')!.isOrphan).toBe(true);
     expect(byPath.get('src/a.ts')!.isOrphan).toBe(false);
     expect(byPath.get('src/a.ts')!.communityColor).not.toBe(byPath.get('src/b.ts')!.communityColor);
+  });
+
+  test('drops Graphify rationale annotations from symbols and degrees', () => {
+    const { root, graphPath } = makeWorkspace();
+    const graph = load(root, graphPath);
+    const pins = graph.rails.flatMap((rail) => rail.sections.flatMap((section) => section.pins));
+    const byPath = new Map(pins.map((pin) => [pin.filePath, pin]));
+    const a = byPath.get('src/a.ts')!;
+    const b = byPath.get('src/b.ts')!;
+
+    expect(a.symbols.map((symbol) => symbol.id)).toEqual(['a1', 'a2']);
+    expect(a.symbolCount).toBe(2);
+    expect(a.symbols.find((symbol) => symbol.id === 'a1')!.inDegree).toBe(0);
+    expect(b.symbols.find((symbol) => symbol.id === 'b1')!.inDegree).toBe(2);
+
+    // The rationale_for links must not become a cross-file wire or inflate the
+    // existing a.ts -> b.ts weight.
+    expect(graph.stats.edgeCount).toBe(2);
+    expect(graph.edges[0]!.weight).toBe(3);
+    expect(graph.stats.symbolCount).toBe(5);
+    expect(graph.stats.totalNodes).toBe(9);
   });
 
   test('a deleted file disappears on the next load', () => {

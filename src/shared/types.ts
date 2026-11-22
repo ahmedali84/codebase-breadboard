@@ -16,6 +16,33 @@ export interface EnvironmentDiagnostics {
   readonly error?: string;
 }
 
+/** Per-pin presentation state: collapsed, or zoomed open inline. */
+export type BreadboardNodeState = 'collapsed' | 'zoomed';
+
+/**
+ * Persisted per-graph canvas state.
+ *
+ * Ordering overrides are intentionally sparse: ids not listed keep the
+ * deterministic projection order, so files added by a later index appear in
+ * their natural position instead of being pushed to the end.
+ */
+export interface BreadboardGraphUiState {
+  /** Rail ids in user order; unknown ids are ignored. */
+  readonly railOrder: readonly string[];
+  /** Rail id -> pin ids (file paths) in user order, applied within sections. */
+  readonly pinOrder: Readonly<Record<string, readonly string[]>>;
+  /** Pin id -> zoomed state. Collapsed pins have no entry. */
+  readonly nodeStates: Readonly<Record<string, BreadboardNodeState>>;
+}
+
+/** Current on-disk schema version for `ui-state.json`. */
+export const BREADBOARD_UI_STATE_VERSION = 1;
+
+/** A fresh state object; never share one mutable default between callers. */
+export function emptyGraphUiState(): BreadboardGraphUiState {
+  return { railOrder: [], pinOrder: {}, nodeStates: {} };
+}
+
 export interface BreadboardSymbol {
   readonly id: string;
   readonly label: string;

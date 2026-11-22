@@ -72,4 +72,16 @@ export class BreadboardRpcClient {
   checkEnvironment(force = false, signal?: AbortSignal): Promise<EnvironmentDiagnostics> {
     return this.invoke<EnvironmentDiagnostics>('checkEnvironment', { force }, signal);
   }
+
+  openInSystemEditor(
+    workspacePath: string,
+    filePath: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly opened: true; readonly path: string }> {
+    return this.invoke<{ readonly opened: true; readonly path: string }>(
+      'openInSystemEditor',
+      { workspacePath, filePath },
+      signal,
+    );
+  }
 }

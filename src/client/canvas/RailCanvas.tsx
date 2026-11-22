@@ -1,68 +1,21 @@
 import React from 'react';
-import type { BreadboardPin, ProjectedGraph } from '../../shared/types.js';
-import { markerSize, type Point, type WireEdge } from './model.js';
+import type { RailView } from './layout.js';
+import { type Point, type WireEdge } from './model.js';
 import { pinAnchor } from './measure.js';
+import { PinRow } from './PinRow.js';
 import { WireLayer } from './WireLayer.js';
 
 export interface RailCanvasProps {
-  readonly graph: ProjectedGraph;
+  readonly rails: readonly RailView[];
   readonly selection: readonly string[];
   readonly activeId: string | null;
   readonly wires: readonly WireEdge[];
   readonly contentRef: React.RefObject<HTMLDivElement>;
   readonly contentSize: { readonly width: number; readonly height: number };
   readonly onPinPress: (id: string, additive: boolean) => void;
+  readonly onPinToggle: (id: string) => void;
+  readonly onPinContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
 }
-
-interface PinRowProps {
-  readonly pin: BreadboardPin;
-  readonly selected: boolean;
-  readonly active: boolean;
-  readonly register: (id: string, element: HTMLButtonElement | null) => void;
-  readonly onPress: (id: string, additive: boolean) => void;
-}
-
-function pinTitle(pin: BreadboardPin): string {
-  const parts = [
-    pin.filePath,
-    `${pin.symbolCount} symbols · ${pin.outDegree} out / ${pin.inDegree} in`,
-  ];
-  if (pin.isOrphan) parts.push('orphan (no file-level edges)');
-  return parts.join('\n');
-}
-
-const PinRow = React.memo(function PinRow({ pin, selected, active, register, onPress }: PinRowProps) {
-  const size = markerSize(pin.normalizedSize);
-  const markerStyle: React.CSSProperties = {
-    width: size,
-    height: size,
-    borderColor: pin.communityColor,
-    borderStyle: pin.isOrphan ? 'dashed' : 'solid',
-    backgroundColor: pin.isOrphan ? 'transparent' : `${pin.communityColor}33`,
-  };
-
-  return (
-    <button
-      type="button"
-      className={`bb-pin${pin.isOrphan ? ' bb-pin-orphan' : ''}`}
-      aria-pressed={selected}
-      data-bb-active={active ? 'true' : undefined}
-      data-bb-pin={pin.id}
-      title={pinTitle(pin)}
-      ref={(element) => {
-        register(pin.id, element);
-      }}
-      onClick={(event) => {
-        onPress(pin.id, event.ctrlKey || event.metaKey);
-      }}
-    >
-      <span className="bb-pin-label">{pin.fileName}</span>
-      <span className="bb-pin-slot" data-bb-pin-slot>
-        <span className="bb-pin-marker" style={markerStyle} />
-      </span>
-    </button>
-  );
-});
 
 function anchorsEqual(a: ReadonlyMap<string, Point>, b: ReadonlyMap<string, Point>): boolean {
   if (a.size !== b.size) return false;
@@ -81,8 +34,22 @@ function railLabel(railId: string, label: string): string {
  * Rails, subdir sections and pins in content coordinates. The parent owns the
  * scroll viewport and zoom; this component measures the marker slots for the
  * current wires and paints the overlay above the rails.
+ *
+ * The view array is part of the anchor effect dependencies: a reorder or zoom
+ * can move pins without changing the content size, and stale anchors would
+ * leave wires pointing at the old marker positions.
  */
-export function RailCanvas({ graph, selection, activeId, wires, contentRef, contentSize, onPinPress }: RailCanvasProps) {
+export function RailCanvas({
+  rails,
+  selection,
+  activeId,
+  wires,
+  contentRef,
+  contentSize,
+  onPinPress,
+  onPinToggle,
+  onPinContextMenu,
+}: RailCanvasProps) {
   const pinElements = React.useRef(new Map<string, HTMLButtonElement>());
   const [anchors, setAnchors] = React.useState<ReadonlyMap<string, Point>>(() => new Map());
 
@@ -115,12 +82,12 @@ export function RailCanvas({ graph, selection, activeId, wires, contentRef, cont
     }
 
     setAnchors((previous) => (anchorsEqual(previous, next) ? previous : next));
-  }, [contentRef, contentSize.width, contentSize.height, wires, graph]);
+  }, [contentRef, contentSize.width, contentSize.height, wires, rails]);
 
   return (
     <>
       <div className="bb-rails">
-        {graph.rails.map((rail) => (
+        {rails.map((rail) => (
           <div className="bb-rail" key={rail.id} data-bb-rail={rail.id}>
             <div
               className="bb-rail-head"
@@ -138,14 +105,19 @@ export function RailCanvas({ graph, selection, activeId, wires, contentRef, cont
                     </div>
                   ) : null}
                   <div className="bb-pins">
-                    {section.pins.map((pin) => (
+                    {section.pins.map((pinView) => (
                       <PinRow
-                        key={pin.id}
-                        pin={pin}
-                        selected={selectionSet.has(pin.id)}
-                        active={pin.id === activeId}
+                        key={pinView.pin.id}
+                        pin={pinView.pin}
+                        nodeState={pinView.nodeState}
+                        symbols={pinView.symbols}
+                        hiddenSymbolCount={pinView.hiddenSymbolCount}
+                        selected={selectionSet.has(pinView.pin.id)}
+                        active={pinView.pin.id === activeId}
                         register={registerPin}
                         onPress={onPinPress}
+                        onToggle={onPinToggle}
+                        onContextMenu={onPinContextMenu}
                       />
                     ))}
                   </div>

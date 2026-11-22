@@ -4,7 +4,8 @@ A DeepSeek Harness plugin that visualizes a workspace codebase as a vertical
 electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
-manual Graphify setup is required.
+manual Graphify setup is required. Pins zoom inline to show their symbols, with a
+right-click menu, Collapse All, DSH preview, and host system-editor actions.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
 
@@ -48,7 +49,7 @@ right sidebar, or run `/breadboard` in a session.
 
 ```sh
 bun run hooks:install   # once per clone: pre-commit build check
-bun test                # geometry, selection and projection tests
+bun test                # geometry, layout, selection, preview and projection tests
 bun run build           # dist/index.js + dist/client.js
 bun run verify          # tests + build + artifact and identity assertions
 ```
@@ -74,12 +75,28 @@ that the tab renders or that Graphify indexing works.
    including the 10% and 250% clamps.
 5. Hover the copy icon next to the active file name (tooltip **Copy path**), click
    it, and paste; the copied text is workspace-relative.
-6. Click **Refresh**. The canvas stays visible with an indexing banner, and the
-   selection survives for files that still exist. Switch workspace and confirm
-   the canvas, selection and zoom reset.
-7. Run `/breadboard status` and `/breadboard refresh`; call the
-   `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
-   lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
+6. Double-click a pin. Its symbols render inline beneath it; confirm the rows are
+   code symbols only (Graphify's `rationale` docstring/comment annotations are
+   excluded) and that each symbol marker lines up in the same right-hand slot as
+   the file pin's marker. Double-click the pin again to collapse it.
+7. Select a pin and use the Active Node Bar: **Zoom** renders the symbols inline
+   beneath the still-selectable file row (wires stay anchored to its marker), and
+   **Collapse** removes them. **Collapse All** in the Top Bar clears every zoomed
+   pin without clearing the selection.
+8. Right-click a pin. The menu appears at the pointer, stays inside the panel,
+   disables actions that do not apply, and closes on Escape or an outside click.
+   Exercise **Copy filepath**, **Zoom**, **Collapse**, and **Open in editor** (the
+   file opens on the DSH host machine; a missing opener reports an error instead).
+9. With a pin selected, click **Preview** in the Active Node Bar: the file opens
+   in a DSH preview tab beside Breadboard, not in place of it. **Editor** uses the
+   host's default application, and **Copy** keeps the workspace-relative path.
+10. Click **Refresh**. The canvas stays visible with an indexing banner;
+    selection and node zoom state survive for files that still exist. Switch
+    workspace and confirm the canvas, selection, node zoom state, and viewport
+    zoom reset.
+11. Run `/breadboard status` and `/breadboard refresh`; call the
+    `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
+    lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
 
 Plugin data, including the Graphify index, is stored under
 `$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the

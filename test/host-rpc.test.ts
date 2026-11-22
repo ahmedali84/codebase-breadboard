@@ -1,0 +1,97 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BREADBOARD_API_PATH } from '../src/shared/types.js';
+import { apply } from '../src/host/index.js';
+
+interface RegisteredRoute {
+  readonly path: string;
+  readonly fetch: (request: Request) => Promise<Response>;
+}
+
+const temporaryDirectories: string[] = [];
+
+afterEach(() => {
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function makeWorkspace(): string {
+  const root = mkdtempSync(join(tmpdir(), 'breadboard-rpc-'));
+  temporaryDirectories.push(root);
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n');
+  return root;
+}
+
+function registerRoute(): RegisteredRoute {
+  const routes: RegisteredRoute[] = [];
+  const ctx = {
+    effect: (fn: () => unknown) => fn(),
+    connection: {
+      fetch: {
+        register: (route: RegisteredRoute) => {
+          routes.push(route);
+        },
+      },
+    },
+    inject: () => undefined,
+  };
+  apply(ctx);
+  const route = routes.find((entry) => entry.path === BREADBOARD_API_PATH);
+  if (!route) throw new Error('breadboard route was not registered');
+  return route;
+}
+
+function post(route: RegisteredRoute, body: unknown): Promise<Response> {
+  return route.fetch(
+    new Request(`http://localhost${BREADBOARD_API_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    }),
+  );
+}
+
+describe('breadboard RPC route', () => {
+  test('rejects invalid JSON with 400', async () => {
+    const route = registerRoute();
+    const response = await post(route, '{not json');
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'bad_request' } });
+  });
+
+  test('rejects an unknown endpoint with 404', async () => {
+    const route = registerRoute();
+    const response = await post(route, { endpoint: 'nope', payload: {} });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  test('validates the workspace and file path for the editor endpoint', async () => {
+    const route = registerRoute();
+    const root = makeWorkspace();
+
+    const missingWorkspace = await post(route, {
+      endpoint: 'openInSystemEditor',
+      payload: { workspacePath: join(root, 'missing'), filePath: 'src/a.ts' },
+    });
+    expect(missingWorkspace.status).toBe(400);
+
+    const missingFile = await post(route, {
+      endpoint: 'openInSystemEditor',
+      payload: { workspacePath: root, filePath: 'src/missing.ts' },
+    });
+    expect(missingFile.status).toBe(400);
+    expect(await missingFile.json()).toMatchObject({ ok: false, error: { code: 'invalid_path' } });
+
+    const missingPath = await post(route, {
+      endpoint: 'openInSystemEditor',
+      payload: { workspacePath: root },
+    });
+    expect(missingPath.status).toBe(400);
+    expect(await missingPath.json()).toMatchObject({ ok: false, error: { code: 'invalid_path' } });
+  });
+});
