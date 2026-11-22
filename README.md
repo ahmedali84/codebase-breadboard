@@ -87,10 +87,10 @@ that the tab renders or that Graphify indexing works.
    file-level container node are excluded) and that each symbol marker lines up
    in the same right-hand slot as the file pin's marker. Double-click the pin
    again to collapse it.
-7. Select a pin and use the Active Node Bar: **Expand** renders the symbols inline
-   beneath the still-selectable file row (wires stay anchored to its marker), and
-   **Collapse** removes them. **Collapse All** in the Top Bar clears every expanded
-   pin without clearing the selection.
+7. Select a pin and use the Active Node Bar's **Expand / Collapse** toggle: it
+   renders the symbols inline beneath the still-selectable file row (wires stay
+   anchored to its marker) and removes them again. **Collapse All** in the Top Bar
+   clears every expanded pin without clearing the selection.
 8. Expand a file and click a symbol row. The symbol becomes selected and its
    incident declaration edges draw at the symbol marker. `Ctrl+Click` another
    symbol to add it. A remote symbol whose row is visible draws symbol-to-symbol;
@@ -104,8 +104,10 @@ that the tab renders or that Graphify indexing works.
    Exercise **Copy filepath**, **Expand**, **Collapse**, and **Open in editor** (the
    file opens on the DSH host machine; a missing opener reports an error instead).
 10. With a pin selected, click **Preview** in the Active Node Bar: the file opens
-   in a DSH preview tab beside Breadboard, not in place of it. **Editor** uses the
-   host's default application, and **Copy** keeps the workspace-relative path.
+    in a DSH preview tab beside Breadboard, not in place of it. With a symbol
+    selected, Preview opens at that symbol's source line and the preview highlights
+    it; a file-only selection opens without a line. **Copy** keeps the
+    workspace-relative path.
 11. Drag a rail by its header: a brand insertion line appears before/after the
     target rail; drop to reorder. Drag a pin by its row within its own section
     (cross-section drops are refused). Reorder a rail and a pin, then click

@@ -39,7 +39,7 @@ import {
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
 import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
-import { sessionFileAddress } from './preview.js';
+import { previewLine, sessionFileAddress } from './preview.js';
 
 export interface BreadboardTabProps {
   readonly rpc: BreadboardRpcClient;
@@ -50,7 +50,10 @@ export interface BreadboardTabProps {
       readonly visible: boolean;
       readonly actions: {
         readonly bindCommands: (commands: { readonly refresh?: () => void }) => () => void;
-        readonly openResource: (address: string) => void;
+        readonly openResource: (
+          address: string,
+          options?: { readonly params?: { readonly line?: number } },
+        ) => void;
       };
     };
   };
@@ -516,9 +519,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   );
 
   const handleOpenPreview = React.useCallback(
-    (pin: BreadboardPin) => {
+    (pin: BreadboardPin, symbol: BreadboardSymbol | null = null) => {
       if (typeof openResource !== 'function') {
-        showNotice('DSH preview is unavailable in this build; use Open in editor.', 'error');
+        showNotice('DSH preview is unavailable in this build.', 'error');
         return;
       }
       if (!sessionId) {
@@ -526,7 +529,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         return;
       }
       try {
-        openResource(sessionFileAddress(sessionId, pin.filePath));
+        const address = sessionFileAddress(sessionId, pin.filePath);
+        const line = symbol ? previewLine(symbol.sourceLocation) : undefined;
+        if (line !== undefined) openResource(address, { params: { line } });
+        else openResource(address);
       } catch (error) {
         showNotice(`Could not open DSH preview: ${errorMessage(error)}`, 'error');
       }
@@ -551,7 +557,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   );
 
   const canPreview = typeof openResource === 'function' && Boolean(sessionId);
-  const canEdit = Boolean(cwd);
   const isIndexing = state?.status === 'indexing' || loading;
 
   let centered: React.ReactNode;
@@ -756,12 +761,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           hiddenWireCount={hiddenWireCount}
           connections={connections}
           canPreview={canPreview}
-          canEdit={canEdit}
           onClear={clearSelection}
-          onExpand={() => handleNodeAction(activePin.id, 'expand')}
-          onCollapse={() => handleNodeAction(activePin.id, 'collapse')}
-          onOpenPreview={() => handleOpenPreview(activePin)}
-          onOpenEditor={() => void handleOpenEditor(activePin)}
+          onToggleExpand={() => handleNodeAction(activePin.id, 'toggle')}
+          onOpenPreview={() => handleOpenPreview(activePin, activeSymbol)}
           onConnectionPress={handleConnectionPress}
         />
       ) : null}

@@ -93,12 +93,9 @@ export interface ActiveNodeBarProps {
   readonly hiddenWireCount: number;
   readonly connections: readonly BreadboardConnection[];
   readonly canPreview: boolean;
-  readonly canEdit: boolean;
   readonly onClear: () => void;
-  readonly onExpand: () => void;
-  readonly onCollapse: () => void;
+  readonly onToggleExpand: () => void;
   readonly onOpenPreview: () => void;
-  readonly onOpenEditor: () => void;
   readonly onConnectionPress: (fileId: string) => void;
 }
 
@@ -156,12 +153,9 @@ export function ActiveNodeBar({
   hiddenWireCount,
   connections,
   canPreview,
-  canEdit,
   onClear,
-  onExpand,
-  onCollapse,
+  onToggleExpand,
   onOpenPreview,
-  onOpenEditor,
   onConnectionPress,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
@@ -257,20 +251,11 @@ export function ActiveNodeBar({
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={!availability.expand}
-          onClick={onExpand}
-          title="Expand symbols inline on this rail"
+          disabled={!availability.expand && !availability.collapse}
+          onClick={onToggleExpand}
+          title={nodeState === 'expanded' ? 'Collapse symbols inline' : 'Expand symbols inline'}
         >
-          Expand
-        </button>
-        <button
-          type="button"
-          className="bb-btn bb-btn-small"
-          disabled={!availability.collapse}
-          onClick={onCollapse}
-          title="Collapse this pin"
-        >
-          Collapse
+          {nodeState === 'expanded' ? 'Collapse' : 'Expand'}
         </button>
         <span className="bb-actionrow-gap" />
         <button
@@ -278,18 +263,13 @@ export function ActiveNodeBar({
           className="bb-btn bb-btn-small bb-btn-quiet"
           disabled={!canPreview}
           onClick={onOpenPreview}
-          title="Open this file in a DSH preview tab"
+          title={
+            symbol?.sourceLocation
+              ? `Open this file in a DSH preview tab at ${symbol.sourceLocation}`
+              : 'Open this file in a DSH preview tab'
+          }
         >
           Preview
-        </button>
-        <button
-          type="button"
-          className="bb-btn bb-btn-small bb-btn-quiet"
-          disabled={!canEdit}
-          onClick={onOpenEditor}
-          title="Open this file in the host's default editor"
-        >
-          Editor
         </button>
       </div>
       {connections.length > 0 ? (

@@ -25,3 +25,16 @@ export function sessionFileAddress(sessionId: string, path: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
   return `${FILE_ADDRESS_PREFIX}session/${encodeSegment(sessionId)}/${encodePath(normalized)}`;
 }
+
+/**
+ * Convert Graphify's `source_location` (`L68`) to the 1-based line expected by
+ * DSH's file preview navigation. Unknown or malformed locations return
+ * `undefined`, leaving the preview at its existing position.
+ */
+export function previewLine(sourceLocation: string | null | undefined): number | undefined {
+  if (!sourceLocation) return undefined;
+  const match = /^L(\d+)(?:\b|$)/.exec(sourceLocation.trim());
+  if (!match) return undefined;
+  const line = Number(match[1]);
+  return Number.isInteger(line) && line >= 1 ? line : undefined;
+}

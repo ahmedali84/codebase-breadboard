@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { sessionFileAddress } from '../src/client/preview.js';
+import { previewLine, sessionFileAddress } from '../src/client/preview.js';
 
 describe('sessionFileAddress', () => {
   test('builds a session-scoped file address', () => {
@@ -25,5 +25,15 @@ describe('sessionFileAddress', () => {
     expect(sessionFileAddress('s1', 'C:/project/a.ts')).toBe(
       'dsh-resource://file/session/s1/C:/project/a.ts',
     );
+  });
+});
+
+describe('previewLine', () => {
+  test('converts Graphify L-locations to 1-based lines', () => {
+    expect(previewLine('L68')).toBe(68);
+    expect(previewLine(' L1 ')).toBe(1);
+    expect(previewLine('L12-L15')).toBe(12);
+    expect(previewLine('68')).toBe(undefined);
+    expect(previewLine(null)).toBe(undefined);
   });
 });
