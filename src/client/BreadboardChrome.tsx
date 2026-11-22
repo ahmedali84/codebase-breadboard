@@ -16,7 +16,7 @@ export interface TopBarProps {
   readonly status: WorkspaceIndexStatus;
   readonly isIndexing: boolean;
   readonly refreshDisabled: boolean;
-  readonly zoomedCount: number;
+  readonly expandedCount: number;
   readonly onRefresh: () => void;
   readonly onCollapseAll: () => void;
 }
@@ -27,7 +27,7 @@ export function TopBar({
   status,
   isIndexing,
   refreshDisabled,
-  zoomedCount,
+  expandedCount,
   onRefresh,
   onCollapseAll,
 }: TopBarProps) {
@@ -61,9 +61,9 @@ export function TopBar({
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={zoomedCount === 0}
+          disabled={expandedCount === 0}
           onClick={onCollapseAll}
-          title="Collapse all zoomed pins"
+          title="Collapse all expanded pins"
         >
           Collapse All
         </button>
@@ -91,7 +91,7 @@ export interface ActiveNodeBarProps {
   readonly canPreview: boolean;
   readonly canEdit: boolean;
   readonly onClear: () => void;
-  readonly onZoom: () => void;
+  readonly onExpand: () => void;
   readonly onCollapse: () => void;
   readonly onOpenPreview: () => void;
   readonly onOpenEditor: () => void;
@@ -143,7 +143,7 @@ export function ActiveNodeBar({
   canPreview,
   canEdit,
   onClear,
-  onZoom,
+  onExpand,
   onCollapse,
   onOpenPreview,
   onOpenEditor,
@@ -208,7 +208,7 @@ export function ActiveNodeBar({
           {communityLabel}
         </span>
         <span>{pin.symbolCount} symbols</span>
-        {nodeState === 'zoomed' ? <span className="bb-badge">Zoomed</span> : null}
+        {nodeState === 'expanded' ? <span className="bb-badge">Expanded</span> : null}
         <span className="bb-degree bb-degree-out" title="Outgoing wires are cyan">
           {pin.outDegree} out
         </span>
@@ -227,11 +227,11 @@ export function ActiveNodeBar({
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={!availability.zoom}
-          onClick={onZoom}
-          title="Show symbols inline on this rail"
+          disabled={!availability.expand}
+          onClick={onExpand}
+          title="Expand symbols inline on this rail"
         >
-          Zoom
+          Expand
         </button>
         <button
           type="button"

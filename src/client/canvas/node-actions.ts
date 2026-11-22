@@ -1,15 +1,15 @@
 import type { BreadboardNodeState } from '../../shared/types.js';
 
 export interface NodeActionAvailability {
-  readonly zoom: boolean;
+  readonly expand: boolean;
   readonly collapse: boolean;
 }
 
 /**
- * Which Zoom / Collapse affordances apply to one pin.
+ * Which Expand / Collapse affordances apply to one pin.
  *
- * A pin without symbols cannot reveal children, so Zoom is unavailable; Collapse
- * only applies while the pin is zoomed.
+ * A pin without symbols cannot reveal children, so Expand is unavailable;
+ * Collapse only applies while the pin is expanded.
  */
 export function nodeActionAvailability(
   symbolCount: number,
@@ -17,7 +17,7 @@ export function nodeActionAvailability(
 ): NodeActionAvailability {
   const hasSymbols = symbolCount > 0;
   return {
-    zoom: hasSymbols && nodeState !== 'zoomed',
-    collapse: nodeState === 'zoomed',
+    expand: hasSymbols && nodeState !== 'expanded',
+    collapse: nodeState === 'expanded',
   };
 }

@@ -15,7 +15,7 @@ import {
   collapseAllNodes,
   nextNodeState,
   nodeStateOf,
-  zoomedNodeCount,
+  expandedNodeCount,
   withNodeState,
   type NodeAction,
 } from './canvas/layout.js';
@@ -137,7 +137,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }, [tab.actions, handleRefresh]);
 
   // A different session workspace invalidates the graph, selection, viewport,
-  // node zoom state and any open menu.
+  // node expansion state and any open menu.
   React.useEffect(() => {
     setState(null);
     setRpcError(null);
@@ -157,7 +157,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     return () => controller.abort();
   }, [cwd, tab.visible, fetchState]);
 
-  // Poll while indexing; selection, node zoom and viewport survive the graph
+  // Poll while indexing; selection, node expansion and viewport survive the graph
   // replacement.
   React.useEffect(() => {
     if (!cwd || !tab.visible || state?.status !== 'indexing') return;
@@ -223,7 +223,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     () => (graph ? buildRailViews(graph, uiState) : []),
     [graph, uiState],
   );
-  const zoomedCount = React.useMemo(() => zoomedNodeCount(railViews), [railViews]);
+  const expandedCount = React.useMemo(() => expandedNodeCount(railViews), [railViews]);
   const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
 
   const handlePinPress = React.useCallback(
@@ -425,7 +425,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         status={state?.status ?? 'idle'}
         isIndexing={isIndexing}
         refreshDisabled={!cwd || isIndexing}
-        zoomedCount={zoomedCount}
+        expandedCount={expandedCount}
         onRefresh={() => void handleRefresh()}
         onCollapseAll={handleCollapseAll}
       />
@@ -527,7 +527,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           canPreview={canPreview}
           canEdit={canEdit}
           onClear={clearSelection}
-          onZoom={() => handleNodeAction(activePin.id, 'zoom')}
+          onExpand={() => handleNodeAction(activePin.id, 'expand')}
           onCollapse={() => handleNodeAction(activePin.id, 'collapse')}
           onOpenPreview={() => handleOpenPreview(activePin)}
           onOpenEditor={() => void handleOpenEditor(activePin)}
@@ -552,7 +552,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           point={{ x: menu.x, y: menu.y }}
           containerSize={rootSize}
           onCopyPath={() => void handleCopyPath(menuPin)}
-          onZoom={() => handleNodeAction(menuPin.id, 'zoom')}
+          onExpand={() => handleNodeAction(menuPin.id, 'expand')}
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
           onOpenEditor={() => void handleOpenEditor(menuPin)}
           onClose={() => setMenu(null)}

@@ -16,8 +16,8 @@ export interface EnvironmentDiagnostics {
   readonly error?: string;
 }
 
-/** Per-pin presentation state: collapsed, or zoomed open inline. */
-export type BreadboardNodeState = 'collapsed' | 'zoomed';
+/** Per-pin presentation state: collapsed, or expanded inline. */
+export type BreadboardNodeState = 'collapsed' | 'expanded';
 
 /**
  * Persisted per-graph canvas state.
@@ -31,7 +31,7 @@ export interface BreadboardGraphUiState {
   readonly railOrder: readonly string[];
   /** Rail id -> pin ids (file paths) in user order, applied within sections. */
   readonly pinOrder: Readonly<Record<string, readonly string[]>>;
-  /** Pin id -> zoomed state. Collapsed pins have no entry. */
+  /** Pin id -> expanded state. Collapsed pins have no entry. */
   readonly nodeStates: Readonly<Record<string, BreadboardNodeState>>;
 }
 

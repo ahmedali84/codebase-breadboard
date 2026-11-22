@@ -30,6 +30,7 @@ const rawGraph = {
   nodes: [
     { id: 'a1', label: 'alpha', source_file: './src/a.ts', community: 0, community_name: 'Alpha', source_location: 'L1' },
     { id: 'a2', label: 'beta', source_file: 'src/a.ts', community: 0, community_name: 'Alpha', source_location: 'L2' },
+    { id: 'src_a', label: 'a.ts', source_file: 'src/a.ts', community: 0, community_name: 'Alpha', source_location: 'L1' },
     { id: 'b1', label: 'gamma', source_file: 'src/b.ts', community: 1, community_name: 'Beta' },
     { id: 'c1', label: 'delta', source_file: 'src/deep/c.ts', community: 2 },
     { id: 'pkg1', label: 'name', source_file: 'package.json' },
@@ -124,6 +125,21 @@ describe('projection workspace filtering', () => {
     expect(byPath.get('package.json')!.isOrphan).toBe(true);
     expect(byPath.get('src/a.ts')!.isOrphan).toBe(false);
     expect(byPath.get('src/a.ts')!.communityColor).not.toBe(byPath.get('src/b.ts')!.communityColor);
+  });
+
+  test('drops Graphify file-level nodes from a pin but keeps the file pin', () => {
+    const { root, graphPath } = makeWorkspace();
+    const graph = load(root, graphPath);
+    const pins = graph.rails.flatMap((rail) => rail.sections.flatMap((section) => section.pins));
+    const byPath = new Map(pins.map((pin) => [pin.filePath, pin]));
+    const a = byPath.get('src/a.ts')!;
+
+    expect(a.symbols.map((symbol) => symbol.id)).not.toContain('src_a');
+    expect(a.symbols.map((symbol) => symbol.id)).toEqual(['a1', 'a2']);
+    expect(a.symbolCount).toBe(2);
+    expect(graph.stats.fileCount).toBe(4);
+    expect(graph.stats.symbolCount).toBe(5);
+    expect(graph.stats.totalNodes).toBe(9);
   });
 
   test('drops Graphify rationale annotations from symbols and degrees', () => {

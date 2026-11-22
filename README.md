@@ -4,7 +4,7 @@ A DeepSeek Harness plugin that visualizes a workspace codebase as a vertical
 electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
-manual Graphify setup is required. Pins zoom inline to show their symbols, with a
+manual Graphify setup is required. Pins expand inline to show their symbols, with a
 right-click menu, Collapse All, DSH preview, and host system-editor actions.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
@@ -76,23 +76,24 @@ that the tab renders or that Graphify indexing works.
 5. Hover the copy icon next to the active file name (tooltip **Copy path**), click
    it, and paste; the copied text is workspace-relative.
 6. Double-click a pin. Its symbols render inline beneath it; confirm the rows are
-   code symbols only (Graphify's `rationale` docstring/comment annotations are
-   excluded) and that each symbol marker lines up in the same right-hand slot as
-   the file pin's marker. Double-click the pin again to collapse it.
-7. Select a pin and use the Active Node Bar: **Zoom** renders the symbols inline
+   declarations only (Graphify's `rationale` docstring/comment annotations and
+   file-level container node are excluded) and that each symbol marker lines up
+   in the same right-hand slot as the file pin's marker. Double-click the pin
+   again to collapse it.
+7. Select a pin and use the Active Node Bar: **Expand** renders the symbols inline
    beneath the still-selectable file row (wires stay anchored to its marker), and
-   **Collapse** removes them. **Collapse All** in the Top Bar clears every zoomed
+   **Collapse** removes them. **Collapse All** in the Top Bar clears every expanded
    pin without clearing the selection.
 8. Right-click a pin. The menu appears at the pointer, stays inside the panel,
    disables actions that do not apply, and closes on Escape or an outside click.
-   Exercise **Copy filepath**, **Zoom**, **Collapse**, and **Open in editor** (the
+   Exercise **Copy filepath**, **Expand**, **Collapse**, and **Open in editor** (the
    file opens on the DSH host machine; a missing opener reports an error instead).
 9. With a pin selected, click **Preview** in the Active Node Bar: the file opens
    in a DSH preview tab beside Breadboard, not in place of it. **Editor** uses the
    host's default application, and **Copy** keeps the workspace-relative path.
 10. Click **Refresh**. The canvas stays visible with an indexing banner;
-    selection and node zoom state survive for files that still exist. Switch
-    workspace and confirm the canvas, selection, node zoom state, and viewport
+    selection and node expansion state survive for files that still exist. Switch
+    workspace and confirm the canvas, selection, node expansion state, and viewport
     zoom reset.
 11. Run `/breadboard status` and `/breadboard refresh`; call the
     `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page

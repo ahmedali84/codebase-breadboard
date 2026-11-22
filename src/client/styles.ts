@@ -431,11 +431,11 @@ export const BREADBOARD_STYLES = `
   opacity: 0.7;
 }
 
-.bb-pin[data-bb-node-state="zoomed"] .bb-pin-label {
+.bb-pin[data-bb-node-state="expanded"] .bb-pin-label {
   font-weight: 600;
 }
 
-/* Child symbols under a zoomed pin */
+/* Child symbols under an expanded pin */
 .bb-symbols {
   display: flex;
   flex-direction: column;

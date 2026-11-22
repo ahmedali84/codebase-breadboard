@@ -25,7 +25,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Triggered from the right-sidebar Guide (`+`) or via `/breadboard` in chat.
    - **Top Bar:** Active graph name (quick-switcher dropdown) · Collapse All · Refresh · Manage Graphs.
    - **Canvas:** Breadboard rails + SVG jumper wires.
-   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Zoom / Collapse, Open in DSH preview / system editor (`xdg-open`).
+   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Expand / Collapse, Open in DSH preview / system editor (`xdg-open`).
    - **Status Bar:** Node stats (total / files / symbols; in Diff mode `+A ~M -D` + git range) · Graphify sync badge · Zoom controls (`- 100% + Fit`).
 2. **Main Plugin Manager (`sidebar.panellist` + main panel)** *(Phase 5)*:
    - Unified graph list (`Map` / `Diff` badges + filter pills), active indicator, git-unavailable guard.
@@ -35,9 +35,9 @@ Instead of circular force-directed hairballs that waste vertical space and force
 - `Click` node → select single node (becomes active node).
 - `Ctrl + Click` node → toggle multi-selection (latest added becomes active node).
 - `Click` empty canvas → deselect all.
-- `Double-click` node → toggle **Zoom** (symbols dissolve inline beneath the file row).
-- `Right-click` node → context menu: Copy filepath · Zoom · Collapse · Open in editor.
-  - *State rule:* Each node’s zoom state is mutually exclusive (`collapsed | zoomed`). **Collapse All** resets it. Zoomed symbols render inline beneath the file row, which stays selectable and anchored for its wires, and each symbol marker uses the same right-hand pin slot as its file.
+- `Double-click` node → toggle **Expand** (symbols dissolve inline beneath the file row).
+- `Right-click` node → context menu: Copy filepath · Expand · Collapse · Open in editor.
+  - *State rule:* Each node’s expansion state is mutually exclusive (`collapsed | expanded`). **Collapse All** resets it. Expanded symbols render inline beneath the file row, which stays selectable and anchored for its wires, and each symbol marker uses the same right-hand pin slot as its file. Only declaration nodes are listed: Graphify’s `rationale` annotations and file-level container nodes are projection-only and stay in the raw graph.
 - **Navigation (spreadsheet conventions):**
   - `Wheel` → scroll vertically
   - `Shift + Wheel` → scroll horizontally
@@ -77,8 +77,8 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
    - SVG directed Bézier jumper wires (binary in/out colors + solid target dot) on selection (`Click` / `Ctrl+Click` / canvas deselect).
    - Spreadsheet scroll (`Wheel` / `Shift+Wheel`), `Ctrl+Wheel` zoom + status bar zoom controls, Top Bar, Active Node Bar, and Status Bar.
-3. **Phase 3 — Zoom, Context Menu & Persistence** *(Current)*
-   - **3A (current):** Node **Zoom** (inline symbols beneath the file row, with symbol markers continuing the file pin's right-hand slot), double-click toggle, right-click context menu, **Collapse All**; Active Node Bar actions for Zoom / Collapse, copy filepath, DSH preview tab, and host system editor.
+3. **Phase 3 — Expand, Context Menu & Persistence** *(Current)*
+   - **3A (current):** Node **Expand** (inline symbols beneath the file row, with symbol markers continuing the file pin's right-hand slot), double-click toggle, right-click context menu, **Collapse All**; Active Node Bar actions for Expand / Collapse, copy filepath, DSH preview tab, and host system editor.
    - **3B (next):** Drag-and-drop rail/pin reordering (pins only inside their own path-derived section) and per-graph persisted visual state (`railOrder`, `pinOrder`, `nodeStates`) in the plugin data directory.
 4. **Phase 4 — Diff Graphs**
    - Git diff overlay (`HEAD → working tree` & `base..target`), `A`/`M`/`D`/unchanged color scheme, AST refresh for post-index commits, diff stats in status bar, non-git workspace guard.

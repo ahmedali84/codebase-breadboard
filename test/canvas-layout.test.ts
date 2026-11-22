@@ -8,7 +8,7 @@ import {
   orderedPins,
   reorderPins,
   reorderRails,
-  zoomedNodeCount,
+  expandedNodeCount,
   withNodeState,
   type RailView,
 } from '../src/client/canvas/layout.js';
@@ -74,7 +74,7 @@ describe('buildRailViews', () => {
       'src/b.ts',
     ]);
     expect(rail(views, 'src').sections[0]!.pins[0]!.nodeState).toBe('collapsed');
-    expect(zoomedNodeCount(views)).toBe(0);
+    expect(expandedNodeCount(views)).toBe(0);
   });
 
   test('applies rail order and ignores unknown saved ids', () => {
@@ -100,23 +100,23 @@ describe('buildRailViews', () => {
     expect(src.sections[1]!.pins.map((pin) => pin.pin.id)).toEqual(['src/deep/c.ts']);
   });
 
-  test('zoomed pins carry their symbols inline and stay in the base rail', () => {
+  test('expanded pins carry their symbols inline and stay in the base rail', () => {
     const views = buildRailViews(
       makeGraph(),
-      stateWith({ nodeStates: { 'src/b.ts': 'zoomed' } }),
+      stateWith({ nodeStates: { 'src/b.ts': 'expanded' } }),
     );
 
     const src = rail(views, 'src');
-    const zoomed = src.sections[0]!.pins.find((pin) => pin.pin.id === 'src/b.ts')!;
-    expect(zoomed.nodeState).toBe('zoomed');
-    expect(zoomed.symbols.map((symbol) => symbol.label)).toEqual(['gamma']);
-    expect(zoomedNodeCount(views)).toBe(1);
+    const expanded = src.sections[0]!.pins.find((pin) => pin.pin.id === 'src/b.ts')!;
+    expect(expanded.nodeState).toBe('expanded');
+    expect(expanded.symbols.map((symbol) => symbol.label)).toEqual(['gamma']);
+    expect(expandedNodeCount(views)).toBe(1);
   });
 
   test('ignores states for pins that do not exist', () => {
     const views = buildRailViews(
       makeGraph(),
-      stateWith({ nodeStates: { 'src/gone.ts': 'zoomed' } }),
+      stateWith({ nodeStates: { 'src/gone.ts': 'expanded' } }),
     );
     expect(
       views.every((entry) =>
@@ -125,69 +125,69 @@ describe('buildRailViews', () => {
         ),
       ),
     ).toBe(true);
-    expect(zoomedNodeCount(views)).toBe(0);
+    expect(expandedNodeCount(views)).toBe(0);
   });
 
   test('caps rendered symbols and reports the remainder', () => {
     const graph = makeWideGraph();
-    const zoomed = buildRailViews(graph, stateWith({ nodeStates: { 'src/wide.ts': 'zoomed' } }));
-    const inline = rail(zoomed, 'src').sections[0]!.pins[0]!;
+    const expanded = buildRailViews(graph, stateWith({ nodeStates: { 'src/wide.ts': 'expanded' } }));
+    const inline = rail(expanded, 'src').sections[0]!.pins[0]!;
     expect(inline.symbols).toHaveLength(MAX_VISIBLE_SYMBOLS);
     expect(inline.hiddenSymbolCount).toBe(3);
   });
 });
 
 describe('node action availability', () => {
-  test('a collapsed pin with symbols can zoom', () => {
+  test('a collapsed pin with symbols can expand', () => {
     expect(nodeActionAvailability(3, 'collapsed')).toEqual({
-      zoom: true,
+      expand: true,
       collapse: false,
     });
   });
 
-  test('a zoomed pin can only collapse', () => {
-    expect(nodeActionAvailability(3, 'zoomed')).toEqual({
-      zoom: false,
+  test('an expanded pin can only collapse', () => {
+    expect(nodeActionAvailability(3, 'expanded')).toEqual({
+      expand: false,
       collapse: true,
     });
   });
 
-  test('a pin without symbols cannot zoom or collapse', () => {
+  test('a pin without symbols cannot expand or collapse', () => {
     expect(nodeActionAvailability(0, 'collapsed')).toEqual({
-      zoom: false,
+      expand: false,
       collapse: false,
     });
-    expect(nodeActionAvailability(0, 'zoomed')).toEqual({
-      zoom: false,
+    expect(nodeActionAvailability(0, 'expanded')).toEqual({
+      expand: false,
       collapse: true,
     });
   });
 });
 
 describe('node state transitions', () => {
-  test('toggle opens a collapsed pin and closes a zoomed one', () => {
-    expect(nextNodeState('collapsed', 'toggle')).toBe('zoomed');
-    expect(nextNodeState('zoomed', 'toggle')).toBe('collapsed');
-    expect(nextNodeState('collapsed', 'zoom')).toBe('zoomed');
-    expect(nextNodeState('zoomed', 'collapse')).toBe('collapsed');
+  test('toggle opens a collapsed pin and closes an expanded one', () => {
+    expect(nextNodeState('collapsed', 'toggle')).toBe('expanded');
+    expect(nextNodeState('expanded', 'toggle')).toBe('collapsed');
+    expect(nextNodeState('collapsed', 'expand')).toBe('expanded');
+    expect(nextNodeState('expanded', 'collapse')).toBe('collapsed');
   });
 
-  test('withNodeState stores a zoomed state and drops the collapsed entry', () => {
+  test('withNodeState stores an expanded state and drops the collapsed entry', () => {
     const base = emptyGraphUiState();
-    const zoomed = withNodeState(base, 'src/a.ts', 'zoomed');
-    expect(zoomed.nodeStates).toEqual({ 'src/a.ts': 'zoomed' });
+    const expanded = withNodeState(base, 'src/a.ts', 'expanded');
+    expect(expanded.nodeStates).toEqual({ 'src/a.ts': 'expanded' });
     expect(base.nodeStates).toEqual({});
 
-    const collapsed = withNodeState(zoomed, 'src/a.ts', 'collapsed');
+    const collapsed = withNodeState(expanded, 'src/a.ts', 'collapsed');
     expect(collapsed.nodeStates).toEqual({});
     expect(withNodeState(collapsed, 'src/a.ts', 'collapsed')).toBe(collapsed);
   });
 
-  test('collapseAllNodes clears zoomed pins and preserves order', () => {
+  test('collapseAllNodes clears expanded pins and preserves order', () => {
     const open = stateWith({
       railOrder: ['src', '(root)'],
       pinOrder: { src: ['src/b.ts', 'src/a.ts'] },
-      nodeStates: { 'src/a.ts': 'zoomed', 'src/b.ts': 'zoomed' },
+      nodeStates: { 'src/a.ts': 'expanded', 'src/b.ts': 'expanded' },
     });
     const collapsed = collapseAllNodes(open);
     expect(collapsed.nodeStates).toEqual({});

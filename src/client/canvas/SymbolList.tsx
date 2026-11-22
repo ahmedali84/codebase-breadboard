@@ -5,7 +5,7 @@ export interface SymbolListProps {
   readonly symbols: readonly BreadboardSymbol[];
   readonly hiddenSymbolCount: number;
   readonly color: string;
-  /** Render as an indented list under a zoomed pin. */
+  /** Render as an indented list under an expanded pin. */
   readonly inline?: boolean;
 }
 
@@ -17,9 +17,9 @@ function symbolTitle(symbol: BreadboardSymbol): string {
 }
 
 /**
- * Child symbol rows for a zoomed file.
+ * Child symbol rows for an expanded file.
  *
- * The marker sits in the same right-aligned slot as the file pin so zoomed
+ * The marker sits in the same right-aligned slot as the file pin so expanded
  * children continue the rail's pin direction. Symbols are display-only in this
  * phase: projected edges are file-level, so making a symbol selectable would
  * promise wiring that does not exist.

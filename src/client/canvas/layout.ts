@@ -12,20 +12,20 @@ import type {
  *
  * The projection stays canonical and deterministic; this module layers the
  * user's node states and (later) manual order over it. It is DOM-free so the
- * zoom, ordering and drag-reducer rules are unit tested with `bun test`.
+ * expand, ordering and drag-reducer rules are unit tested with `bun test`.
  */
 
-/** Maximum symbol rows rendered under a zoomed pin. */
+/** Maximum symbol rows rendered under an expanded pin. */
 export const MAX_VISIBLE_SYMBOLS = 200;
 
 const EMPTY_SYMBOLS: readonly BreadboardSymbol[] = [];
 
-export type NodeAction = 'zoom' | 'collapse' | 'toggle';
+export type NodeAction = 'expand' | 'collapse' | 'toggle';
 
 export interface PinView {
   readonly pin: BreadboardPin;
   readonly nodeState: BreadboardNodeState;
-  /** Rendered inline under a zoomed pin; empty while collapsed. */
+  /** Rendered inline under an expanded pin; empty while collapsed. */
   readonly symbols: readonly BreadboardSymbol[];
   readonly hiddenSymbolCount: number;
 }
@@ -46,23 +46,23 @@ export interface RailView {
 }
 
 export function nodeStateOf(state: BreadboardGraphUiState, pinId: string): BreadboardNodeState {
-  return state.nodeStates[pinId] === 'zoomed' ? 'zoomed' : 'collapsed';
+  return state.nodeStates[pinId] === 'expanded' ? 'expanded' : 'collapsed';
 }
 
 /**
  * Resolve one interaction to the node's next state.
  *
- * Zoom is the only open mode: a toggle opens a collapsed pin and closes a
- * zoomed one.
+ * Expand is the only open mode: a toggle opens a collapsed pin and closes an
+ * expanded one.
  */
 export function nextNodeState(current: BreadboardNodeState, action: NodeAction): BreadboardNodeState {
   switch (action) {
-    case 'zoom':
-      return 'zoomed';
+    case 'expand':
+      return 'expanded';
     case 'collapse':
       return 'collapsed';
     case 'toggle':
-      return current === 'collapsed' ? 'zoomed' : 'collapsed';
+      return current === 'collapsed' ? 'expanded' : 'collapsed';
   }
 }
 
@@ -80,7 +80,7 @@ export function withNodeState(
   return { ...state, nodeStates };
 }
 
-/** Clear every zoomed node; ordering is untouched. */
+/** Clear every expanded node; ordering is untouched. */
 export function collapseAllNodes(state: BreadboardGraphUiState): BreadboardGraphUiState {
   if (Object.keys(state.nodeStates).length === 0) return state;
   return { ...state, nodeStates: {} };
@@ -142,7 +142,7 @@ function capSymbols(symbols: readonly BreadboardSymbol[]): {
 /**
  * Flatten the canonical graph into the rails the canvas paints.
  *
- * A zoomed pin keeps its row and carries a capped slice of its symbols inline;
+ * An expanded pin keeps its row and carries a capped slice of its symbols inline;
  * a state stored for a pin without symbols (or for a pin that no longer exists)
  * is ignored.
  */
@@ -159,7 +159,7 @@ export function buildRailViews(
       pins: orderedPins(section.pins, savedPinOrder).map((pin): PinView => {
         const nodeState = pin.symbols.length > 0 ? nodeStateOf(state, pin.id) : 'collapsed';
 
-        if (nodeState === 'zoomed') {
+        if (nodeState === 'expanded') {
           const visible = capSymbols(pin.symbols);
           return { pin, nodeState, symbols: visible.symbols, hiddenSymbolCount: visible.hidden };
         }
@@ -179,13 +179,13 @@ export function buildRailViews(
   });
 }
 
-/** Number of visible (existing) zoomed nodes, for the Collapse All state. */
-export function zoomedNodeCount(rails: readonly RailView[]): number {
+/** Number of visible (existing) expanded nodes, for the Collapse All state. */
+export function expandedNodeCount(rails: readonly RailView[]): number {
   let count = 0;
   for (const rail of rails) {
     for (const section of rail.sections) {
       for (const pin of section.pins) {
-        if (pin.nodeState === 'zoomed') count += 1;
+        if (pin.nodeState === 'expanded') count += 1;
       }
     }
   }

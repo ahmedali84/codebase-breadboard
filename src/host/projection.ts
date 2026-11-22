@@ -75,6 +75,38 @@ function isRationaleAnnotation(node: RawGraphNode): boolean {
 }
 
 /**
+ * Canonical Graphify id for a file's container node.
+ *
+ * Graphify anchors every file with one non-declaration node whose id is the
+ * repo-relative path without its extension, normalized the same way it
+ * normalizes symbol ids (for example `src/client/rpc.ts` -> `src_client_rpc`).
+ */
+function graphifyFileNodeId(sourceFile: string): string {
+  const slash = sourceFile.lastIndexOf('/');
+  const dot = sourceFile.lastIndexOf('.');
+  const stem = dot > slash ? sourceFile.slice(0, dot) : sourceFile;
+  return stem
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_]+/gu, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Whether a node is the file's container/anchor node rather than a declaration.
+ *
+ * The label check is a fallback for paths whose Graphify normalization differs
+ * from the local approximation; a declaration cannot normally be spelled like
+ * the file name (including its extension), and file nodes are always L1.
+ */
+function isGraphifyFileNode(node: RawGraphNode, sourceFile: string): boolean {
+  if (node.id === graphifyFileNodeId(sourceFile)) return true;
+  const base = sourceFile.slice(sourceFile.lastIndexOf('/') + 1);
+  return node.label === base && node.source_location === 'L1';
+}
+
+/**
  * Whether a Graphify `source_file` is a real file inside the workspace.
  *
  * Graphify emits stub nodes for unresolved imports (`node:fs`, external
@@ -197,6 +229,7 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
     if (isRationaleAnnotation(node)) continue;
     const src = normalizePosixPath(node.source_file ?? '');
     if (!src) continue;
+    const isFileNode = isGraphifyFileNode(node, src);
     nodeFile.set(node.id, src);
     let list = fileSymbols.get(src);
     if (!list) {
@@ -206,7 +239,9 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
     list.push(node);
 
     if (typeof node.community === 'number' && Number.isFinite(node.community)) {
-      communitySymbolCounts.set(node.community, (communitySymbolCounts.get(node.community) ?? 0) + 1);
+      if (!isFileNode) {
+        communitySymbolCounts.set(node.community, (communitySymbolCounts.get(node.community) ?? 0) + 1);
+      }
       if (typeof node.community_name === 'string' && node.community_name.trim()) {
         communityLabels.set(node.community, node.community_name.trim());
       }
@@ -269,10 +304,13 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
 
   for (const [filePath, rawSyms] of fileSymbols.entries()) {
     const { railId, sectionId, fileName } = splitPathForBreadboard(filePath);
+    const fileNode = rawSyms.find((sym) => isGraphifyFileNode(sym, filePath));
+    const declarations = rawSyms.filter((sym) => !isGraphifyFileNode(sym, filePath));
 
-    // Pick dominant community among symbols in this file
+    // Pick dominant community among declarations in this file. An otherwise
+    // empty file falls back to its container node so the pin keeps its color.
     const commCounts = new Map<number, number>();
-    for (const s of rawSyms) {
+    for (const s of declarations) {
       if (typeof s.community === 'number' && Number.isFinite(s.community)) {
         commCounts.set(s.community, (commCounts.get(s.community) ?? 0) + 1);
       }
@@ -285,11 +323,19 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
         bestCount = cnt;
       }
     }
+    if (
+      dominantCommunity === null &&
+      fileNode &&
+      typeof fileNode.community === 'number' &&
+      Number.isFinite(fileNode.community)
+    ) {
+      dominantCommunity = fileNode.community;
+    }
     if (dominantCommunity !== null) {
       communityFileCounts.set(dominantCommunity, (communityFileCounts.get(dominantCommunity) ?? 0) + 1);
     }
 
-    const symbols: BreadboardSymbol[] = rawSyms
+    const symbols: BreadboardSymbol[] = declarations
       .map((s) => ({
         id: s.id,
         label: (s.label ?? s.id).trim(),

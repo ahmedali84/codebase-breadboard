@@ -35,9 +35,9 @@ function railLabel(railId: string, label: string): string {
  * scroll viewport and zoom; this component measures the marker slots for the
  * current wires and paints the overlay above the rails.
  *
- * The view array is part of the anchor effect dependencies: a reorder or zoom
- * can move pins without changing the content size, and stale anchors would
- * leave wires pointing at the old marker positions.
+ * The view array is part of the anchor effect dependencies: a reorder or
+ * expansion can move pins without changing the content size, and stale anchors
+ * would leave wires pointing at the old marker positions.
  */
 export function RailCanvas({
   rails,

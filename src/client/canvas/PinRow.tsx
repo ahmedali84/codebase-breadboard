@@ -27,13 +27,13 @@ function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState): string {
   ];
   if (pin.isOrphan) parts.push('orphan (no file-level edges)');
   if (pin.symbols.length > 0) {
-    parts.push(nodeState === 'collapsed' ? 'double-click to zoom' : 'double-click to collapse');
+    parts.push(nodeState === 'collapsed' ? 'double-click to expand' : 'double-click to collapse');
   }
   return parts.join('\n');
 }
 
 /**
- * One file pin plus its inline symbols when zoomed.
+ * One file pin plus its inline symbols when expanded.
  *
  * The button remains the wire anchor and the collapse target; the inline list is
  * a sibling so the marker stays vertically centered in the fixed 26px row.
@@ -92,7 +92,7 @@ const PinRow = React.memo(function PinRow({
           <span className="bb-pin-marker" style={markerStyle} />
         </span>
       </button>
-      {nodeState === 'zoomed' ? (
+      {nodeState === 'expanded' ? (
         <SymbolList
           symbols={symbols}
           hiddenSymbolCount={hiddenSymbolCount}

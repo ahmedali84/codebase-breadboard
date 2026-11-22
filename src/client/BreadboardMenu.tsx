@@ -10,7 +10,7 @@ export interface PinContextMenuProps {
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
   readonly onCopyPath: () => void;
-  readonly onZoom: () => void;
+  readonly onExpand: () => void;
   readonly onCollapse: () => void;
   readonly onOpenEditor: () => void;
   readonly onClose: () => void;
@@ -22,7 +22,7 @@ const MENU_HEIGHT_ESTIMATE = 190;
 /**
  * Breadboard-specific pin menu.
  *
- * The shared DSH file context menu is intentionally not used: Zoom is a canvas
+ * The shared DSH file context menu is intentionally not used: Expand is a canvas
  * action that must not appear on every file in DSH, and a private menu keeps the
  * plugin free of internal UI package imports.
  */
@@ -32,7 +32,7 @@ export function PinContextMenu({
   point,
   containerSize,
   onCopyPath,
-  onZoom,
+  onExpand,
   onCollapse,
   onOpenEditor,
   onClose,
@@ -115,10 +115,10 @@ export function PinContextMenu({
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        disabled={!availability.zoom}
-        onClick={run(onZoom)}
+        disabled={!availability.expand}
+        onClick={run(onExpand)}
       >
-        Zoom
+        Expand
       </button>
       <button
         type="button"
