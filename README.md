@@ -5,7 +5,7 @@ electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
 manual Graphify setup is required. Pins expand inline to show selectable symbols,
-with a right-click menu, Collapse All, DSH preview, and host system-editor actions.
+with a right-click menu, Collapse All, and DSH preview.
 Selecting a symbol draws symbol-level wires; inferred edges are dashed. Long rails
 can be widened into file columns; subfolder sections fold and rails hide into
 compact `+` anchors. Rail and pin order, column counts, folds and hidden rails
@@ -101,8 +101,8 @@ that the tab renders or that Graphify indexing works.
    dense target file.
 9. Right-click a pin. The menu appears at the pointer, stays inside the panel,
    disables actions that do not apply, and closes on Escape or an outside click.
-   Exercise **Copy filepath**, **Expand**, **Collapse**, and **Open in editor** (the
-   file opens on the DSH host machine; a missing opener reports an error instead).
+   Exercise **Copy filepath**, **Expand**, **Collapse**, and **Preview** (the file
+   opens in a DSH preview tab).
 10. With a pin selected, click **Preview** in the Active Node Bar: the file opens
     in a DSH preview tab beside Breadboard, not in place of it. With a symbol
     selected, Preview opens at that symbol's source line and the preview highlights

@@ -6,7 +6,6 @@ import {
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 import { BreadboardEngine } from './graphify-runner.js';
-import { InvalidWorkspaceFileError, openInSystemEditor } from './open-file.js';
 import { resolveWorkspaceStorage } from './storage.js';
 import { readGraphUiState, writeGraphUiState } from './ui-state.js';
 
@@ -138,38 +137,6 @@ export function apply(ctx: any): void {
                 });
 
           return Response.json({ ok: true, value });
-        }
-
-        if (endpoint === 'openInSystemEditor') {
-          const workspacePath = workspacePathOf(payload);
-          if (!workspacePath || !existsSync(workspacePath)) {
-            return invalidWorkspaceResponse(workspacePath);
-          }
-          const filePath = typeof payload.filePath === 'string' ? payload.filePath.trim() : '';
-          if (!filePath) {
-            return Response.json(
-              {
-                ok: false,
-                error: { code: 'invalid_path', message: 'filePath is required' },
-              },
-              { status: 400 },
-            );
-          }
-
-          try {
-            const value = await openInSystemEditor(workspacePath, filePath);
-            return Response.json({ ok: true, value });
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            const invalid = err instanceof InvalidWorkspaceFileError;
-            return Response.json(
-              {
-                ok: false,
-                error: { code: invalid ? 'invalid_path' : 'open_failed', message },
-              },
-              { status: invalid ? 400 : 500 },
-            );
-          }
         }
 
         if (endpoint === 'getUiState' || endpoint === 'saveUiState') {

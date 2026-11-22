@@ -540,22 +540,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     [openResource, sessionId, showNotice],
   );
 
-  const handleOpenEditor = React.useCallback(
-    async (pin: BreadboardPin) => {
-      if (!cwd) {
-        showNotice('No workspace directory to open.', 'error');
-        return;
-      }
-      try {
-        await rpc.openInSystemEditor(cwd, pin.filePath);
-        showNotice(`Opened ${pin.fileName} in the system editor`, 'info');
-      } catch (error) {
-        showNotice(`Could not open system editor: ${errorMessage(error)}`, 'error');
-      }
-    },
-    [cwd, rpc, showNotice],
-  );
-
   const canPreview = typeof openResource === 'function' && Boolean(sessionId);
   const isIndexing = state?.status === 'indexing' || loading;
 
@@ -788,7 +772,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onCopyPath={() => void handleCopyPath(menuPin)}
           onExpand={() => handleNodeAction(menuPin.id, 'expand')}
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
-          onOpenEditor={() => void handleOpenEditor(menuPin)}
+          onOpenPreview={() => handleOpenPreview(menuPin)}
           onClose={() => setMenu(null)}
         />
       ) : null}

@@ -70,31 +70,6 @@ describe('breadboard RPC route', () => {
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
   });
 
-  test('validates the workspace and file path for the editor endpoint', async () => {
-    const route = registerRoute();
-    const root = makeWorkspace();
-
-    const missingWorkspace = await post(route, {
-      endpoint: 'openInSystemEditor',
-      payload: { workspacePath: join(root, 'missing'), filePath: 'src/a.ts' },
-    });
-    expect(missingWorkspace.status).toBe(400);
-
-    const missingFile = await post(route, {
-      endpoint: 'openInSystemEditor',
-      payload: { workspacePath: root, filePath: 'src/missing.ts' },
-    });
-    expect(missingFile.status).toBe(400);
-    expect(await missingFile.json()).toMatchObject({ ok: false, error: { code: 'invalid_path' } });
-
-    const missingPath = await post(route, {
-      endpoint: 'openInSystemEditor',
-      payload: { workspacePath: root },
-    });
-    expect(missingPath.status).toBe(400);
-    expect(await missingPath.json()).toMatchObject({ ok: false, error: { code: 'invalid_path' } });
-  });
-
   test('validates graph UI state requests', async () => {
     const route = registerRoute();
     const root = makeWorkspace();

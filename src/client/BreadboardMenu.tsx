@@ -12,7 +12,7 @@ export interface PinContextMenuProps {
   readonly onCopyPath: () => void;
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
-  readonly onOpenEditor: () => void;
+  readonly onOpenPreview: () => void;
   readonly onClose: () => void;
 }
 
@@ -34,7 +34,7 @@ export function PinContextMenu({
   onCopyPath,
   onExpand,
   onCollapse,
-  onOpenEditor,
+  onOpenPreview,
   onClose,
 }: PinContextMenuProps) {
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -130,8 +130,8 @@ export function PinContextMenu({
         Collapse
       </button>
       <div className="bb-menu-sep" role="separator" />
-      <button type="button" role="menuitem" className="bb-menu-item" onClick={run(onOpenEditor)}>
-        Open in editor
+      <button type="button" role="menuitem" className="bb-menu-item" onClick={run(onOpenPreview)}>
+        Preview
       </button>
     </div>
   );
