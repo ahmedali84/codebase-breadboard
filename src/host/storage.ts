@@ -10,6 +10,7 @@ export interface WorkspaceStoragePaths {
   readonly cacheDir: string;
   readonly graphJsonPath: string;
   readonly metaJsonPath: string;
+  readonly uiStateJsonPath: string;
 }
 
 export interface PersistedWorkspaceMeta {
@@ -59,6 +60,7 @@ export function resolveWorkspaceStorage(inputPath: string): WorkspaceStoragePath
     cacheDir: join(rootDir, 'cache'),
     graphJsonPath: join(rootDir, 'graph.json'),
     metaJsonPath: join(rootDir, 'meta.json'),
+    uiStateJsonPath: join(rootDir, 'ui-state.json'),
   };
 }
 

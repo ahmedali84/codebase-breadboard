@@ -2,16 +2,23 @@ import { existsSync } from 'node:fs';
 import {
   BREADBOARD_API_PATH,
   BREADBOARD_PACKAGE_NAME,
+  type GraphUiStateResponse,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 import { BreadboardEngine } from './graphify-runner.js';
 import { InvalidWorkspaceFileError, openInSystemEditor } from './open-file.js';
+import { resolveWorkspaceStorage } from './storage.js';
+import { readGraphUiState, writeGraphUiState } from './ui-state.js';
 
 export const name = BREADBOARD_PACKAGE_NAME;
 export const inject = ['connection'];
 
+const GRAPH_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
 interface RpcPayload {
   readonly workspacePath?: string;
+  readonly graphId?: string;
+  readonly state?: unknown;
   readonly autoIndex?: boolean;
   readonly wait?: boolean;
   readonly force?: boolean;
@@ -163,6 +170,46 @@ export function apply(ctx: any): void {
               { status: invalid ? 400 : 500 },
             );
           }
+        }
+
+        if (endpoint === 'getUiState' || endpoint === 'saveUiState') {
+          const workspacePath = workspacePathOf(payload);
+          if (!workspacePath || !existsSync(workspacePath)) {
+            return invalidWorkspaceResponse(workspacePath);
+          }
+          const graphId = typeof payload.graphId === 'string' ? payload.graphId.trim() : '';
+          if (
+            !GRAPH_ID_PATTERN.test(graphId) ||
+            graphId === '__proto__' ||
+            graphId === 'constructor' ||
+            graphId === 'prototype'
+          ) {
+            return Response.json(
+              { ok: false, error: { code: 'invalid_graph_id', message: 'graphId is invalid' } },
+              { status: 400 },
+            );
+          }
+
+          const paths = resolveWorkspaceStorage(workspacePath);
+          if (endpoint === 'getUiState') {
+            const value: GraphUiStateResponse = {
+              graphId,
+              state: readGraphUiState(paths.uiStateJsonPath, graphId),
+            };
+            return Response.json({ ok: true, value });
+          }
+
+          if (!payload.state || typeof payload.state !== 'object' || Array.isArray(payload.state)) {
+            return Response.json(
+              { ok: false, error: { code: 'invalid_state', message: 'state must be an object' } },
+              { status: 400 },
+            );
+          }
+          const value: GraphUiStateResponse = {
+            graphId,
+            state: writeGraphUiState(paths.uiStateJsonPath, graphId, payload.state),
+          };
+          return Response.json({ ok: true, value });
         }
 
         return Response.json(

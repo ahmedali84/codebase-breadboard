@@ -1,6 +1,8 @@
 import {
   BREADBOARD_API_PATH,
+  type BreadboardGraphUiState,
   type EnvironmentDiagnostics,
+  type GraphUiStateResponse,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 
@@ -71,6 +73,27 @@ export class BreadboardRpcClient {
 
   checkEnvironment(force = false, signal?: AbortSignal): Promise<EnvironmentDiagnostics> {
     return this.invoke<EnvironmentDiagnostics>('checkEnvironment', { force }, signal);
+  }
+
+  getUiState(
+    workspacePath: string,
+    graphId: string,
+    signal?: AbortSignal,
+  ): Promise<GraphUiStateResponse> {
+    return this.invoke<GraphUiStateResponse>('getUiState', { workspacePath, graphId }, signal);
+  }
+
+  saveUiState(
+    workspacePath: string,
+    graphId: string,
+    state: BreadboardGraphUiState,
+    signal?: AbortSignal,
+  ): Promise<GraphUiStateResponse> {
+    return this.invoke<GraphUiStateResponse>(
+      'saveUiState',
+      { workspacePath, graphId, state },
+      signal,
+    );
   }
 
   openInSystemEditor(

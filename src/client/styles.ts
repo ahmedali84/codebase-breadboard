@@ -307,9 +307,35 @@ export const BREADBOARD_STYLES = `
 }
 
 .bb-rail {
+  position: relative;
   width: 190px;
   flex: 0 0 190px;
   min-width: 0;
+}
+
+.bb-rail.bb-dragging {
+  opacity: 0.5;
+}
+
+.bb-rail.bb-drop-before::before,
+.bb-rail.bb-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.bb-rail.bb-drop-before::before {
+  left: -15px;
+}
+
+.bb-rail.bb-drop-after::after {
+  right: -15px;
 }
 
 .bb-rail-head {
@@ -320,6 +346,14 @@ export const BREADBOARD_STYLES = `
   padding: 0 2px 7px;
   margin-bottom: 7px;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+
+.bb-rail-head[draggable='true'] {
+  cursor: grab;
+}
+
+.bb-rail-head[draggable='true']:active {
+  cursor: grabbing;
 }
 
 .bb-rail-name {
@@ -359,8 +393,34 @@ export const BREADBOARD_STYLES = `
 
 /* Pins */
 .bb-pin-unit {
+  position: relative;
   display: flex;
   flex-direction: column;
+}
+
+.bb-pin-unit.bb-dragging {
+  opacity: 0.45;
+}
+
+.bb-pin-unit.bb-drop-before::before,
+.bb-pin-unit.bb-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.bb-pin-unit.bb-drop-before::before {
+  top: -1px;
+}
+
+.bb-pin-unit.bb-drop-after::after {
+  bottom: -1px;
 }
 
 .bb-pin {

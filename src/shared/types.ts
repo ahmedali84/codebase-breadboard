@@ -38,6 +38,12 @@ export interface BreadboardGraphUiState {
 /** Current on-disk schema version for `ui-state.json`. */
 export const BREADBOARD_UI_STATE_VERSION = 1;
 
+/** RPC payload for one graph's persisted canvas state. */
+export interface GraphUiStateResponse {
+  readonly graphId: string;
+  readonly state: BreadboardGraphUiState;
+}
+
 /** A fresh state object; never share one mutable default between callers. */
 export function emptyGraphUiState(): BreadboardGraphUiState {
   return { railOrder: [], pinOrder: {}, nodeStates: {} };

@@ -4,8 +4,33 @@ import type {
   BreadboardPin,
   BreadboardSymbol,
 } from '../../shared/types.js';
+import type { DropPosition } from './layout.js';
 import { markerSize } from './model.js';
 import { SymbolList } from './SymbolList.js';
+
+/** Shared drag callbacks so memoized pin rows do not take per-render closures. */
+export interface PinDragController {
+  readonly start: (
+    railId: string,
+    sectionId: string,
+    pinId: string,
+    event: React.DragEvent<HTMLElement>,
+  ) => void;
+  readonly end: () => void;
+  readonly over: (
+    railId: string,
+    sectionId: string,
+    pinId: string,
+    event: React.DragEvent<HTMLElement>,
+  ) => void;
+  readonly leave: (pinId: string, event: React.DragEvent<HTMLElement>) => void;
+  readonly drop: (
+    railId: string,
+    sectionId: string,
+    pinId: string,
+    event: React.DragEvent<HTMLElement>,
+  ) => void;
+}
 
 export interface PinRowProps {
   readonly pin: BreadboardPin;
@@ -14,6 +39,11 @@ export interface PinRowProps {
   readonly hiddenSymbolCount: number;
   readonly selected: boolean;
   readonly active: boolean;
+  readonly dragging: boolean;
+  readonly dropPosition: DropPosition | null;
+  readonly railId: string;
+  readonly sectionId: string;
+  readonly dnd: PinDragController;
   readonly register: (id: string, element: HTMLButtonElement | null) => void;
   readonly onPress: (id: string, additive: boolean) => void;
   readonly onToggle: (id: string) => void;
@@ -29,6 +59,7 @@ function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState): string {
   if (pin.symbols.length > 0) {
     parts.push(nodeState === 'collapsed' ? 'double-click to expand' : 'double-click to collapse');
   }
+  parts.push('drag to reorder');
   return parts.join('\n');
 }
 
@@ -45,6 +76,11 @@ const PinRow = React.memo(function PinRow({
   hiddenSymbolCount,
   selected,
   active,
+  dragging,
+  dropPosition,
+  railId,
+  sectionId,
+  dnd,
   register,
   onPress,
   onToggle,
@@ -64,9 +100,28 @@ const PinRow = React.memo(function PinRow({
     borderStyle: pin.isOrphan ? 'dashed' : 'solid',
     backgroundColor: pin.isOrphan ? 'transparent' : `${pin.communityColor}33`,
   };
+  const unitClass = [
+    'bb-pin-unit',
+    dragging ? 'bb-dragging' : '',
+    dropPosition ? `bb-drop-${dropPosition}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div className="bb-pin-unit" data-bb-pin-unit={pin.id}>
+    <div
+      className={unitClass}
+      data-bb-pin-unit={pin.id}
+      onDragOver={(event) => {
+        dnd.over(railId, sectionId, pin.id, event);
+      }}
+      onDragLeave={(event) => {
+        dnd.leave(pin.id, event);
+      }}
+      onDrop={(event) => {
+        dnd.drop(railId, sectionId, pin.id, event);
+      }}
+    >
       <button
         type="button"
         className={`bb-pin${pin.isOrphan ? ' bb-pin-orphan' : ''}`}
@@ -76,7 +131,12 @@ const PinRow = React.memo(function PinRow({
         data-bb-pin={pin.id}
         data-bb-node-state={nodeState}
         title={pinTitle(pin, nodeState)}
+        draggable
         ref={setRef}
+        onDragStart={(event) => {
+          dnd.start(railId, sectionId, pin.id, event);
+        }}
+        onDragEnd={dnd.end}
         onClick={(event) => {
           onPress(pin.id, event.ctrlKey || event.metaKey);
         }}

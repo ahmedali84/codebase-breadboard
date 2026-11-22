@@ -5,7 +5,8 @@ electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
 manual Graphify setup is required. Pins expand inline to show their symbols, with a
-right-click menu, Collapse All, DSH preview, and host system-editor actions.
+right-click menu, Collapse All, DSH preview, and host system-editor actions. Rail
+and pin order plus expansion state persist per workspace and graph.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
 
@@ -49,7 +50,7 @@ right sidebar, or run `/breadboard` in a session.
 
 ```sh
 bun run hooks:install   # once per clone: pre-commit build check
-bun test                # geometry, layout, selection, preview and projection tests
+bun test                # geometry, layout, selection, preview, projection and UI-state tests
 bun run build           # dist/index.js + dist/client.js
 bun run verify          # tests + build + artifact and identity assertions
 ```
@@ -91,14 +92,22 @@ that the tab renders or that Graphify indexing works.
 9. With a pin selected, click **Preview** in the Active Node Bar: the file opens
    in a DSH preview tab beside Breadboard, not in place of it. **Editor** uses the
    host's default application, and **Copy** keeps the workspace-relative path.
-10. Click **Refresh**. The canvas stays visible with an indexing banner;
+10. Drag a rail by its header: a brand insertion line appears before/after the
+    target rail; drop to reorder. Drag a pin by its row within its own section
+    (cross-section drops are refused). Reorder a rail and a pin, then click
+    **Refresh**, close/reopen the tab, and reload DSH; the order must survive.
+11. Expand a few pins, use **Collapse All**, reorder, then reload DSH; the saved
+    expansion and order must come back. Corrupt or delete
+    `.../ui-state.json` and reload: the canvas falls back to the deterministic
+    default state instead of failing.
+12. Click **Refresh**. The canvas stays visible with an indexing banner;
     selection and node expansion state survive for files that still exist. Switch
-    workspace and confirm the canvas, selection, node expansion state, and viewport
-    zoom reset.
-11. Run `/breadboard status` and `/breadboard refresh`; call the
+    workspace and confirm the canvas and viewport reset and the other workspace's
+    saved layout/expansion loads.
+13. Run `/breadboard status` and `/breadboard refresh`; call the
     `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
     lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
 
-Plugin data, including the Graphify index, is stored under
+Plugin data, including the Graphify index and `ui-state.json`, is stored under
 `$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the
 package identity.

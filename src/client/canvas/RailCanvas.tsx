@@ -1,8 +1,8 @@
 import React from 'react';
-import type { RailView } from './layout.js';
+import type { DropPosition, RailView } from './layout.js';
 import { type Point, type WireEdge } from './model.js';
 import { pinAnchor } from './measure.js';
-import { PinRow } from './PinRow.js';
+import { PinRow, type PinDragController } from './PinRow.js';
 import { WireLayer } from './WireLayer.js';
 
 export interface RailCanvasProps {
@@ -15,6 +15,30 @@ export interface RailCanvasProps {
   readonly onPinPress: (id: string, additive: boolean) => void;
   readonly onPinToggle: (id: string) => void;
   readonly onPinContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
+  readonly onReorderRail: (fromId: string, toId: string, position: DropPosition) => void;
+  readonly onReorderPin: (
+    railId: string,
+    sectionId: string,
+    fromId: string,
+    toId: string,
+    position: DropPosition,
+  ) => void;
+}
+
+interface PinDrag {
+  readonly railId: string;
+  readonly sectionId: string;
+  readonly pinId: string;
+}
+
+interface PinDrop {
+  readonly pinId: string;
+  readonly position: DropPosition;
+}
+
+interface RailDrop {
+  readonly railId: string;
+  readonly position: DropPosition;
 }
 
 function anchorsEqual(a: ReadonlyMap<string, Point>, b: ReadonlyMap<string, Point>): boolean {
@@ -28,6 +52,17 @@ function anchorsEqual(a: ReadonlyMap<string, Point>, b: ReadonlyMap<string, Poin
 
 function railLabel(railId: string, label: string): string {
   return railId === '(root)' ? 'root' : label;
+}
+
+function horizontalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition {
+  const rect = event.currentTarget.getBoundingClientRect();
+  return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+}
+
+function verticalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition {
+  const row = event.currentTarget.querySelector<HTMLElement>('.bb-pin') ?? event.currentTarget;
+  const rect = row.getBoundingClientRect();
+  return event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
 }
 
 /**
@@ -49,9 +84,16 @@ export function RailCanvas({
   onPinPress,
   onPinToggle,
   onPinContextMenu,
+  onReorderRail,
+  onReorderPin,
 }: RailCanvasProps) {
   const pinElements = React.useRef(new Map<string, HTMLButtonElement>());
   const [anchors, setAnchors] = React.useState<ReadonlyMap<string, Point>>(() => new Map());
+  const [draggedRailId, setDraggedRailId] = React.useState<string | null>(null);
+  const [railDrop, setRailDrop] = React.useState<RailDrop | null>(null);
+  const [pinDrag, setPinDrag] = React.useState<PinDrag | null>(null);
+  const [pinDrop, setPinDrop] = React.useState<PinDrop | null>(null);
+  const pinDragRef = React.useRef<PinDrag | null>(null);
 
   const registerPin = React.useCallback((id: string, element: HTMLButtonElement | null) => {
     if (element) pinElements.current.set(id, element);
@@ -59,6 +101,58 @@ export function RailCanvas({
   }, []);
 
   const selectionSet = React.useMemo(() => new Set(selection), [selection]);
+
+  const resetDrag = React.useCallback(() => {
+    pinDragRef.current = null;
+    setDraggedRailId(null);
+    setRailDrop(null);
+    setPinDrag(null);
+    setPinDrop(null);
+  }, []);
+
+  const pinDnd = React.useMemo<PinDragController>(
+    () => ({
+      start(railId, sectionId, pinId, event) {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', pinId);
+        const drag = { railId, sectionId, pinId };
+        pinDragRef.current = drag;
+        setDraggedRailId(null);
+        setRailDrop(null);
+        setPinDrop(null);
+        setPinDrag(drag);
+      },
+      end: resetDrag,
+      over(railId, sectionId, pinId, event) {
+        const drag = pinDragRef.current;
+        if (!drag || drag.railId !== railId || drag.sectionId !== sectionId || drag.pinId === pinId) {
+          return;
+        }
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const position = verticalDropPosition(event);
+        setPinDrop((previous) =>
+          previous?.pinId === pinId && previous.position === position
+            ? previous
+            : { pinId, position },
+        );
+      },
+      leave(pinId, event) {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setPinDrop((previous) => (previous?.pinId === pinId ? null : previous));
+      },
+      drop(railId, sectionId, pinId, event) {
+        const drag = pinDragRef.current;
+        if (!drag || drag.railId !== railId || drag.sectionId !== sectionId || drag.pinId === pinId) {
+          return;
+        }
+        event.preventDefault();
+        onReorderPin(drag.railId, drag.sectionId, drag.pinId, pinId, verticalDropPosition(event));
+        resetDrag();
+      },
+    }),
+    [onReorderPin, resetDrag],
+  );
 
   React.useLayoutEffect(() => {
     const content = contentRef.current;
@@ -87,45 +181,108 @@ export function RailCanvas({
   return (
     <>
       <div className="bb-rails">
-        {rails.map((rail) => (
-          <div className="bb-rail" key={rail.id} data-bb-rail={rail.id}>
+        {rails.map((rail) => {
+          const railDropPosition =
+            draggedRailId && railDrop?.railId === rail.id ? railDrop.position : null;
+          const railClass = [
+            'bb-rail',
+            draggedRailId === rail.id ? 'bb-dragging' : '',
+            railDropPosition ? `bb-drop-${railDropPosition}` : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          return (
             <div
-              className="bb-rail-head"
-              title={`${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans`}
+              className={railClass}
+              key={rail.id}
+              data-bb-rail={rail.id}
+              onDragOver={(event) => {
+                if (!draggedRailId || draggedRailId === rail.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                const position = horizontalDropPosition(event);
+                setRailDrop((previous) =>
+                  previous?.railId === rail.id && previous.position === position
+                    ? previous
+                    : { railId: rail.id, position },
+                );
+              }}
+              onDragLeave={(event) => {
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                setRailDrop((previous) => (previous?.railId === rail.id ? null : previous));
+              }}
+              onDrop={(event) => {
+                if (!draggedRailId || draggedRailId === rail.id) return;
+                event.preventDefault();
+                onReorderRail(draggedRailId, rail.id, horizontalDropPosition(event));
+                resetDrag();
+              }}
             >
-              <span className="bb-rail-name">{railLabel(rail.id, rail.label)}</span>
-              <span className="bb-rail-count">{rail.fileCount}</span>
-            </div>
-            <div className="bb-rail-body">
-              {rail.sections.map((section) => (
-                <div className="bb-section" key={section.id}>
-                  {section.label ? (
-                    <div className="bb-section-head" title={section.label}>
-                      /{section.label}
+              <div
+                className="bb-rail-head"
+                draggable
+                title={`${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans · drag to reorder`}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', rail.id);
+                  pinDragRef.current = null;
+                  setPinDrag(null);
+                  setPinDrop(null);
+                  setRailDrop(null);
+                  setDraggedRailId(rail.id);
+                }}
+                onDragEnd={resetDrag}
+              >
+                <span className="bb-rail-name">{railLabel(rail.id, rail.label)}</span>
+                <span className="bb-rail-count">{rail.fileCount}</span>
+              </div>
+              <div className="bb-rail-body">
+                {rail.sections.map((section) => (
+                  <div className="bb-section" key={section.id}>
+                    {section.label ? (
+                      <div className="bb-section-head" title={section.label}>
+                        /{section.label}
+                      </div>
+                    ) : null}
+                    <div className="bb-pins">
+                      {section.pins.map((pinView) => {
+                        const pinDropPosition =
+                          pinDrag &&
+                          pinDrag.railId === rail.id &&
+                          pinDrag.sectionId === section.id &&
+                          pinDrop?.pinId === pinView.pin.id
+                            ? pinDrop.position
+                            : null;
+
+                        return (
+                          <PinRow
+                            key={pinView.pin.id}
+                            pin={pinView.pin}
+                            nodeState={pinView.nodeState}
+                            symbols={pinView.symbols}
+                            hiddenSymbolCount={pinView.hiddenSymbolCount}
+                            selected={selectionSet.has(pinView.pin.id)}
+                            active={pinView.pin.id === activeId}
+                            dragging={pinDrag?.pinId === pinView.pin.id}
+                            dropPosition={pinDropPosition}
+                            railId={rail.id}
+                            sectionId={section.id}
+                            dnd={pinDnd}
+                            register={registerPin}
+                            onPress={onPinPress}
+                            onToggle={onPinToggle}
+                            onContextMenu={onPinContextMenu}
+                          />
+                        );
+                      })}
                     </div>
-                  ) : null}
-                  <div className="bb-pins">
-                    {section.pins.map((pinView) => (
-                      <PinRow
-                        key={pinView.pin.id}
-                        pin={pinView.pin}
-                        nodeState={pinView.nodeState}
-                        symbols={pinView.symbols}
-                        hiddenSymbolCount={pinView.hiddenSymbolCount}
-                        selected={selectionSet.has(pinView.pin.id)}
-                        active={pinView.pin.id === activeId}
-                        register={registerPin}
-                        onPress={onPinPress}
-                        onToggle={onPinToggle}
-                        onContextMenu={onPinContextMenu}
-                      />
-                    ))}
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       <WireLayer wires={wires} anchors={anchors} width={contentSize.width} height={contentSize.height} />
     </>

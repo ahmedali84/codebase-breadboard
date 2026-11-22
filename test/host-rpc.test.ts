@@ -94,4 +94,70 @@ describe('breadboard RPC route', () => {
     expect(missingPath.status).toBe(400);
     expect(await missingPath.json()).toMatchObject({ ok: false, error: { code: 'invalid_path' } });
   });
+
+  test('validates graph UI state requests', async () => {
+    const route = registerRoute();
+    const root = makeWorkspace();
+
+    const badGraphId = await post(route, {
+      endpoint: 'saveUiState',
+      payload: { workspacePath: root, graphId: '__proto__', state: {} },
+    });
+    expect(badGraphId.status).toBe(400);
+    expect(await badGraphId.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_graph_id' },
+    });
+
+    const badState = await post(route, {
+      endpoint: 'saveUiState',
+      payload: { workspacePath: root, graphId: 'standard', state: 'nope' },
+    });
+    expect(badState.status).toBe(400);
+    expect(await badState.json()).toMatchObject({ ok: false, error: { code: 'invalid_state' } });
+  });
+
+  test('round-trips graph UI state through the RPC route', async () => {
+    const route = registerRoute();
+    const root = makeWorkspace();
+    const profile = mkdtempSync(join(tmpdir(), 'breadboard-profile-'));
+    temporaryDirectories.push(profile);
+    const previousProfile = process.env.DSH_PROFILE_DIR;
+    process.env.DSH_PROFILE_DIR = profile;
+    try {
+      const initial = await post(route, {
+        endpoint: 'getUiState',
+        payload: { workspacePath: root, graphId: 'standard' },
+      });
+      expect(initial.status).toBe(200);
+      expect(await initial.json()).toMatchObject({
+        ok: true,
+        value: {
+          graphId: 'standard',
+          state: { railOrder: [], pinOrder: {}, nodeStates: {} },
+        },
+      });
+
+      const state = {
+        railOrder: ['src', '(root)'],
+        pinOrder: { src: ['src/a.ts'] },
+        nodeStates: { 'src/a.ts': 'expanded' },
+      };
+      const saved = await post(route, {
+        endpoint: 'saveUiState',
+        payload: { workspacePath: root, graphId: 'standard', state },
+      });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toMatchObject({ ok: true, value: { graphId: 'standard', state } });
+
+      const loaded = await post(route, {
+        endpoint: 'getUiState',
+        payload: { workspacePath: root, graphId: 'standard' },
+      });
+      expect(await loaded.json()).toMatchObject({ ok: true, value: { state } });
+    } finally {
+      if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR;
+      else process.env.DSH_PROFILE_DIR = previousProfile;
+    }
+  });
 });

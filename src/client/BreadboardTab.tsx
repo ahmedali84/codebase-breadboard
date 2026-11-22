@@ -1,10 +1,5 @@
 import React from 'react';
-import { emptyGraphUiState } from '../shared/types.js';
-import type {
-  BreadboardGraphUiState,
-  BreadboardPin,
-  WorkspaceGraphResponse,
-} from '../shared/types.js';
+import type { BreadboardPin, WorkspaceGraphResponse } from '../shared/types.js';
 import type { BreadboardRpcClient } from './rpc.js';
 import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, StatusBar, TopBar } from './BreadboardChrome.js';
@@ -13,14 +8,18 @@ import { RailCanvas } from './canvas/RailCanvas.js';
 import {
   buildRailViews,
   collapseAllNodes,
+  expandedNodeCount,
   nextNodeState,
   nodeStateOf,
-  expandedNodeCount,
+  reorderPins,
+  reorderRails,
   withNodeState,
+  type DropPosition,
   type NodeAction,
 } from './canvas/layout.js';
 import { selectWireEdges } from './canvas/model.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
+import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
 import { sessionFileAddress } from './preview.js';
 
@@ -63,7 +62,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [rpcError, setRpcError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(false);
   const [rawSelection, setRawSelection] = React.useState<readonly string[]>([]);
-  const [uiState, setUiState] = React.useState<BreadboardGraphUiState>(emptyGraphUiState);
   const [menu, setMenu] = React.useState<MenuState | null>(null);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [rootSize, setRootSize] = React.useState({ width: 0, height: 0 });
@@ -90,6 +88,14 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const showNotice = React.useCallback((text: string, tone: Notice['tone'] = 'info') => {
     setNotice({ text, tone });
   }, []);
+
+  const graphId = state?.graphId ?? null;
+  const { state: uiState, update: updateUiState } = useGraphUiState({
+    rpc,
+    workspacePath: cwd,
+    graphId,
+    onError: (message) => showNotice(message, 'error'),
+  });
 
   React.useEffect(() => {
     if (!notice || notice.tone !== 'info') return;
@@ -143,7 +149,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setRpcError(null);
     setLoading(false);
     setRawSelection([]);
-    setUiState(emptyGraphUiState());
     setMenu(null);
     setNotice(null);
     resetViewport();
@@ -255,11 +260,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       const pin = pinsById.get(pinId);
       if (!pin) return;
       if (pin.symbols.length === 0 && action !== 'collapse') return;
-      setUiState((previous) =>
+      updateUiState((previous) =>
         withNodeState(previous, pinId, nextNodeState(nodeStateOf(previous, pinId), action)),
       );
     },
-    [pinsById],
+    [pinsById, updateUiState],
   );
 
   const handlePinToggle = React.useCallback(
@@ -288,8 +293,26 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   );
 
   const handleCollapseAll = React.useCallback(() => {
-    setUiState((previous) => collapseAllNodes(previous));
-  }, []);
+    updateUiState((previous) => collapseAllNodes(previous));
+  }, [updateUiState]);
+
+  const handleReorderRail = React.useCallback(
+    (fromId: string, toId: string, position: DropPosition) => {
+      if (!graph) return;
+      updateUiState((previous) => reorderRails(graph, previous, fromId, toId, position));
+    },
+    [graph, updateUiState],
+  );
+
+  const handleReorderPin = React.useCallback(
+    (railId: string, sectionId: string, fromId: string, toId: string, position: DropPosition) => {
+      if (!graph) return;
+      updateUiState((previous) =>
+        reorderPins(graph, previous, railId, sectionId, fromId, toId, position),
+      );
+    },
+    [graph, updateUiState],
+  );
 
   const handleCopyPath = React.useCallback(
     async (pin: BreadboardPin) => {
@@ -507,6 +530,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       onPinPress={handlePinPress}
                       onPinToggle={handlePinToggle}
                       onPinContextMenu={handlePinContextMenu}
+                      onReorderRail={handleReorderRail}
+                      onReorderPin={handleReorderPin}
                     />
                   </div>
                 </div>

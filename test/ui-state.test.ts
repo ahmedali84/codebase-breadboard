@@ -1,0 +1,127 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  readGraphUiState,
+  sanitizeGraphUiState,
+  writeGraphUiState,
+} from '../src/host/ui-state.js';
+import { emptyGraphUiState } from '../src/shared/types.js';
+
+const temporaryDirectories: string[] = [];
+
+afterEach(() => {
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function tempFile(name = 'ui-state.json'): string {
+  const root = mkdtempSync(join(tmpdir(), 'breadboard-ui-state-'));
+  temporaryDirectories.push(root);
+  return join(root, 'data', name);
+}
+
+describe('sanitizeGraphUiState', () => {
+  test('returns an empty state for malformed input', () => {
+    expect(sanitizeGraphUiState(null)).toEqual(emptyGraphUiState());
+    expect(sanitizeGraphUiState([])).toEqual(emptyGraphUiState());
+    expect(sanitizeGraphUiState('nope')).toEqual(emptyGraphUiState());
+  });
+
+  test('normalizes and dedupes ids without changing their spelling', () => {
+    const state = sanitizeGraphUiState({
+      railOrder: ['src', 'src', 7, '', 'src with spaces', null],
+      pinOrder: {
+        src: ['src/b.ts', 'src/b.ts', 'src/a.ts', 9],
+        empty: [],
+        bad: 'nope',
+      },
+      nodeStates: {
+        'src/a.ts': 'expanded',
+        'src/b.ts': 'collapsed',
+        'src/c.ts': 'zoomed',
+        'src/d.ts': 'expanded',
+      },
+    });
+
+    expect(state.railOrder).toEqual(['src', 'src with spaces']);
+    expect(state.pinOrder).toEqual({ src: ['src/b.ts', 'src/a.ts'] });
+    expect(state.nodeStates).toEqual({ 'src/a.ts': 'expanded', 'src/d.ts': 'expanded' });
+  });
+
+  test('drops prototype-polluting keys', () => {
+    const parsed = JSON.parse(
+      JSON.stringify({
+        railOrder: [],
+        pinOrder: { ['__proto__']: ['x'], constructor: ['y'], src: ['a.ts'] },
+        nodeStates: { ['__proto__']: 'expanded', 'src/a.ts': 'expanded' },
+      }),
+    );
+    const state = sanitizeGraphUiState(parsed);
+    expect(state.pinOrder).toEqual({ src: ['a.ts'] });
+    expect(state.nodeStates).toEqual({ 'src/a.ts': 'expanded' });
+  });
+});
+
+describe('graph UI state persistence', () => {
+  test('round-trips one graph and preserves the others', () => {
+    const path = tempFile();
+    const standard = {
+      railOrder: ['src', '(root)'],
+      pinOrder: { src: ['src/b.ts', 'src/a.ts'] },
+      nodeStates: { 'src/a.ts': 'expanded' as const },
+    };
+
+    expect(writeGraphUiState(path, 'standard', standard)).toEqual(standard);
+    expect(readGraphUiState(path, 'standard')).toEqual(standard);
+
+    writeGraphUiState(path, 'diff', {
+      railOrder: ['(root)'],
+      pinOrder: {},
+      nodeStates: {},
+    });
+
+    expect(readGraphUiState(path, 'standard')).toEqual(standard);
+    expect(readGraphUiState(path, 'diff')).toEqual({
+      railOrder: ['(root)'],
+      pinOrder: {},
+      nodeStates: {},
+    });
+
+    const envelope = JSON.parse(readFileSync(path, 'utf-8'));
+    expect(envelope.version).toBe(1);
+    expect(Object.keys(envelope.graphs).sort()).toEqual(['diff', 'standard']);
+  });
+
+  test('returns empty for a missing file or unknown graph', () => {
+    const path = tempFile();
+    expect(readGraphUiState(path, 'standard')).toEqual(emptyGraphUiState());
+
+    writeGraphUiState(path, 'standard', emptyGraphUiState());
+    expect(readGraphUiState(path, 'other')).toEqual(emptyGraphUiState());
+  });
+
+  test('falls back to empty for corrupt JSON or a future version', () => {
+    const path = tempFile();
+    writeGraphUiState(path, 'standard', {
+      railOrder: ['src'],
+      pinOrder: {},
+      nodeStates: {},
+    });
+
+    writeFileSync(path, '{not json', 'utf-8');
+    expect(readGraphUiState(path, 'standard')).toEqual(emptyGraphUiState());
+
+    writeFileSync(path, JSON.stringify({ version: 999, graphs: { standard: { railOrder: ['x'] } } }));
+    expect(readGraphUiState(path, 'standard')).toEqual(emptyGraphUiState());
+  });
+
+  test('leaves no temporary files behind', () => {
+    const path = tempFile();
+    writeGraphUiState(path, 'standard', emptyGraphUiState());
+    const files = readdirSync(join(path, '..'));
+    expect(files.some((file) => file.endsWith('.tmp'))).toBe(false);
+  });
+});
