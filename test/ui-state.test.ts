@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   readGraphUiState,
   sanitizeGraphUiState,
@@ -44,11 +44,20 @@ describe('sanitizeGraphUiState', () => {
         'src/c.ts': 'zoomed',
         'src/d.ts': 'expanded',
       },
+      railColumns: { src: 2, lib: 9, test: 1, bad: 'x' },
+      hiddenRails: ['(root)', '(root)', 'tools', 4],
+      foldedSections: {
+        src: ['client', 'client', 'host', 7],
+        empty: [],
+      },
     });
 
     expect(state.railOrder).toEqual(['src', 'src with spaces']);
     expect(state.pinOrder).toEqual({ src: ['src/b.ts', 'src/a.ts'] });
     expect(state.nodeStates).toEqual({ 'src/a.ts': 'expanded', 'src/d.ts': 'expanded' });
+    expect(state.railColumns).toEqual({ src: 2, lib: 3 });
+    expect(state.hiddenRails).toEqual(['(root)', 'tools']);
+    expect(state.foldedSections).toEqual({ src: ['client', 'host'] });
   });
 
   test('drops prototype-polluting keys', () => {
@@ -57,11 +66,15 @@ describe('sanitizeGraphUiState', () => {
         railOrder: [],
         pinOrder: { ['__proto__']: ['x'], constructor: ['y'], src: ['a.ts'] },
         nodeStates: { ['__proto__']: 'expanded', 'src/a.ts': 'expanded' },
+        railColumns: { ['__proto__']: 2, src: 2 },
+        foldedSections: { ['__proto__']: ['x'], src: ['client'] },
       }),
     );
     const state = sanitizeGraphUiState(parsed);
     expect(state.pinOrder).toEqual({ src: ['a.ts'] });
     expect(state.nodeStates).toEqual({ 'src/a.ts': 'expanded' });
+    expect(state.railColumns).toEqual({ src: 2 });
+    expect(state.foldedSections).toEqual({ src: ['client'] });
   });
 });
 
@@ -72,6 +85,9 @@ describe('graph UI state persistence', () => {
       railOrder: ['src', '(root)'],
       pinOrder: { src: ['src/b.ts', 'src/a.ts'] },
       nodeStates: { 'src/a.ts': 'expanded' as const },
+      railColumns: { src: 2 },
+      hiddenRails: ['(root)'],
+      foldedSections: { src: ['client'] },
     };
 
     expect(writeGraphUiState(path, 'standard', standard)).toEqual(standard);
@@ -88,11 +104,45 @@ describe('graph UI state persistence', () => {
       railOrder: ['(root)'],
       pinOrder: {},
       nodeStates: {},
+      railColumns: {},
+      hiddenRails: [],
+      foldedSections: {},
     });
 
     const envelope = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(envelope.version).toBe(1);
+    expect(envelope.version).toBe(2);
     expect(Object.keys(envelope.graphs).sort()).toEqual(['diff', 'standard']);
+  });
+
+  test('migrates a version-1 envelope with the new fields defaulted', () => {
+    const path = tempFile();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 1,
+        graphs: {
+          standard: {
+            railOrder: ['src'],
+            pinOrder: { src: ['src/a.ts'] },
+            nodeStates: { 'src/a.ts': 'expanded' },
+          },
+        },
+      }),
+      'utf-8',
+    );
+
+    expect(readGraphUiState(path, 'standard')).toEqual({
+      railOrder: ['src'],
+      pinOrder: { src: ['src/a.ts'] },
+      nodeStates: { 'src/a.ts': 'expanded' },
+      railColumns: {},
+      hiddenRails: [],
+      foldedSections: {},
+    });
+
+    writeGraphUiState(path, 'standard', readGraphUiState(path, 'standard'));
+    expect(JSON.parse(readFileSync(path, 'utf-8')).version).toBe(2);
   });
 
   test('returns empty for a missing file or unknown graph', () => {

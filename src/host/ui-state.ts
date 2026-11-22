@@ -31,8 +31,11 @@ interface UiStateEnvelope {
 const MAX_RAILS = 2000;
 const MAX_PINS_PER_RAIL = 20000;
 const MAX_NODE_STATES = 20000;
+const MAX_FOLDED_SECTIONS_PER_RAIL = 5000;
 const MAX_ID_LENGTH = 4096;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_RAIL_COLUMNS = 3;
+const SUPPORTED_VERSIONS = new Set([1, BREADBOARD_UI_STATE_VERSION]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -90,6 +93,37 @@ function sanitizeNodeStates(value: unknown): Record<string, 'expanded'> {
   return states;
 }
 
+function sanitizeRailColumns(value: unknown): Record<string, number> {
+  if (!isRecord(value)) return {};
+  const columns: Record<string, number> = {};
+  let count = 0;
+  for (const [railId, raw] of Object.entries(value)) {
+    if (count >= MAX_RAILS) break;
+    if (!isSafeKey(railId) || sanitizeId(railId) === null) continue;
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+    const rounded = Math.round(raw);
+    if (rounded <= 1) continue;
+    columns[railId] = Math.min(MAX_RAIL_COLUMNS, rounded);
+    count += 1;
+  }
+  return columns;
+}
+
+function sanitizeFoldedSections(value: unknown): Record<string, readonly string[]> {
+  if (!isRecord(value)) return {};
+  const folded: Record<string, readonly string[]> = {};
+  let count = 0;
+  for (const [railId, list] of Object.entries(value)) {
+    if (count >= MAX_RAILS) break;
+    if (!isSafeKey(railId) || sanitizeId(railId) === null) continue;
+    const ids = sanitizeIdList(list, MAX_FOLDED_SECTIONS_PER_RAIL);
+    if (ids.length === 0) continue;
+    folded[railId] = ids;
+    count += 1;
+  }
+  return folded;
+}
+
 /** Normalize arbitrary JSON into the exact on-disk graph state shape. */
 export function sanitizeGraphUiState(value: unknown): BreadboardGraphUiState {
   if (!isRecord(value)) return emptyGraphUiState();
@@ -97,6 +131,9 @@ export function sanitizeGraphUiState(value: unknown): BreadboardGraphUiState {
     railOrder: sanitizeIdList(value.railOrder, MAX_RAILS),
     pinOrder: sanitizePinOrder(value.pinOrder),
     nodeStates: sanitizeNodeStates(value.nodeStates),
+    railColumns: sanitizeRailColumns(value.railColumns),
+    hiddenRails: sanitizeIdList(value.hiddenRails, MAX_RAILS),
+    foldedSections: sanitizeFoldedSections(value.foldedSections),
   };
 }
 
@@ -109,7 +146,12 @@ function readEnvelope(uiStatePath: string): UiStateEnvelope {
       return { version: BREADBOARD_UI_STATE_VERSION, graphs: {} };
     }
     const parsed = JSON.parse(readFileSync(uiStatePath, 'utf-8')) as unknown;
-    if (!isRecord(parsed) || parsed.version !== BREADBOARD_UI_STATE_VERSION || !isRecord(parsed.graphs)) {
+    if (
+      !isRecord(parsed) ||
+      typeof parsed.version !== 'number' ||
+      !SUPPORTED_VERSIONS.has(parsed.version) ||
+      !isRecord(parsed.graphs)
+    ) {
       return { version: BREADBOARD_UI_STATE_VERSION, graphs: {} };
     }
     return { version: BREADBOARD_UI_STATE_VERSION, graphs: parsed.graphs };

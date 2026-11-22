@@ -9,15 +9,21 @@ import {
   buildRailViews,
   collapseAllNodes,
   expandedNodeCount,
+  isHiddenAnchorId,
+  isPinVisible,
   nextNodeState,
   nodeStateOf,
+  pinAnchorId,
   reorderPins,
   reorderRails,
+  setRailColumns,
+  setRailHidden,
+  setSectionFolded,
   withNodeState,
   type DropPosition,
   type NodeAction,
 } from './canvas/layout.js';
-import { selectWireEdges } from './canvas/model.js';
+import { groupCanvasWires, selectWireEdges } from './canvas/model.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
 import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
@@ -189,24 +195,33 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }, [graph]);
 
   const selection = React.useMemo(
-    () => rawSelection.filter((id) => pinsById.has(id)),
-    [rawSelection, pinsById],
+    () =>
+      rawSelection.filter((id) => {
+        const pin = pinsById.get(id);
+        return pin !== undefined && isPinVisible(uiState, pin);
+      }),
+    [rawSelection, pinsById, uiState],
   );
 
-  // Refresh can delete or rename files; forget stale ids so they cannot
-  // resurrect a selection if a file returns later.
+  // Refresh can remove a file and hiding/folding can make one unreachable;
+  // forget stale or hidden ids so they cannot resurrect a stale selection.
   React.useEffect(() => {
     setRawSelection((previous) => {
-      const next = previous.filter((id) => pinsById.has(id));
+      const next = previous.filter((id) => {
+        const pin = pinsById.get(id);
+        return pin !== undefined && isPinVisible(uiState, pin);
+      });
       return next.length === previous.length ? previous : next;
     });
-  }, [pinsById]);
+  }, [pinsById, uiState]);
 
-  // A refresh can remove the pin whose menu is open.
+  // A refresh can remove the pin whose menu is open, and hiding its rail or
+  // folding its section makes it unreachable.
   React.useEffect(() => {
     if (!menu) return;
-    if (!pinsById.has(menu.pinId)) setMenu(null);
-  }, [menu, pinsById]);
+    const pin = pinsById.get(menu.pinId);
+    if (!pin || !isPinVisible(uiState, pin)) setMenu(null);
+  }, [menu, pinsById, uiState]);
 
   const activeId = selection.length > 0 ? selection[selection.length - 1]! : null;
   const activePin = activeId !== null ? pinsById.get(activeId) ?? null : null;
@@ -228,6 +243,29 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     () => (graph ? buildRailViews(graph, uiState) : []),
     [graph, uiState],
   );
+  const anchorForPin = React.useCallback(
+    (pinId: string) => {
+      const pin = pinsById.get(pinId);
+      return pin ? pinAnchorId(uiState, pin) : pinId;
+    },
+    [pinsById, uiState],
+  );
+  const canvasWires = React.useMemo(
+    () => groupCanvasWires(wireSelection.wires, anchorForPin, isHiddenAnchorId),
+    [anchorForPin, wireSelection.wires],
+  );
+  const hiddenAnchorCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    const add = (anchorId: string, count: number) => {
+      if (!isHiddenAnchorId(anchorId)) return;
+      counts.set(anchorId, (counts.get(anchorId) ?? 0) + count);
+    };
+    for (const wire of canvasWires) {
+      add(wire.from, wire.count);
+      add(wire.to, wire.count);
+    }
+    return counts;
+  }, [canvasWires]);
   const expandedCount = React.useMemo(() => expandedNodeCount(railViews), [railViews]);
   const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
 
@@ -250,7 +288,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const handleCanvasClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement | null;
     if (target && typeof target.closest === 'function') {
-      if (target.closest('.bb-pin, .bb-symbols, .bb-menu')) return;
+      if (
+        target.closest(
+          '.bb-pin, .bb-symbols, .bb-menu, .bb-rail-head, .bb-section-head, .bb-hidden-run, .bb-rail-resize',
+        )
+      ) {
+        return;
+      }
     }
     setRawSelection((previous) => (previous.length === 0 ? previous : []));
   }, []);
@@ -312,6 +356,27 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       );
     },
     [graph, updateUiState],
+  );
+
+  const handleSetRailColumns = React.useCallback(
+    (railId: string, columns: number) => {
+      updateUiState((previous) => setRailColumns(previous, railId, columns));
+    },
+    [updateUiState],
+  );
+
+  const handleSetRailHidden = React.useCallback(
+    (railId: string, hidden: boolean) => {
+      updateUiState((previous) => setRailHidden(previous, railId, hidden));
+    },
+    [updateUiState],
+  );
+
+  const handleSetSectionFolded = React.useCallback(
+    (railId: string, sectionId: string, folded: boolean) => {
+      updateUiState((previous) => setSectionFolded(previous, railId, sectionId, folded));
+    },
+    [updateUiState],
   );
 
   const handleCopyPath = React.useCallback(
@@ -524,7 +589,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       rails={railViews}
                       selection={selection}
                       activeId={activeId}
-                      wires={wireSelection.wires}
+                      wires={canvasWires}
+                      hiddenAnchorCounts={hiddenAnchorCounts}
                       contentRef={viewport.contentRef}
                       contentSize={viewport.contentSize}
                       onPinPress={handlePinPress}
@@ -532,6 +598,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       onPinContextMenu={handlePinContextMenu}
                       onReorderRail={handleReorderRail}
                       onReorderPin={handleReorderPin}
+                      onSetRailColumns={handleSetRailColumns}
+                      onSetRailHidden={handleSetRailHidden}
+                      onSetSectionFolded={handleSetSectionFolded}
                     />
                   </div>
                 </div>
@@ -547,7 +616,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           communityLabel={communityLabel}
           nodeState={activeNodeState}
           selectionCount={selection.length}
-          wireCount={wireSelection.wires.length}
+          wireCount={canvasWires.length}
           hiddenWireCount={wireSelection.hiddenCount}
           canPreview={canPreview}
           canEdit={canEdit}

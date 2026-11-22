@@ -4,6 +4,7 @@ import {
   buildWirePath,
   clampZoom,
   fitZoom,
+  groupCanvasWires,
   MAX_ZOOM,
   MIN_ZOOM,
   markerSize,
@@ -121,7 +122,7 @@ describe('wireDots', () => {
   ]);
 
   test('places one solid dot at the target end of each wire', () => {
-    const dots = wireDots([{ edge: edge('a', 'b'), direction: 'out' }], anchors);
+    const dots = wireDots([{ source: 'a', target: 'b', direction: 'out' }], anchors);
     expect(dots).toHaveLength(1);
     expect(dots[0]).toMatchObject({ x: 30, y: 40, directions: ['out'] });
   });
@@ -129,10 +130,10 @@ describe('wireDots', () => {
   test('dedupes a busy target and records its direction', () => {
     const dots = wireDots(
       [
-        { edge: edge('a', 'c'), direction: 'out' },
-        { edge: edge('b', 'c'), direction: 'out' },
-        { edge: edge('a', 'b'), direction: 'in' },
-        { edge: edge('b', 'a'), direction: 'in' },
+        { source: 'a', target: 'c', direction: 'out' },
+        { source: 'b', target: 'c', direction: 'out' },
+        { source: 'a', target: 'b', direction: 'in' },
+        { source: 'b', target: 'a', direction: 'in' },
       ],
       anchors,
     );
@@ -147,9 +148,9 @@ describe('wireDots', () => {
   test('splits one target dot when both directions land there', () => {
     const dots = wireDots(
       [
-        { edge: edge('c', 'b'), direction: 'in' },
-        { edge: edge('a', 'b'), direction: 'out' },
-        { edge: edge('a', 'b'), direction: 'out' },
+        { source: 'c', target: 'b', direction: 'in' },
+        { source: 'a', target: 'b', direction: 'out' },
+        { source: 'a', target: 'b', direction: 'out' },
       ],
       anchors,
     );
@@ -158,8 +159,50 @@ describe('wireDots', () => {
   });
 
   test('skips a wire when either endpoint is not mounted', () => {
-    expect(wireDots([{ edge: edge('a', 'missing'), direction: 'out' }], anchors)).toEqual([]);
-    expect(wireDots([{ edge: edge('missing', 'a'), direction: 'out' }], anchors)).toEqual([]);
+    expect(wireDots([{ source: 'a', target: 'missing', direction: 'out' }], anchors)).toEqual([]);
+    expect(wireDots([{ source: 'missing', target: 'a', direction: 'out' }], anchors)).toEqual([]);
+  });
+});
+
+describe('groupCanvasWires', () => {
+  const hidden = (anchorId: string) => anchorId.startsWith('hidden-');
+
+  test('aggregates edges onto one hidden anchor with a count and direction', () => {
+    const wires = groupCanvasWires(
+      [
+        { edge: edge('a', 'x'), direction: 'out' },
+        { edge: edge('a', 'y'), direction: 'out' },
+        { edge: edge('b', 'a'), direction: 'in' },
+      ],
+      (pinId) => (pinId === 'a' ? 'a' : 'hidden-rail:src'),
+      hidden,
+    );
+
+    expect(wires).toHaveLength(2);
+    expect(wires[0]).toMatchObject({ from: 'a', to: 'hidden-rail:src', direction: 'out', count: 2 });
+    expect(wires[1]).toMatchObject({ from: 'hidden-rail:src', to: 'a', direction: 'in', count: 1 });
+  });
+
+  test('keeps visible-to-visible edges one per pin pair', () => {
+    const wires = groupCanvasWires(
+      [{ edge: edge('a', 'b'), direction: 'out' }],
+      (pinId) => pinId,
+      hidden,
+    );
+    expect(wires).toHaveLength(1);
+    expect(wires[0]).toMatchObject({ from: 'a', to: 'b', count: 1 });
+  });
+
+  test('skips self and both-hidden wires', () => {
+    const wires = groupCanvasWires(
+      [
+        { edge: edge('x', 'y'), direction: 'out' },
+        { edge: edge('y', 'x'), direction: 'in' },
+      ],
+      () => 'hidden-rail:src',
+      hidden,
+    );
+    expect(wires).toEqual([]);
   });
 });
 

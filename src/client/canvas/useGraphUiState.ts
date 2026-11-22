@@ -1,5 +1,9 @@
 import React from 'react';
-import { emptyGraphUiState, type BreadboardGraphUiState } from '../../shared/types.js';
+import {
+  emptyGraphUiState,
+  normalizeGraphUiState,
+  type BreadboardGraphUiState,
+} from '../../shared/types.js';
 import type { BreadboardRpcClient } from '../rpc.js';
 
 export interface GraphUiStateOptions {
@@ -90,7 +94,7 @@ export function useGraphUiState({
 
         const pending = pendingUpdatersRef.current;
         pendingUpdatersRef.current = [];
-        let next = response.state;
+        let next = normalizeGraphUiState(response.state);
         for (const updater of pending) next = updater(next);
         stateRef.current = next;
         setState(next);

@@ -134,7 +134,14 @@ describe('breadboard RPC route', () => {
         ok: true,
         value: {
           graphId: 'standard',
-          state: { railOrder: [], pinOrder: {}, nodeStates: {} },
+          state: {
+            railOrder: [],
+            pinOrder: {},
+            nodeStates: {},
+            railColumns: {},
+            hiddenRails: [],
+            foldedSections: {},
+          },
         },
       });
 
@@ -142,6 +149,9 @@ describe('breadboard RPC route', () => {
         railOrder: ['src', '(root)'],
         pinOrder: { src: ['src/a.ts'] },
         nodeStates: { 'src/a.ts': 'expanded' },
+        railColumns: { src: 2 },
+        hiddenRails: ['(root)'],
+        foldedSections: { src: ['client'] },
       };
       const saved = await post(route, {
         endpoint: 'saveUiState',

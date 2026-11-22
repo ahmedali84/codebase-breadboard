@@ -18,6 +18,14 @@ import type {
 /** Maximum symbol rows rendered under an expanded pin. */
 export const MAX_VISIBLE_SYMBOLS = 200;
 
+/** Width of one file column and the gap between file columns inside a rail. */
+export const RAIL_COLUMN_WIDTH = 190;
+export const RAIL_COLUMN_GAP = 16;
+export const MAX_RAIL_COLUMNS = 3;
+
+export const HIDDEN_RAIL_ANCHOR_PREFIX = 'hidden-rail:';
+export const HIDDEN_SECTION_ANCHOR_PREFIX = 'hidden-section:';
+
 const EMPTY_SYMBOLS: readonly BreadboardSymbol[] = [];
 
 export type NodeAction = 'expand' | 'collapse' | 'toggle';
@@ -33,6 +41,8 @@ export interface PinView {
 export interface SectionView {
   readonly id: string;
   readonly label: string;
+  readonly fileCount: number;
+  readonly folded: boolean;
   readonly pins: readonly PinView[];
 }
 
@@ -42,8 +52,16 @@ export interface RailView {
   readonly fileCount: number;
   readonly symbolCount: number;
   readonly orphanCount: number;
+  /** Number of file columns requested for this rail. */
+  readonly columns: number;
+  readonly hidden: boolean;
   readonly sections: readonly SectionView[];
 }
+
+/** One visible rail or one run of consecutive hidden rails in the strip. */
+export type RailStripItem =
+  | { readonly kind: 'rail'; readonly rail: RailView }
+  | { readonly kind: 'hidden'; readonly rails: readonly RailView[] };
 
 export function nodeStateOf(state: BreadboardGraphUiState, pinId: string): BreadboardNodeState {
   return state.nodeStates[pinId] === 'expanded' ? 'expanded' : 'collapsed';
@@ -84,6 +102,165 @@ export function withNodeState(
 export function collapseAllNodes(state: BreadboardGraphUiState): BreadboardGraphUiState {
   if (Object.keys(state.nodeStates).length === 0) return state;
   return { ...state, nodeStates: {} };
+}
+
+export function clampRailColumns(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(MAX_RAIL_COLUMNS, Math.max(1, Math.round(value)));
+}
+
+/** Requested file-column count for one rail; unset rails use one column. */
+export function railColumnsFor(state: BreadboardGraphUiState, railId: string): number {
+  return clampRailColumns(state.railColumns?.[railId] ?? 1);
+}
+
+export function railWidth(columns: number): number {
+  const count = clampRailColumns(columns);
+  return count * RAIL_COLUMN_WIDTH + (count - 1) * RAIL_COLUMN_GAP;
+}
+
+/** Columns actually used by a section: never more than it has files. */
+export function sectionColumnCount(railColumns: number, pinCount: number): number {
+  if (pinCount <= 0) return 0;
+  return Math.min(clampRailColumns(railColumns), pinCount);
+}
+
+/**
+ * Split the ordered pins into column-major slices.
+ *
+ * Seven pins in two columns become four rows: the first column gets four pins,
+ * the second gets three and one empty tail slot.
+ */
+export function splitPinsIntoColumns<T>(pins: readonly T[], columns: number): readonly (readonly T[])[] {
+  const count = sectionColumnCount(columns, pins.length);
+  if (count === 0) return [];
+  const rows = Math.ceil(pins.length / count);
+  return Array.from({ length: count }, (_, index) =>
+    pins.slice(index * rows, (index + 1) * rows),
+  );
+}
+
+export function isRailHidden(state: BreadboardGraphUiState, railId: string): boolean {
+  return state.hiddenRails?.includes(railId) ?? false;
+}
+
+export function isSectionFoldable(sectionId: string): boolean {
+  return sectionId !== '(root)';
+}
+
+export function isSectionFolded(
+  state: BreadboardGraphUiState,
+  railId: string,
+  sectionId: string,
+): boolean {
+  if (!isSectionFoldable(sectionId)) return false;
+  return state.foldedSections?.[railId]?.includes(sectionId) ?? false;
+}
+
+/** Set one rail's file-column count; one column is the implicit default. */
+export function setRailColumns(
+  state: BreadboardGraphUiState,
+  railId: string,
+  columns: number,
+): BreadboardGraphUiState {
+  const next = clampRailColumns(columns);
+  const current = railColumnsFor(state, railId);
+  if (current === next) return state;
+
+  const railColumns = { ...(state.railColumns ?? {}) };
+  if (next <= 1) delete railColumns[railId];
+  else railColumns[railId] = next;
+  return { ...state, railColumns };
+}
+
+/** Hide or restore one rail. Hidden rails keep their order slot. */
+export function setRailHidden(
+  state: BreadboardGraphUiState,
+  railId: string,
+  hidden: boolean,
+): BreadboardGraphUiState {
+  const present = state.hiddenRails?.includes(railId) ?? false;
+  if (present === hidden) return state;
+  return {
+    ...state,
+    hiddenRails: hidden
+      ? [...(state.hiddenRails ?? []), railId]
+      : (state.hiddenRails ?? []).filter((id) => id !== railId),
+  };
+}
+
+/** Fold or unfold one subfolder section. */
+export function setSectionFolded(
+  state: BreadboardGraphUiState,
+  railId: string,
+  sectionId: string,
+  folded: boolean,
+): BreadboardGraphUiState {
+  if (!isSectionFoldable(sectionId)) return state;
+  const current = state.foldedSections?.[railId] ?? [];
+  const present = current.includes(sectionId);
+  if (present === folded) return state;
+
+  const sections = folded
+    ? [...current, sectionId]
+    : current.filter((id) => id !== sectionId);
+  const foldedSections = { ...(state.foldedSections ?? {}) };
+  if (sections.length === 0) delete foldedSections[railId];
+  else foldedSections[railId] = sections;
+  return { ...state, foldedSections };
+}
+
+export function hiddenRailAnchorId(railId: string): string {
+  return `${HIDDEN_RAIL_ANCHOR_PREFIX}${railId}`;
+}
+
+export function hiddenSectionAnchorId(railId: string, sectionId: string): string {
+  return `${HIDDEN_SECTION_ANCHOR_PREFIX}${JSON.stringify([railId, sectionId])}`;
+}
+
+export function isHiddenAnchorId(anchorId: string): boolean {
+  return (
+    anchorId.startsWith(HIDDEN_RAIL_ANCHOR_PREFIX) ||
+    anchorId.startsWith(HIDDEN_SECTION_ANCHOR_PREFIX)
+  );
+}
+
+/**
+ * Anchor key for one pin: its own id while visible, otherwise the `+` element
+ * that stands in for its hidden rail or folded section.
+ */
+export function pinAnchorId(state: BreadboardGraphUiState, pin: BreadboardPin): string {
+  if (isRailHidden(state, pin.railId)) return hiddenRailAnchorId(pin.railId);
+  if (isSectionFolded(state, pin.railId, pin.sectionId)) {
+    return hiddenSectionAnchorId(pin.railId, pin.sectionId);
+  }
+  return pin.id;
+}
+
+export function isPinVisible(state: BreadboardGraphUiState, pin: BreadboardPin): boolean {
+  return pinAnchorId(state, pin) === pin.id;
+}
+
+/** Group ordered rails into visible rails and runs of consecutive hidden rails. */
+export function groupRailRuns(rails: readonly RailView[]): readonly RailStripItem[] {
+  const items: RailStripItem[] = [];
+  let hidden: RailView[] = [];
+  const flush = () => {
+    if (hidden.length > 0) {
+      items.push({ kind: 'hidden', rails: hidden });
+      hidden = [];
+    }
+  };
+  for (const rail of rails) {
+    if (rail.hidden) {
+      hidden.push(rail);
+      continue;
+    }
+    flush();
+    items.push({ kind: 'rail', rail });
+  }
+  flush();
+  return items;
 }
 
 function rankMap(order: readonly string[]): Map<string, number> {
@@ -152,21 +329,32 @@ export function buildRailViews(
 ): readonly RailView[] {
   return orderedRails(graph, state).map((rail) => {
     const savedPinOrder = state.pinOrder[rail.id];
+    const columns = railColumnsFor(state, rail.id);
+    const hidden = isRailHidden(state, rail.id);
 
-    const sections: SectionView[] = rail.sections.map((section) => ({
-      id: section.id,
-      label: section.label,
-      pins: orderedPins(section.pins, savedPinOrder).map((pin): PinView => {
-        const nodeState = pin.symbols.length > 0 ? nodeStateOf(state, pin.id) : 'collapsed';
+    const sections: SectionView[] = rail.sections.map((section) => {
+      const folded = isSectionFolded(state, rail.id, section.id);
+      const pins = hidden || folded
+        ? []
+        : orderedPins(section.pins, savedPinOrder).map((pin): PinView => {
+            const nodeState = pin.symbols.length > 0 ? nodeStateOf(state, pin.id) : 'collapsed';
 
-        if (nodeState === 'expanded') {
-          const visible = capSymbols(pin.symbols);
-          return { pin, nodeState, symbols: visible.symbols, hiddenSymbolCount: visible.hidden };
-        }
+            if (nodeState === 'expanded') {
+              const visible = capSymbols(pin.symbols);
+              return { pin, nodeState, symbols: visible.symbols, hiddenSymbolCount: visible.hidden };
+            }
 
-        return { pin, nodeState: 'collapsed', symbols: EMPTY_SYMBOLS, hiddenSymbolCount: 0 };
-      }),
-    }));
+            return { pin, nodeState: 'collapsed', symbols: EMPTY_SYMBOLS, hiddenSymbolCount: 0 };
+          });
+
+      return {
+        id: section.id,
+        label: section.label,
+        fileCount: section.pins.length,
+        folded,
+        pins,
+      };
+    });
 
     return {
       id: rail.id,
@@ -174,6 +362,8 @@ export function buildRailViews(
       fileCount: rail.fileCount,
       symbolCount: rail.symbolCount,
       orphanCount: rail.orphanCount,
+      columns,
+      hidden,
       sections,
     };
   });

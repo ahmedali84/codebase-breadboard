@@ -1,14 +1,15 @@
 import React from 'react';
+import { isHiddenAnchorId } from './layout.js';
 import {
   buildWirePath,
   wireDots,
+  type CanvasWire,
   type Point,
   type WireDirection,
-  type WireEdge,
 } from './model.js';
 
 export interface WireLayerProps {
-  readonly wires: readonly WireEdge[];
+  readonly wires: readonly CanvasWire[];
   readonly anchors: ReadonlyMap<string, Point>;
   readonly width: number;
   readonly height: number;
@@ -55,7 +56,12 @@ export function WireLayer({ wires, anchors, width, height }: WireLayerProps) {
   if (wires.length === 0 || width <= 0 || height <= 0) return null;
 
   let sameRailLane = 0;
-  const dots = wireDots(wires, anchors);
+  const dots = wireDots(
+    wires
+      .filter((wire) => !isHiddenAnchorId(wire.to))
+      .map((wire) => ({ source: wire.from, target: wire.to, direction: wire.direction })),
+    anchors,
+  );
 
   return (
     <svg
@@ -66,15 +72,15 @@ export function WireLayer({ wires, anchors, width, height }: WireLayerProps) {
       aria-hidden="true"
       focusable="false"
     >
-      {wires.map(({ edge, direction }) => {
-        const from = anchors.get(edge.source);
-        const to = anchors.get(edge.target);
+      {wires.map((wire) => {
+        const from = anchors.get(wire.from);
+        const to = anchors.get(wire.to);
         if (!from || !to) return null;
 
         const lane = Math.abs(to.x - from.x) < 28 ? sameRailLane++ : 0;
-        const path = buildWirePath(from, to, direction, lane % 4);
+        const path = buildWirePath(from, to, wire.direction, lane % 4);
 
-        return <path key={edge.id} className={`bb-wire bb-wire-${direction}`} d={path} />;
+        return <path key={wire.id} className={`bb-wire bb-wire-${wire.direction}`} d={path} />;
       })}
       {dots.map((dot) => (
         <WireDotShape key={dot.key} x={dot.x} y={dot.y} directions={dot.directions} />

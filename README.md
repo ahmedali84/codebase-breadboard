@@ -5,8 +5,10 @@ electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
 manual Graphify setup is required. Pins expand inline to show their symbols, with a
-right-click menu, Collapse All, DSH preview, and host system-editor actions. Rail
-and pin order plus expansion state persist per workspace and graph.
+right-click menu, Collapse All, DSH preview, and host system-editor actions. Long
+rails can be widened into file columns; subfolder sections fold and rails hide into
+compact `+` anchors. Rail and pin order, column counts, folds and hidden rails
+persist per workspace and graph.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
 
@@ -96,15 +98,32 @@ that the tab renders or that Graphify indexing works.
     target rail; drop to reorder. Drag a pin by its row within its own section
     (cross-section drops are refused). Reorder a rail and a pin, then click
     **Refresh**, close/reopen the tab, and reload DSH; the order must survive.
-11. Expand a few pins, use **Collapse All**, reorder, then reload DSH; the saved
+11. Drag a rail's right edge to widen it to two or three file columns. The header
+    spans the columns and each section fills column-major; a 7-file section with
+    two columns must show four rows on the left and three on the right. The `2×` /
+    `3×` badge reflects the width. Pin dragging must still work at any column
+    count, and the width must survive a reload. Drag back to one column.
+12. Fold a subfolder section with its `−` control: the header remains with a file
+    count and `+`. Select a visible pin that links into the folded section; its
+    edges must aggregate onto the section `+` as one counted wire instead of
+    disappearing. Click `+` to unfold; folding a section that contains the active
+    pin must clear that selection first. Fold state must survive a reload.
+13. Click **Hide** on a rail: it collapses into a narrow gutter of stacked `+`
+    chips; consecutive hidden rails stay in one gutter. Select a visible pin that
+    links into a hidden rail; its edges must aggregate onto that rail's `+` with a
+    count. Click the `+` to restore the rail at its old order slot, and reload to
+    confirm the hidden set persists. Hiding the rail containing the active pin
+    clears the selection.
+14. Expand a few pins, use **Collapse All**, reorder, then reload DSH; the saved
     expansion and order must come back. Corrupt or delete
     `.../ui-state.json` and reload: the canvas falls back to the deterministic
-    default state instead of failing.
-12. Click **Refresh**. The canvas stays visible with an indexing banner;
+    default state instead of failing. An existing version-1 file migrates to
+    version 2 with default columns, folds and hidden rails.
+15. Click **Refresh**. The canvas stays visible with an indexing banner;
     selection and node expansion state survive for files that still exist. Switch
     workspace and confirm the canvas and viewport reset and the other workspace's
     saved layout/expansion loads.
-13. Run `/breadboard status` and `/breadboard refresh`; call the
+16. Run `/breadboard status` and `/breadboard refresh`; call the
     `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
     lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
 

@@ -33,10 +33,16 @@ export interface BreadboardGraphUiState {
   readonly pinOrder: Readonly<Record<string, readonly string[]>>;
   /** Pin id -> expanded state. Collapsed pins have no entry. */
   readonly nodeStates: Readonly<Record<string, BreadboardNodeState>>;
+  /** Rail id -> file-column count (2 or 3); a missing entry means one column. */
+  readonly railColumns: Readonly<Record<string, number>>;
+  /** Rail ids collapsed into a compact `+` run. */
+  readonly hiddenRails: readonly string[];
+  /** Rail id -> folded section ids (subfolders collapsed to their header). */
+  readonly foldedSections: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Current on-disk schema version for `ui-state.json`. */
-export const BREADBOARD_UI_STATE_VERSION = 1;
+export const BREADBOARD_UI_STATE_VERSION = 2;
 
 /** RPC payload for one graph's persisted canvas state. */
 export interface GraphUiStateResponse {
@@ -46,7 +52,32 @@ export interface GraphUiStateResponse {
 
 /** A fresh state object; never share one mutable default between callers. */
 export function emptyGraphUiState(): BreadboardGraphUiState {
-  return { railOrder: [], pinOrder: {}, nodeStates: {} };
+  return {
+    railOrder: [],
+    pinOrder: {},
+    nodeStates: {},
+    railColumns: {},
+    hiddenRails: [],
+    foldedSections: {},
+  };
+}
+
+/**
+ * Fill fields missing from an older host's v1 response. The current host
+ * sanitizes before replying, but a reloaded client can meet a host that has not
+ * been restarted yet.
+ */
+export function normalizeGraphUiState(
+  value: Partial<BreadboardGraphUiState> | null | undefined,
+): BreadboardGraphUiState {
+  return {
+    railOrder: value?.railOrder ?? [],
+    pinOrder: value?.pinOrder ?? {},
+    nodeStates: value?.nodeStates ?? {},
+    railColumns: value?.railColumns ?? {},
+    hiddenRails: value?.hiddenRails ?? [],
+    foldedSections: value?.foldedSections ?? {},
+  };
 }
 
 export interface BreadboardSymbol {

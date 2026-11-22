@@ -77,10 +77,15 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
    - SVG directed Bézier jumper wires (binary in/out colors + solid target dot) on selection (`Click` / `Ctrl+Click` / canvas deselect).
    - Spreadsheet scroll (`Wheel` / `Shift+Wheel`), `Ctrl+Wheel` zoom + status bar zoom controls, Top Bar, Active Node Bar, and Status Bar.
-3. **Phase 3 — Expand, Context Menu, Persistence & Symbol Connections** *(Current)*
+3. **Phase 3 — Canvas Interaction, Persistence & Layout** *(Current)*
    - **3A (done):** Node **Expand** (inline symbols beneath the file row, with symbol markers continuing the file pin's right-hand slot), double-click toggle, right-click context menu, **Collapse All**; Active Node Bar actions for Expand / Collapse, copy filepath, DSH preview tab, and host system editor.
    - **3B (done):** Drag-and-drop rail/pin reordering (pins only inside their own path-derived section) and per-graph persisted visual state (`railOrder`, `pinOrder`, `nodeStates`) in `<plugin-data>/<workspace-key>/ui-state.json`. The host owns a versioned envelope with atomic temp-file+rename writes, defensive sanitization, corrupt/future-version fallback and `getUiState`/`saveUiState` RPC; the client loads once per workspace+graph, serializes saves, and replays mutations made before load onto the saved state.
-   - **3C (next, after 3B polish):** Symbol-level connections. Graphify already carries symbol-to-symbol `links`; the projection currently aggregates them into file pairs and discards the individual edges.
+   - **3C (done):** Rail layout and visibility.
+     - Each rail supports 1–3 file columns, set by dragging its right edge; the rail header spans all columns. Every unfolded section fills column-major (`rows = ceil(files / columns)`), using only `min(columns, files)` so tiny sections do not render empty columns. Three is a soft UI maximum; the layout model supports more.
+     - Pin drag stays enabled at every column count. Pin order remains one linear per-section order; drops insert before/after in that order and the grid reflows. Folding or hiding only removes pins as drag targets.
+     - Consecutive hidden rails collapse into a narrow in-place gutter of stacked `+` chips. Subfolder sections fold to their visible header plus a `+` control; root-level sections are not foldable. Rail/section `+` controls are wire anchors: while a visible pin is selected, incident edges aggregate onto the hidden anchor as one wire with a count. Hiding/folding clears the active selection inside that rail/section.
+     - `ui-state` schema v2 adds sparse `railColumns`, `hiddenRails`, and `foldedSections`; a version-1 file loads with defaults and is rewritten as v2.
+   - **3D (next):** Symbol-level connections. Graphify already carries symbol-to-symbol `links`; the projection currently aggregates them into file pairs and discards the individual edges.
      - Expanding a file reveals its symbols but leaves the file-level wires unchanged by default; expansion never silently re-points existing wires.
      - Symbols become selectable (`Ctrl+Click` for multiple). Selecting a symbol shows its own incident symbol edges; selecting the file row returns to aggregated file wires.
      - A visible remote endpoint draws symbol-to-symbol. A hidden remote endpoint aggregates to its file pin — one wire per remote file with a count/tooltip, not one per hidden symbol.

@@ -26,6 +26,23 @@ export function offsetWithin(
 }
 
 /**
+ * Center of one control (a hidden-rail or folded-section `+` anchor), in canvas
+ * content coordinates.
+ */
+export function elementAnchor(
+  element: HTMLElement | null | undefined,
+  content: HTMLElement | null | undefined,
+): Point | null {
+  if (!element || !content) return null;
+  const offset = offsetWithin(element, content);
+  if (!offset) return null;
+  return {
+    x: offset.x + element.offsetWidth / 2,
+    y: offset.y + element.offsetHeight / 2,
+  };
+}
+
+/**
  * Center of a pin's marker slot, in canvas content coordinates. The slot is
  * fixed-width and right-aligned, so all markers in a rail share one x; the row
  * height fixes y and keeps pins equally spaced regardless of marker size.

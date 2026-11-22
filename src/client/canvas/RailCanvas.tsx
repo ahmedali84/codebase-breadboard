@@ -1,7 +1,20 @@
 import React from 'react';
-import type { DropPosition, RailView } from './layout.js';
-import { type Point, type WireEdge } from './model.js';
-import { pinAnchor } from './measure.js';
+import {
+  clampRailColumns,
+  groupRailRuns,
+  hiddenRailAnchorId,
+  hiddenSectionAnchorId,
+  isSectionFoldable,
+  RAIL_COLUMN_GAP,
+  RAIL_COLUMN_WIDTH,
+  railWidth,
+  splitPinsIntoColumns,
+  type DropPosition,
+  type PinView,
+  type RailView,
+} from './layout.js';
+import { type CanvasWire, type Point } from './model.js';
+import { elementAnchor, pinAnchor } from './measure.js';
 import { PinRow, type PinDragController } from './PinRow.js';
 import { WireLayer } from './WireLayer.js';
 
@@ -9,7 +22,8 @@ export interface RailCanvasProps {
   readonly rails: readonly RailView[];
   readonly selection: readonly string[];
   readonly activeId: string | null;
-  readonly wires: readonly WireEdge[];
+  readonly wires: readonly CanvasWire[];
+  readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
   readonly contentRef: React.RefObject<HTMLDivElement>;
   readonly contentSize: { readonly width: number; readonly height: number };
   readonly onPinPress: (id: string, additive: boolean) => void;
@@ -23,6 +37,9 @@ export interface RailCanvasProps {
     toId: string,
     position: DropPosition,
   ) => void;
+  readonly onSetRailColumns: (railId: string, columns: number) => void;
+  readonly onSetRailHidden: (railId: string, hidden: boolean) => void;
+  readonly onSetSectionFolded: (railId: string, sectionId: string, folded: boolean) => void;
 }
 
 interface PinDrag {
@@ -39,6 +56,13 @@ interface PinDrop {
 interface RailDrop {
   readonly railId: string;
   readonly position: DropPosition;
+}
+
+interface RailResize {
+  readonly railId: string;
+  readonly startX: number;
+  readonly startColumns: number;
+  readonly targetColumns: number;
 }
 
 function anchorsEqual(a: ReadonlyMap<string, Point>, b: ReadonlyMap<string, Point>): boolean {
@@ -67,18 +91,19 @@ function verticalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition
 
 /**
  * Rails, subdir sections and pins in content coordinates. The parent owns the
- * scroll viewport and zoom; this component measures the marker slots for the
- * current wires and paints the overlay above the rails.
+ * scroll viewport and zoom; this component measures pin and hidden-`+` anchors
+ * for the current wires and paints the overlay above the rails.
  *
- * The view array is part of the anchor effect dependencies: a reorder or
- * expansion can move pins without changing the content size, and stale anchors
- * would leave wires pointing at the old marker positions.
+ * The view array is part of the anchor effect dependencies: a reorder, resize,
+ * expansion or fold can move pins without changing the content size, and stale
+ * anchors would leave wires pointing at the old positions.
  */
 export function RailCanvas({
   rails,
   selection,
   activeId,
   wires,
+  hiddenAnchorCounts,
   contentRef,
   contentSize,
   onPinPress,
@@ -86,13 +111,18 @@ export function RailCanvas({
   onPinContextMenu,
   onReorderRail,
   onReorderPin,
+  onSetRailColumns,
+  onSetRailHidden,
+  onSetSectionFolded,
 }: RailCanvasProps) {
   const pinElements = React.useRef(new Map<string, HTMLButtonElement>());
+  const hiddenElements = React.useRef(new Map<string, HTMLElement>());
   const [anchors, setAnchors] = React.useState<ReadonlyMap<string, Point>>(() => new Map());
   const [draggedRailId, setDraggedRailId] = React.useState<string | null>(null);
   const [railDrop, setRailDrop] = React.useState<RailDrop | null>(null);
   const [pinDrag, setPinDrag] = React.useState<PinDrag | null>(null);
   const [pinDrop, setPinDrop] = React.useState<PinDrop | null>(null);
+  const [resize, setResize] = React.useState<RailResize | null>(null);
   const pinDragRef = React.useRef<PinDrag | null>(null);
 
   const registerPin = React.useCallback((id: string, element: HTMLButtonElement | null) => {
@@ -100,7 +130,13 @@ export function RailCanvas({
     else pinElements.current.delete(id);
   }, []);
 
+  const registerHiddenAnchor = React.useCallback((id: string, element: HTMLElement | null) => {
+    if (element) hiddenElements.current.set(id, element);
+    else hiddenElements.current.delete(id);
+  }, []);
+
   const selectionSet = React.useMemo(() => new Set(selection), [selection]);
+  const railItems = React.useMemo(() => groupRailRuns(rails), [rails]);
 
   const resetDrag = React.useCallback(() => {
     pinDragRef.current = null;
@@ -161,27 +197,88 @@ export function RailCanvas({
       return;
     }
 
+    const next = new Map<string, Point>();
     const ids = new Set<string>();
-    for (const { edge } of wires) {
-      ids.add(edge.source);
-      ids.add(edge.target);
+    for (const wire of wires) {
+      ids.add(wire.from);
+      ids.add(wire.to);
     }
 
-    const next = new Map<string, Point>();
     for (const id of ids) {
-      const element = pinElements.current.get(id);
-      if (!element) continue;
-      const anchor = pinAnchor(element, content);
+      const pin = pinElements.current.get(id);
+      const hidden = hiddenElements.current.get(id);
+      const anchor = pin ? pinAnchor(pin, content) : hidden ? elementAnchor(hidden, content) : null;
       if (anchor) next.set(id, anchor);
     }
 
     setAnchors((previous) => (anchorsEqual(previous, next) ? previous : next));
   }, [contentRef, contentSize.width, contentSize.height, wires, rails]);
 
+  const renderPin = (rail: RailView, sectionId: string, pinView: PinView) => {
+    const pinDropPosition =
+      pinDrag &&
+      pinDrag.railId === rail.id &&
+      pinDrag.sectionId === sectionId &&
+      pinDrop?.pinId === pinView.pin.id
+        ? pinDrop.position
+        : null;
+
+    return (
+      <PinRow
+        key={pinView.pin.id}
+        pin={pinView.pin}
+        nodeState={pinView.nodeState}
+        symbols={pinView.symbols}
+        hiddenSymbolCount={pinView.hiddenSymbolCount}
+        selected={selectionSet.has(pinView.pin.id)}
+        active={pinView.pin.id === activeId}
+        dragging={pinDrag?.pinId === pinView.pin.id}
+        dropPosition={pinDropPosition}
+        railId={rail.id}
+        sectionId={sectionId}
+        dnd={pinDnd}
+        register={registerPin}
+        onPress={onPinPress}
+        onToggle={onPinToggle}
+        onContextMenu={onPinContextMenu}
+      />
+    );
+  };
+
   return (
     <>
       <div className="bb-rails">
-        {rails.map((rail) => {
+        {railItems.map((item) => {
+          if (item.kind === 'hidden') {
+            return (
+              <div className="bb-hidden-run" key={`hidden:${item.rails.map((rail) => rail.id).join('|')}`}>
+                {item.rails.map((rail) => {
+                  const anchorId = hiddenRailAnchorId(rail.id);
+                  const count = hiddenAnchorCounts.get(anchorId) ?? 0;
+                  return (
+                    <button
+                      type="button"
+                      className="bb-hidden-rail"
+                      key={rail.id}
+                      title={`Show ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
+                        count > 0 ? ` · ${count} links` : ''
+                      }`}
+                      aria-label={`Show ${railLabel(rail.id, rail.label)}`}
+                      ref={(element) => {
+                        registerHiddenAnchor(anchorId, element);
+                      }}
+                      onClick={() => onSetRailHidden(rail.id, false)}
+                    >
+                      <span aria-hidden="true">+</span>
+                      {count > 0 ? <span className="bb-hidden-count">{count}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          }
+
+          const rail = item.rail;
           const railDropPosition =
             draggedRailId && railDrop?.railId === rail.id ? railDrop.position : null;
           const railClass = [
@@ -191,12 +288,15 @@ export function RailCanvas({
           ]
             .filter(Boolean)
             .join(' ');
+          const width = railWidth(rail.columns);
+          const resizeTarget = resize?.railId === rail.id ? railWidth(resize.targetColumns) : null;
 
           return (
             <div
               className={railClass}
               key={rail.id}
               data-bb-rail={rail.id}
+              style={{ width, flexBasis: width }}
               onDragOver={(event) => {
                 if (!draggedRailId || draggedRailId === rail.id) return;
                 event.preventDefault();
@@ -219,67 +319,133 @@ export function RailCanvas({
                 resetDrag();
               }}
             >
-              <div
-                className="bb-rail-head"
-                draggable
-                title={`${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans · drag to reorder`}
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', rail.id);
-                  pinDragRef.current = null;
-                  setPinDrag(null);
-                  setPinDrop(null);
-                  setRailDrop(null);
-                  setDraggedRailId(rail.id);
-                }}
-                onDragEnd={resetDrag}
-              >
-                <span className="bb-rail-name">{railLabel(rail.id, rail.label)}</span>
-                <span className="bb-rail-count">{rail.fileCount}</span>
+              <div className="bb-rail-head">
+                <div
+                  className="bb-rail-grip"
+                  draggable
+                  title={`${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans · drag to reorder`}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', rail.id);
+                    pinDragRef.current = null;
+                    setPinDrag(null);
+                    setPinDrop(null);
+                    setRailDrop(null);
+                    setDraggedRailId(rail.id);
+                  }}
+                  onDragEnd={resetDrag}
+                >
+                  <span className="bb-rail-name">{railLabel(rail.id, rail.label)}</span>
+                  <span className="bb-rail-count">{rail.fileCount}</span>
+                  {rail.columns > 1 ? <span className="bb-badge">{rail.columns}×</span> : null}
+                </div>
+                <button
+                  type="button"
+                  className="bb-rail-hide"
+                  title={`Hide ${railLabel(rail.id, rail.label)}`}
+                  aria-label={`Hide ${railLabel(rail.id, rail.label)}`}
+                  onClick={() => onSetRailHidden(rail.id, true)}
+                >
+                  Hide
+                </button>
               </div>
               <div className="bb-rail-body">
-                {rail.sections.map((section) => (
-                  <div className="bb-section" key={section.id}>
-                    {section.label ? (
-                      <div className="bb-section-head" title={section.label}>
-                        /{section.label}
-                      </div>
-                    ) : null}
-                    <div className="bb-pins">
-                      {section.pins.map((pinView) => {
-                        const pinDropPosition =
-                          pinDrag &&
-                          pinDrag.railId === rail.id &&
-                          pinDrag.sectionId === section.id &&
-                          pinDrop?.pinId === pinView.pin.id
-                            ? pinDrop.position
-                            : null;
+                {rail.sections.map((section) => {
+                  const foldable = isSectionFoldable(section.id);
+                  const sectionHiddenAnchor = hiddenSectionAnchorId(rail.id, section.id);
+                  const sectionCount = hiddenAnchorCounts.get(sectionHiddenAnchor) ?? 0;
 
-                        return (
-                          <PinRow
-                            key={pinView.pin.id}
-                            pin={pinView.pin}
-                            nodeState={pinView.nodeState}
-                            symbols={pinView.symbols}
-                            hiddenSymbolCount={pinView.hiddenSymbolCount}
-                            selected={selectionSet.has(pinView.pin.id)}
-                            active={pinView.pin.id === activeId}
-                            dragging={pinDrag?.pinId === pinView.pin.id}
-                            dropPosition={pinDropPosition}
-                            railId={rail.id}
-                            sectionId={section.id}
-                            dnd={pinDnd}
-                            register={registerPin}
-                            onPress={onPinPress}
-                            onToggle={onPinToggle}
-                            onContextMenu={onPinContextMenu}
-                          />
-                        );
-                      })}
+                  return (
+                    <div className="bb-section" key={section.id}>
+                      {foldable ? (
+                        <div
+                          className="bb-section-head"
+                          title={
+                            sectionCount > 0
+                              ? `${section.label} · ${sectionCount} hidden links`
+                              : section.label
+                          }
+                        >
+                          <button
+                            type="button"
+                            className="bb-section-fold"
+                            aria-expanded={!section.folded}
+                            aria-label={section.folded ? `Unfold ${section.label}` : `Fold ${section.label}`}
+                            title={section.folded ? 'Unfold section' : 'Fold section'}
+                            ref={(element) => {
+                              if (section.folded) registerHiddenAnchor(sectionHiddenAnchor, element);
+                            }}
+                            onClick={() => onSetSectionFolded(rail.id, section.id, !section.folded)}
+                          >
+                            {section.folded ? '+' : '−'}
+                          </button>
+                          <span className="bb-section-label">/{section.label}</span>
+                          {section.folded ? (
+                            <span className="bb-section-count">
+                              {section.fileCount} files
+                              {sectionCount > 0 ? (
+                                <span className="bb-hidden-count">{sectionCount}</span>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {section.folded ? null : (
+                        <div className="bb-pin-columns">
+                          {splitPinsIntoColumns(section.pins, rail.columns).map((column, columnIndex) => (
+                            <div className="bb-pin-column" key={columnIndex}>
+                              {column.map((pinView) => renderPin(rail, section.id, pinView))}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
+              <div
+                className="bb-rail-resize"
+                title="Drag to add or remove file columns"
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setResize({
+                    railId: rail.id,
+                    startX: event.clientX,
+                    startColumns: rail.columns,
+                    targetColumns: rail.columns,
+                  });
+                }}
+                onPointerMove={(event) => {
+                  if (!resize || resize.railId !== rail.id) return;
+                  const step = RAIL_COLUMN_WIDTH + RAIL_COLUMN_GAP;
+                  const target = clampRailColumns(
+                    resize.startColumns + Math.round((event.clientX - resize.startX) / step),
+                  );
+                  if (target !== resize.targetColumns) {
+                    setResize({ ...resize, targetColumns: target });
+                  }
+                }}
+                onPointerUp={(event) => {
+                  if (!resize || resize.railId !== rail.id) return;
+                  const target = resize.targetColumns;
+                  setResize(null);
+                  if (target !== rail.columns) onSetRailColumns(rail.id, target);
+                  if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }
+                }}
+                onPointerCancel={() => setResize(null)}
+              />
+              {resizeTarget ? (
+                <div
+                  className="bb-rail-resize-guide"
+                  style={{ left: resizeTarget - 2 }}
+                  aria-hidden="true"
+                />
+              ) : null}
             </div>
           );
         })}

@@ -30,6 +30,23 @@ export interface WireEdge {
   readonly direction: WireDirection;
 }
 
+/** One painted wire between visible pin or hidden `+` anchors. */
+export interface CanvasWire {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly direction: WireDirection;
+  /** Number of selected edges aggregated onto this wire. */
+  readonly count: number;
+}
+
+/** Minimal endpoint pair for dot placement. */
+export interface WireEndpoints {
+  readonly source: string;
+  readonly target: string;
+  readonly direction: WireDirection;
+}
+
 export interface WireSelection {
   readonly wires: readonly WireEdge[];
   readonly hiddenCount: number;
@@ -136,6 +153,44 @@ export function selectWireEdges(
 }
 
 /**
+ * Map selected pin edges onto visible pin or hidden `+` anchors.
+ *
+ * Edges that collapse onto the same anchor pair and direction become one wire
+ * with a count, so a folded section or hidden rail is one landing instead of a
+ * duplicate stack. Both endpoints hidden cannot be painted; those are skipped.
+ */
+export function groupCanvasWires(
+  wires: readonly WireEdge[],
+  anchorFor: (pinId: string) => string,
+  isHiddenAnchor: (anchorId: string) => boolean,
+): readonly CanvasWire[] {
+  const groups = new Map<string, { from: string; to: string; direction: WireDirection; count: number }>();
+
+  for (const { edge, direction } of wires) {
+    const from = anchorFor(edge.source);
+    const to = anchorFor(edge.target);
+    if (from === to) continue;
+    if (isHiddenAnchor(from) && isHiddenAnchor(to)) continue;
+
+    const key = `${from}\u0000${to}\u0000${direction}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      groups.set(key, { from, to, direction, count: 1 });
+    }
+  }
+
+  return [...groups.entries()].map(([key, group]) => ({
+    id: key,
+    from: group.from,
+    to: group.to,
+    direction: group.direction,
+    count: group.count,
+  }));
+}
+
+/**
  * One solid plug per target, at the target's marker center.
  *
  * Target-end dots replace arrowheads: the dot marks where the wire lands while
@@ -144,19 +199,19 @@ export function selectWireEdges(
  * directions land there instead of stacking ambiguous dots.
  */
 export function wireDots(
-  wires: readonly WireEdge[],
+  wires: readonly WireEndpoints[],
   anchors: ReadonlyMap<string, Point>,
 ): readonly WireDot[] {
   const groups = new Map<string, { x: number; y: number; directions: Set<WireDirection> }>();
-  for (const { edge, direction } of wires) {
-    const source = anchors.get(edge.source);
-    const target = anchors.get(edge.target);
-    if (!source || !target) continue;
+  for (const { source, target, direction } of wires) {
+    const sourceAnchor = anchors.get(source);
+    const targetAnchor = anchors.get(target);
+    if (!sourceAnchor || !targetAnchor) continue;
 
-    let group = groups.get(edge.target);
+    let group = groups.get(target);
     if (!group) {
-      group = { x: target.x, y: target.y, directions: new Set() };
-      groups.set(edge.target, group);
+      group = { x: targetAnchor.x, y: targetAnchor.y, directions: new Set() };
+      groups.set(target, group);
     }
     group.directions.add(direction);
   }

@@ -2,19 +2,35 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildRailViews,
   collapseAllNodes,
+  expandedNodeCount,
+  groupRailRuns,
+  hiddenRailAnchorId,
+  hiddenSectionAnchorId,
+  isPinVisible,
   MAX_VISIBLE_SYMBOLS,
   moveWithinList,
   nextNodeState,
   orderedPins,
+  pinAnchorId,
+  railColumnsFor,
+  railWidth,
   reorderPins,
   reorderRails,
-  expandedNodeCount,
+  sectionColumnCount,
+  setRailColumns,
+  setRailHidden,
+  setSectionFolded,
+  splitPinsIntoColumns,
   withNodeState,
   type RailView,
 } from '../src/client/canvas/layout.js';
 import { nodeActionAvailability } from '../src/client/canvas/node-actions.js';
 import { projectGraphJson } from '../src/host/projection.js';
-import { emptyGraphUiState, type BreadboardGraphUiState } from '../src/shared/types.js';
+import {
+  emptyGraphUiState,
+  normalizeGraphUiState,
+  type BreadboardGraphUiState,
+} from '../src/shared/types.js';
 
 const rawGraph = {
   directed: true,
@@ -134,6 +150,101 @@ describe('buildRailViews', () => {
     const inline = rail(expanded, 'src').sections[0]!.pins[0]!;
     expect(inline.symbols).toHaveLength(MAX_VISIBLE_SYMBOLS);
     expect(inline.hiddenSymbolCount).toBe(3);
+  });
+});
+
+describe('rail layout state', () => {
+  test('fills fields missing from a legacy state response', () => {
+    expect(normalizeGraphUiState({ railOrder: ['src'], pinOrder: {}, nodeStates: {} })).toEqual({
+      railOrder: ['src'],
+      pinOrder: {},
+      nodeStates: {},
+      railColumns: {},
+      hiddenRails: [],
+      foldedSections: {},
+    });
+  });
+
+  test('clamps rail columns and keeps one column implicit', () => {
+    const base = emptyGraphUiState();
+    expect(railColumnsFor(base, 'src')).toBe(1);
+    const two = setRailColumns(base, 'src', 2);
+    expect(railColumnsFor(two, 'src')).toBe(2);
+    expect(railWidth(2)).toBe(396);
+    expect(railWidth(3)).toBe(602);
+
+    const capped = setRailColumns(base, 'src', 9);
+    expect(railColumnsFor(capped, 'src')).toBe(3);
+    expect(setRailColumns(two, 'src', 1)).toEqual(base);
+    expect(setRailColumns(base, 'src', 1)).toBe(base);
+  });
+
+  test('splits pins column-major and never invents empty columns', () => {
+    const pins = [0, 1, 2, 3, 4, 5, 6];
+    expect(splitPinsIntoColumns(pins, 2)).toEqual([
+      [0, 1, 2, 3],
+      [4, 5, 6],
+    ]);
+    expect(splitPinsIntoColumns([0, 1], 3)).toEqual([[0], [1]]);
+    expect(splitPinsIntoColumns([], 3)).toEqual([]);
+    expect(sectionColumnCount(3, 1)).toBe(1);
+    expect(sectionColumnCount(3, 7)).toBe(3);
+    expect(sectionColumnCount(3, 0)).toBe(0);
+  });
+
+  test('hides rails and folds sections, with pin anchors following visibility', () => {
+    const graph = makeGraph();
+    const src = graph.rails.find((rail) => rail.id === 'src')!;
+    const pin = src.sections.find((section) => section.id === 'deep')!.pins[0]!;
+
+    const base = emptyGraphUiState();
+    expect(pinAnchorId(base, pin)).toBe(pin.id);
+    expect(isPinVisible(base, pin)).toBe(true);
+    expect(setSectionFolded(base, 'src', '(root)', true)).toBe(base);
+
+    const folded = setSectionFolded(base, 'src', 'deep', true);
+    expect(pinAnchorId(folded, pin)).toBe(hiddenSectionAnchorId('src', 'deep'));
+    expect(isPinVisible(folded, pin)).toBe(false);
+
+    const hidden = setRailHidden(folded, 'src', true);
+    expect(pinAnchorId(hidden, pin)).toBe(hiddenRailAnchorId('src'));
+    expect(isPinVisible(hidden, pin)).toBe(false);
+    expect(setRailHidden(hidden, 'src', false).foldedSections).toEqual({ src: ['deep'] });
+    expect(setSectionFolded(folded, 'src', 'deep', false)).toEqual(base);
+  });
+
+  test('builds column, folded and hidden rail views', () => {
+    const graph = makeGraph();
+    const state = setRailHidden(
+      setSectionFolded(setRailColumns(emptyGraphUiState(), 'src', 2), 'src', 'deep', true),
+      '(root)',
+      true,
+    );
+    const views = buildRailViews(graph, state);
+    const src = rail(views, 'src');
+    const root = rail(views, '(root)');
+
+    expect(src.columns).toBe(2);
+    expect(src.hidden).toBe(false);
+    expect(src.sections[0]).toMatchObject({ id: '(root)', folded: false, fileCount: 2 });
+    expect(src.sections[1]).toMatchObject({ id: 'deep', folded: true, fileCount: 1, pins: [] });
+    expect(root.hidden).toBe(true);
+  });
+
+  test('groups consecutive hidden rails into one strip item', () => {
+    const graph = makeGraph();
+    const views = buildRailViews(
+      graph,
+      setRailHidden(setRailHidden(emptyGraphUiState(), '(root)', true), 'lib', true),
+    );
+    const items = groupRailRuns(views);
+
+    expect(items.map((item) => item.kind)).toEqual(['hidden', 'rail']);
+    const hidden = items[0]!;
+    expect(hidden.kind === 'hidden' ? hidden.rails.map((entry) => entry.id) : []).toEqual([
+      '(root)',
+      'lib',
+    ]);
   });
 });
 
