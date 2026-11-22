@@ -39,6 +39,7 @@ export interface PinRowProps {
   readonly hiddenSymbolCount: number;
   readonly selected: boolean;
   readonly active: boolean;
+  readonly muted: boolean;
   readonly dragging: boolean;
   readonly dropPosition: DropPosition | null;
   readonly railId: string;
@@ -76,6 +77,7 @@ const PinRow = React.memo(function PinRow({
   hiddenSymbolCount,
   selected,
   active,
+  muted,
   dragging,
   dropPosition,
   railId,
@@ -102,6 +104,7 @@ const PinRow = React.memo(function PinRow({
   };
   const unitClass = [
     'bb-pin-unit',
+    muted ? 'bb-muted' : '',
     dragging ? 'bb-dragging' : '',
     dropPosition ? `bb-drop-${dropPosition}` : '',
   ]

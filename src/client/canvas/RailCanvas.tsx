@@ -21,6 +21,7 @@ import { WireLayer } from './WireLayer.js';
 export interface RailCanvasProps {
   readonly rails: readonly RailView[];
   readonly selection: readonly string[];
+  readonly connectedIds: ReadonlySet<string>;
   readonly activeId: string | null;
   readonly wires: readonly CanvasWire[];
   readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
@@ -101,6 +102,7 @@ function verticalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition
 export function RailCanvas({
   rails,
   selection,
+  connectedIds,
   activeId,
   wires,
   hiddenAnchorCounts,
@@ -232,6 +234,11 @@ export function RailCanvas({
         hiddenSymbolCount={pinView.hiddenSymbolCount}
         selected={selectionSet.has(pinView.pin.id)}
         active={pinView.pin.id === activeId}
+        muted={
+          selectionSet.size > 0 &&
+          !selectionSet.has(pinView.pin.id) &&
+          !connectedIds.has(pinView.pin.id)
+        }
         dragging={pinDrag?.pinId === pinView.pin.id}
         dropPosition={pinDropPosition}
         railId={rail.id}

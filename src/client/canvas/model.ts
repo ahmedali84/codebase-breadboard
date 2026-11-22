@@ -110,6 +110,28 @@ export function anchoredScroll(input: AnchoredScrollInput): { scrollLeft: number
 }
 
 /**
+ * Direct file-level neighbors of the current selection.
+ *
+ * These pins stay unmuted even when they are not selected, so every visible
+ * wire endpoint remains legible instead of fading into the background.
+ */
+export function connectedPinIds(
+  edges: readonly BreadboardEdge[],
+  selection: readonly string[],
+): ReadonlySet<string> {
+  const selected = new Set(selection);
+  const connected = new Set<string>();
+  if (selected.size === 0) return connected;
+
+  for (const edge of edges) {
+    if (selected.has(edge.source)) connected.add(edge.target);
+    if (selected.has(edge.target)) connected.add(edge.source);
+  }
+  for (const id of selected) connected.delete(id);
+  return connected;
+}
+
+/**
  * Edges incident to the current selection, deduplicated by edge id.
  *
  * Direction is relative to the active pin when it participates; otherwise the

@@ -564,6 +564,29 @@ export const BREADBOARD_STYLES = `
   flex-direction: column;
 }
 
+.bb-pin-unit > .bb-pin,
+.bb-pin-unit > .bb-symbols {
+  transition: opacity 120ms ease;
+}
+
+/* A selected node stays crisp; everything else recedes but remains readable. */
+.bb-pin-unit.bb-muted > .bb-pin,
+.bb-pin-unit.bb-muted > .bb-symbols {
+  opacity: 0.45;
+}
+
+.bb-pin-unit.bb-muted:hover > .bb-pin,
+.bb-pin-unit.bb-muted:hover > .bb-symbols,
+.bb-pin-unit.bb-muted:focus-within > .bb-pin,
+.bb-pin-unit.bb-muted:focus-within > .bb-symbols {
+  opacity: 0.9;
+}
+
+.bb-pin-unit.bb-dragging.bb-muted > .bb-pin,
+.bb-pin-unit.bb-dragging.bb-muted > .bb-symbols {
+  opacity: 1;
+}
+
 .bb-pin-unit.bb-dragging {
   opacity: 0.45;
 }

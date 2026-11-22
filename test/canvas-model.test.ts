@@ -3,6 +3,7 @@ import {
   anchoredScroll,
   buildWirePath,
   clampZoom,
+  connectedPinIds,
   fitZoom,
   groupCanvasWires,
   MAX_ZOOM,
@@ -75,6 +76,16 @@ describe('zoom math', () => {
     });
     expect(result.scrollLeft).toBeGreaterThanOrEqual(0);
     expect(result.scrollTop).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('connectedPinIds', () => {
+  test('collects both directions and removes the selected pins', () => {
+    const edges = [edge('a', 'b'), edge('c', 'a'), edge('d', 'e')];
+
+    expect([...connectedPinIds(edges, ['a'])]).toEqual(['b', 'c']);
+    expect([...connectedPinIds(edges, ['a', 'b'])]).toEqual(['c']);
+    expect([...connectedPinIds(edges, [])]).toEqual([]);
   });
 });
 

@@ -23,7 +23,7 @@ import {
   type DropPosition,
   type NodeAction,
 } from './canvas/layout.js';
-import { groupCanvasWires, selectWireEdges } from './canvas/model.js';
+import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
 import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
@@ -201,6 +201,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         return pin !== undefined && isPinVisible(uiState, pin);
       }),
     [rawSelection, pinsById, uiState],
+  );
+
+  const connectedIds = React.useMemo(
+    () => (graph ? connectedPinIds(graph.edges, selection) : new Set<string>()),
+    [graph, selection],
   );
 
   // Refresh can remove a file and hiding/folding can make one unreachable;
@@ -588,6 +593,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                     <RailCanvas
                       rails={railViews}
                       selection={selection}
+                      connectedIds={connectedIds}
                       activeId={activeId}
                       wires={canvasWires}
                       hiddenAnchorCounts={hiddenAnchorCounts}
