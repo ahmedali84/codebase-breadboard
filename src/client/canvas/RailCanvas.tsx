@@ -9,12 +9,13 @@ import {
   RAIL_COLUMN_WIDTH,
   railWidth,
   splitPinsIntoColumns,
+  symbolAnchorId,
   type DropPosition,
   type PinView,
   type RailView,
 } from './layout.js';
 import { type CanvasWire, type Point } from './model.js';
-import { elementAnchor, pinAnchor } from './measure.js';
+import { elementAnchor, pinAnchor, symbolAnchor } from './measure.js';
 import { PinRow, type PinDragController } from './PinRow.js';
 import { WireLayer } from './WireLayer.js';
 
@@ -22,6 +23,11 @@ export interface RailCanvasProps {
   readonly rails: readonly RailView[];
   readonly selection: readonly string[];
   readonly connectedIds: ReadonlySet<string>;
+  readonly muteUnrelatedPins: boolean;
+  readonly symbolSelection: readonly string[];
+  readonly activeSymbolId: string | null;
+  readonly connectedSymbolIds: ReadonlySet<string>;
+  readonly muteInactiveSymbols: boolean;
   readonly activeId: string | null;
   readonly wires: readonly CanvasWire[];
   readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
@@ -30,6 +36,7 @@ export interface RailCanvasProps {
   readonly onPinPress: (id: string, additive: boolean) => void;
   readonly onPinToggle: (id: string) => void;
   readonly onPinContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
+  readonly onSymbolPress: (id: string, additive: boolean) => void;
   readonly onReorderRail: (fromId: string, toId: string, position: DropPosition) => void;
   readonly onReorderPin: (
     railId: string,
@@ -103,6 +110,11 @@ export function RailCanvas({
   rails,
   selection,
   connectedIds,
+  muteUnrelatedPins,
+  symbolSelection,
+  activeSymbolId,
+  connectedSymbolIds,
+  muteInactiveSymbols,
   activeId,
   wires,
   hiddenAnchorCounts,
@@ -111,6 +123,7 @@ export function RailCanvas({
   onPinPress,
   onPinToggle,
   onPinContextMenu,
+  onSymbolPress,
   onReorderRail,
   onReorderPin,
   onSetRailColumns,
@@ -118,6 +131,7 @@ export function RailCanvas({
   onSetSectionFolded,
 }: RailCanvasProps) {
   const pinElements = React.useRef(new Map<string, HTMLButtonElement>());
+  const symbolElements = React.useRef(new Map<string, HTMLButtonElement>());
   const hiddenElements = React.useRef(new Map<string, HTMLElement>());
   const [anchors, setAnchors] = React.useState<ReadonlyMap<string, Point>>(() => new Map());
   const [draggedRailId, setDraggedRailId] = React.useState<string | null>(null);
@@ -132,12 +146,19 @@ export function RailCanvas({
     else pinElements.current.delete(id);
   }, []);
 
+  const registerSymbol = React.useCallback((id: string, element: HTMLButtonElement | null) => {
+    const key = symbolAnchorId(id);
+    if (element) symbolElements.current.set(key, element);
+    else symbolElements.current.delete(key);
+  }, []);
+
   const registerHiddenAnchor = React.useCallback((id: string, element: HTMLElement | null) => {
     if (element) hiddenElements.current.set(id, element);
     else hiddenElements.current.delete(id);
   }, []);
 
   const selectionSet = React.useMemo(() => new Set(selection), [selection]);
+  const symbolSelectionSet = React.useMemo(() => new Set(symbolSelection), [symbolSelection]);
   const railItems = React.useMemo(() => groupRailRuns(rails), [rails]);
 
   const resetDrag = React.useCallback(() => {
@@ -208,8 +229,15 @@ export function RailCanvas({
 
     for (const id of ids) {
       const pin = pinElements.current.get(id);
+      const symbol = symbolElements.current.get(id);
       const hidden = hiddenElements.current.get(id);
-      const anchor = pin ? pinAnchor(pin, content) : hidden ? elementAnchor(hidden, content) : null;
+      const anchor = pin
+        ? pinAnchor(pin, content)
+        : symbol
+          ? symbolAnchor(symbol, content)
+          : hidden
+            ? elementAnchor(hidden, content)
+            : null;
       if (anchor) next.set(id, anchor);
     }
 
@@ -225,6 +253,11 @@ export function RailCanvas({
         ? pinDrop.position
         : null;
 
+    const pinMuted =
+      muteUnrelatedPins &&
+      !selectionSet.has(pinView.pin.id) &&
+      !connectedIds.has(pinView.pin.id);
+
     return (
       <PinRow
         key={pinView.pin.id}
@@ -234,11 +267,7 @@ export function RailCanvas({
         hiddenSymbolCount={pinView.hiddenSymbolCount}
         selected={selectionSet.has(pinView.pin.id)}
         active={pinView.pin.id === activeId}
-        muted={
-          selectionSet.size > 0 &&
-          !selectionSet.has(pinView.pin.id) &&
-          !connectedIds.has(pinView.pin.id)
-        }
+        muted={pinMuted}
         dragging={pinDrag?.pinId === pinView.pin.id}
         dropPosition={pinDropPosition}
         railId={rail.id}
@@ -248,6 +277,12 @@ export function RailCanvas({
         onPress={onPinPress}
         onToggle={onPinToggle}
         onContextMenu={onPinContextMenu}
+        symbolSelection={symbolSelectionSet}
+        activeSymbolId={activeSymbolId}
+        connectedSymbolIds={connectedSymbolIds}
+        muteInactiveSymbols={muteInactiveSymbols && !pinMuted}
+        onSymbolPress={onSymbolPress}
+        registerSymbol={registerSymbol}
       />
     );
   };

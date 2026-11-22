@@ -58,3 +58,19 @@ export function pinAnchor(pin: HTMLElement | null | undefined, content: HTMLElem
     y: pinOffset.y + pin.offsetHeight / 2,
   };
 }
+
+/** Center of a symbol row's marker slot, in canvas content coordinates. */
+export function symbolAnchor(
+  row: HTMLElement | null | undefined,
+  content: HTMLElement | null | undefined,
+): Point | null {
+  if (!row || !content) return null;
+  const slot = row.querySelector<HTMLElement>('[data-bb-symbol-slot]');
+  const rowOffset = offsetWithin(row, content);
+  if (!rowOffset) return null;
+  const slotOffset = offsetWithin(slot, content);
+  return {
+    x: slotOffset && slot ? slotOffset.x + slot.offsetWidth / 2 : rowOffset.x + row.offsetWidth / 2,
+    y: rowOffset.y + row.offsetHeight / 2,
+  };
+}

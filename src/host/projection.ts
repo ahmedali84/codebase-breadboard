@@ -2,11 +2,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import type {
   BreadboardCommunity,
+  BreadboardConfidence,
   BreadboardEdge,
   BreadboardPin,
   BreadboardRail,
   BreadboardSection,
   BreadboardSymbol,
+  BreadboardSymbolEdge,
   ProjectedGraph,
 } from '../shared/types.js';
 
@@ -52,6 +54,27 @@ export const COMMUNITY_PALETTE = [
 ] as const;
 
 const UNCLUSTERED_COLOR = '#94A3B8';
+
+/**
+ * Declaration-level relations that describe a dependency between symbols.
+ *
+ * `contains`, `method`, `rationale_for`, and the file import relations are
+ * structural rather than call/use dependencies, so they stay out of the
+ * symbol-level wire graph.
+ */
+export const SYMBOL_DEPENDENCY_RELATIONS: ReadonlySet<string> = new Set([
+  'calls',
+  'uses',
+  'references',
+  'inherits',
+  'indirect_call',
+]);
+
+function normalizeConfidence(value: unknown): BreadboardConfidence {
+  if (typeof value !== 'string') return 'UNKNOWN';
+  const normalized = value.trim().toUpperCase();
+  return normalized === 'EXTRACTED' || normalized === 'INFERRED' ? normalized : 'UNKNOWN';
+}
 
 function normalizePosixPath(raw: string): string {
   return raw
@@ -221,6 +244,7 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
   const communitySymbolCounts = new Map<number, number>();
   const symbolInDegree = new Map<string, number>();
   const symbolOutDegree = new Map<string, number>();
+  const declarationNodeIds = new Set<string>();
 
   for (const node of nodes) {
     if (!node || typeof node.id !== 'string') continue;
@@ -231,6 +255,7 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
     if (!src) continue;
     const isFileNode = isGraphifyFileNode(node, src);
     nodeFile.set(node.id, src);
+    if (!isFileNode) declarationNodeIds.add(node.id);
     let list = fileSymbols.get(src);
     if (!list) {
       list = [];
@@ -247,6 +272,35 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
       }
     }
   }
+
+  // Declaration-to-declaration dependency edges. The raw graph also contains
+  // file containers, `contains`/`method` structure and rationale annotations;
+  // those are not symbol-level wires.
+  const symbolEdges: BreadboardSymbolEdge[] = [];
+  for (let index = 0; index < links.length; index += 1) {
+    const link = links[index]!;
+    if (!link || typeof link.source !== 'string' || typeof link.target !== 'string') continue;
+    if (link.source === link.target) continue;
+    if (!declarationNodeIds.has(link.source) || !declarationNodeIds.has(link.target)) continue;
+    const relation = typeof link.relation === 'string' ? link.relation.trim() : '';
+    if (!SYMBOL_DEPENDENCY_RELATIONS.has(relation)) continue;
+    const weight = typeof link.weight === 'number' && Number.isFinite(link.weight) && link.weight > 0 ? link.weight : 1;
+    symbolEdges.push({
+      id: `${link.source}->${link.target}:${relation}:${index}`,
+      source: link.source,
+      target: link.target,
+      relation,
+      confidence: normalizeConfidence(link.confidence),
+      weight,
+    });
+  }
+  symbolEdges.sort(
+    (a, b) =>
+      a.source.localeCompare(b.source) ||
+      a.target.localeCompare(b.target) ||
+      a.relation.localeCompare(b.relation) ||
+      a.id.localeCompare(b.id),
+  );
 
   // Directed file-to-file edge aggregation
   const edgeMap = new Map<string, { source: string; target: string; weight: number; relations: Record<string, number> }>();
@@ -437,12 +491,14 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
     builtAtCommit: typeof raw.built_at_commit === 'string' && raw.built_at_commit.trim() ? raw.built_at_commit.trim() : null,
     rails,
     edges,
+    symbolEdges,
     communities,
     stats: {
       totalNodes: fileCount + totalSymbols,
       fileCount,
       symbolCount: totalSymbols,
       edgeCount: edges.length,
+      symbolEdgeCount: symbolEdges.length,
       orphanCount: totalOrphans,
       communityCount: communities.length,
       railCount: rails.length,

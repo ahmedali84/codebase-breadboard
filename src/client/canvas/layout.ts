@@ -25,6 +25,7 @@ export const MAX_RAIL_COLUMNS = 3;
 
 export const HIDDEN_RAIL_ANCHOR_PREFIX = 'hidden-rail:';
 export const HIDDEN_SECTION_ANCHOR_PREFIX = 'hidden-section:';
+export const SYMBOL_ANCHOR_PREFIX = 'symbol:';
 
 const EMPTY_SYMBOLS: readonly BreadboardSymbol[] = [];
 
@@ -223,6 +224,27 @@ export function isHiddenAnchorId(anchorId: string): boolean {
     anchorId.startsWith(HIDDEN_RAIL_ANCHOR_PREFIX) ||
     anchorId.startsWith(HIDDEN_SECTION_ANCHOR_PREFIX)
   );
+}
+
+export function symbolAnchorId(symbolId: string): string {
+  return `${SYMBOL_ANCHOR_PREFIX}${symbolId}`;
+}
+
+export function isSymbolAnchorId(anchorId: string): boolean {
+  return anchorId.startsWith(SYMBOL_ANCHOR_PREFIX);
+}
+
+/** Symbol ids that currently have a row in the DOM (subject to the symbol cap). */
+export function renderedSymbolIds(rails: readonly RailView[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const rail of rails) {
+    for (const section of rail.sections) {
+      for (const pin of section.pins) {
+        for (const symbol of pin.symbols) ids.add(symbol.id);
+      }
+    }
+  }
+  return ids;
 }
 
 /**

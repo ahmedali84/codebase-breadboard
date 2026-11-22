@@ -2,12 +2,14 @@ import React from 'react';
 import type {
   BreadboardNodeState,
   BreadboardPin,
+  BreadboardSymbol,
   GraphKind,
   WorkspaceGraphResponse,
   WorkspaceIndexStatus,
 } from '../shared/types.js';
 import { BreadboardGlyph } from './BreadboardGlyph.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
+import type { BreadboardConnection } from './canvas/symbol-wires.js';
 import { copyToClipboard } from './clipboard.js';
 
 export interface TopBarProps {
@@ -83,11 +85,13 @@ export function TopBar({
 
 export interface ActiveNodeBarProps {
   readonly pin: BreadboardPin;
+  readonly symbol: BreadboardSymbol | null;
   readonly communityLabel: string;
   readonly nodeState: BreadboardNodeState;
   readonly selectionCount: number;
   readonly wireCount: number;
   readonly hiddenWireCount: number;
+  readonly connections: readonly BreadboardConnection[];
   readonly canPreview: boolean;
   readonly canEdit: boolean;
   readonly onClear: () => void;
@@ -95,6 +99,7 @@ export interface ActiveNodeBarProps {
   readonly onCollapse: () => void;
   readonly onOpenPreview: () => void;
   readonly onOpenEditor: () => void;
+  readonly onConnectionPress: (fileId: string) => void;
 }
 
 type CopyState = 'idle' | 'copied' | 'error';
@@ -133,13 +138,23 @@ function CheckIcon() {
   );
 }
 
+function connectionRelationsTitle(connection: BreadboardConnection): string {
+  const relations = Object.entries(connection.relations)
+    .sort(([, a], [, b]) => b - a)
+    .map(([relation, count]) => `${relation} ×${count}`)
+    .join(', ');
+  return `${connection.filePath}\n${connection.outCount} out · ${connection.inCount} in${relations ? `\n${relations}` : ''}`;
+}
+
 export function ActiveNodeBar({
   pin,
+  symbol,
   communityLabel,
   nodeState,
   selectionCount,
   wireCount,
   hiddenWireCount,
+  connections,
   canPreview,
   canEdit,
   onClear,
@@ -147,6 +162,7 @@ export function ActiveNodeBar({
   onCollapse,
   onOpenPreview,
   onOpenEditor,
+  onConnectionPress,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
   const availability = nodeActionAvailability(pin.symbols.length, nodeState);
@@ -158,9 +174,14 @@ export function ActiveNodeBar({
   }, [copyState]);
 
   const copyTitle = copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy failed' : 'Copy path';
+  const degreeSource = symbol ?? pin;
 
   return (
-    <div className="bb-activebar" role="region" aria-label="Active breadboard pin">
+    <div
+      className="bb-activebar"
+      role="region"
+      aria-label={symbol ? 'Active breadboard symbol' : 'Active breadboard pin'}
+    >
       <div className="bb-active-row">
         <span
           className="bb-active-marker"
@@ -171,9 +192,13 @@ export function ActiveNodeBar({
           }}
           aria-hidden="true"
         />
-        <span className="bb-active-name" title={pin.filePath}>
-          {pin.fileName}
+        <span
+          className="bb-active-name"
+          title={symbol ? `${symbol.label} in ${pin.filePath}` : pin.filePath}
+        >
+          {symbol ? symbol.label : pin.fileName}
         </span>
+        {symbol ? <span className="bb-badge">{symbol.kind}</span> : null}
         {selectionCount > 1 ? <span className="bb-badge">{selectionCount} selected</span> : null}
         {pin.isOrphan ? <span className="bb-badge">orphan</span> : null}
         <span className="bb-active-actions">
@@ -203,6 +228,11 @@ export function ActiveNodeBar({
         </span>
       </div>
       <div className="bb-active-meta">
+        {symbol ? (
+          <span className="bb-active-file" title={pin.filePath}>
+            {pin.fileName}
+          </span>
+        ) : null}
         <span className="bb-community">
           <span className="bb-dot" style={{ background: pin.communityColor }} />
           {communityLabel}
@@ -210,10 +240,10 @@ export function ActiveNodeBar({
         <span>{pin.symbolCount} symbols</span>
         {nodeState === 'expanded' ? <span className="bb-badge">Expanded</span> : null}
         <span className="bb-degree bb-degree-out" title="Outgoing wires are cyan">
-          {pin.outDegree} out
+          {degreeSource.outDegree} out
         </span>
         <span className="bb-degree bb-degree-in" title="Incoming wires are amber">
-          {pin.inDegree} in
+          {degreeSource.inDegree} in
         </span>
         {pin.isOrphan ? <span>no wires</span> : null}
         {wireCount > 0 ? (
@@ -262,6 +292,34 @@ export function ActiveNodeBar({
           Editor
         </button>
       </div>
+      {connections.length > 0 ? (
+        <div className="bb-connections">
+          <div className="bb-connections-head">
+            <span>Connections</span>
+            <span className="bb-connections-total">{connections.length}</span>
+          </div>
+          <div className="bb-connections-list">
+            {connections.map((connection) => (
+              <button
+                type="button"
+                className="bb-connection"
+                key={connection.fileId}
+                title={connectionRelationsTitle(connection)}
+                onClick={() => onConnectionPress(connection.fileId)}
+              >
+                <span className="bb-connection-name">{connection.fileName}</span>
+                {connection.outCount > 0 ? (
+                  <span className="bb-connection-dir bb-connection-out">→{connection.outCount}</span>
+                ) : null}
+                {connection.inCount > 0 ? (
+                  <span className="bb-connection-dir bb-connection-in">←{connection.inCount}</span>
+                ) : null}
+                <span className="bb-connection-count">{connection.count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

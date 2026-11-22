@@ -312,6 +312,7 @@ export function apply(ctx: any): void {
                       fileCount: { type: 'number' },
                       symbolCount: { type: 'number' },
                       edgeCount: { type: 'number' },
+                      symbolEdgeCount: { type: 'number' },
                       orphanCount: { type: 'number' },
                       communityCount: { type: 'number' },
                       railCount: { type: 'number' },

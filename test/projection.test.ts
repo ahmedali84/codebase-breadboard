@@ -51,6 +51,7 @@ const rawGraph = {
     { source: 'a1', target: 'b1', relation: 'imports', weight: 2 },
     { source: 'a2', target: 'b1', relation: 'imports', weight: 1 },
     { source: 'a1', target: 'a2', relation: 'calls', weight: 1 },
+    { source: 'a1', target: 'a2', relation: 'references', confidence: 'INFERRED', weight: 1 },
     { source: 'b1', target: 'c1', relation: 'calls', weight: 1 },
     { source: 'a1', target: 'ext1', relation: 'imports', weight: 1 },
     { source: 'ext1', target: 'a1', relation: 'imports', weight: 1 },
@@ -93,6 +94,20 @@ describe('projection workspace filtering', () => {
     expect(graph.edges[0]!.weight).toBe(3);
     expect(graph.directed).toBe(true);
     expect(graph.builtAtCommit).toBe('abc123');
+  });
+
+  test('projects filtered declaration-level symbol edges with confidence', () => {
+    const { root, graphPath } = makeWorkspace();
+    const graph = load(root, graphPath);
+
+    expect(
+      graph.symbolEdges.map((edge) => [edge.source, edge.target, edge.relation, edge.confidence]),
+    ).toEqual([
+      ['a1', 'a2', 'calls', 'UNKNOWN'],
+      ['a1', 'a2', 'references', 'INFERRED'],
+      ['b1', 'c1', 'calls', 'UNKNOWN'],
+    ]);
+    expect(graph.stats.symbolEdgeCount).toBe(3);
   });
 
   test('groups real files into rails and sections with stable ordering', () => {

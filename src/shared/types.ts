@@ -130,6 +130,18 @@ export interface BreadboardEdge {
   readonly relations: Readonly<Record<string, number>>;
 }
 
+export type BreadboardConfidence = 'EXTRACTED' | 'INFERRED' | 'UNKNOWN';
+
+/** One declaration-to-declaration dependency edge. */
+export interface BreadboardSymbolEdge {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+  readonly relation: string;
+  readonly confidence: BreadboardConfidence;
+  readonly weight: number;
+}
+
 export interface BreadboardCommunity {
   readonly id: number;
   readonly label: string;
@@ -143,6 +155,7 @@ export interface BreadboardStats {
   readonly fileCount: number;
   readonly symbolCount: number;
   readonly edgeCount: number;
+  readonly symbolEdgeCount: number;
   readonly orphanCount: number;
   readonly communityCount: number;
   readonly railCount: number;
@@ -154,6 +167,7 @@ export interface ProjectedGraph {
   readonly builtAtCommit: string | null;
   readonly rails: readonly BreadboardRail[];
   readonly edges: readonly BreadboardEdge[];
+  readonly symbolEdges: readonly BreadboardSymbolEdge[];
   readonly communities: readonly BreadboardCommunity[];
   readonly stats: BreadboardStats;
 }

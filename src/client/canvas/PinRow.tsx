@@ -49,6 +49,12 @@ export interface PinRowProps {
   readonly onPress: (id: string, additive: boolean) => void;
   readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
+  readonly symbolSelection: ReadonlySet<string>;
+  readonly activeSymbolId: string | null;
+  readonly connectedSymbolIds: ReadonlySet<string>;
+  readonly muteInactiveSymbols: boolean;
+  readonly onSymbolPress: (id: string, additive: boolean) => void;
+  readonly registerSymbol: (id: string, element: HTMLButtonElement | null) => void;
 }
 
 function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState): string {
@@ -87,6 +93,12 @@ const PinRow = React.memo(function PinRow({
   onPress,
   onToggle,
   onContextMenu,
+  symbolSelection,
+  activeSymbolId,
+  connectedSymbolIds,
+  muteInactiveSymbols,
+  onSymbolPress,
+  registerSymbol,
 }: PinRowProps) {
   const size = markerSize(pin.normalizedSize);
   const setRef = React.useCallback(
@@ -161,6 +173,12 @@ const PinRow = React.memo(function PinRow({
           hiddenSymbolCount={hiddenSymbolCount}
           color={pin.communityColor}
           inline
+          selectedIds={symbolSelection}
+          activeId={activeSymbolId}
+          connectedIds={connectedSymbolIds}
+          muteInactive={muteInactiveSymbols}
+          onPress={onSymbolPress}
+          register={registerSymbol}
         />
       ) : null}
     </div>

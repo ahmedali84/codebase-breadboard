@@ -38,6 +38,8 @@ export interface CanvasWire {
   readonly direction: WireDirection;
   /** Number of selected edges aggregated onto this wire. */
   readonly count: number;
+  /** Inferred edges use a dashed stroke. */
+  readonly inferred: boolean;
 }
 
 /** Minimal endpoint pair for dot placement. */
@@ -209,6 +211,7 @@ export function groupCanvasWires(
     to: group.to,
     direction: group.direction,
     count: group.count,
+    inferred: false,
   }));
 }
 

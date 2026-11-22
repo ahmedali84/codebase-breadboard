@@ -79,8 +79,24 @@ export function WireLayer({ wires, anchors, width, height }: WireLayerProps) {
 
         const lane = Math.abs(to.x - from.x) < 28 ? sameRailLane++ : 0;
         const path = buildWirePath(from, to, wire.direction, lane % 4);
+        const className = [
+          'bb-wire',
+          `bb-wire-${wire.direction}`,
+          wire.inferred ? 'bb-wire-inferred' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
 
-        return <path key={wire.id} className={`bb-wire bb-wire-${wire.direction}`} d={path} />;
+        return (
+          <g key={wire.id}>
+            <path className={className} d={path} />
+            {wire.count > 1 && !isHiddenAnchorId(wire.to) ? (
+              <text className="bb-wire-count-label" x={to.x + 6} y={to.y - 5}>
+                {wire.count}
+              </text>
+            ) : null}
+          </g>
+        );
       })}
       {dots.map((dot) => (
         <WireDotShape key={dot.key} x={dot.x} y={dot.y} directions={dot.directions} />
