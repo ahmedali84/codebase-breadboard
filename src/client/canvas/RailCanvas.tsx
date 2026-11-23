@@ -7,6 +7,7 @@ import {
   isSectionFoldable,
   RAIL_COLUMN_GAP,
   RAIL_COLUMN_WIDTH,
+  railFoldSummary,
   railWidth,
   splitPinsIntoColumns,
   symbolAnchorId,
@@ -57,6 +58,11 @@ export interface RailCanvasProps {
   ) => void;
   readonly onSetRailColumns: (railId: string, columns: number) => void;
   readonly onSetRailHidden: (railId: string, hidden: boolean) => void;
+  readonly onSetRailSectionsFolded: (
+    railId: string,
+    sectionIds: readonly string[],
+    folded: boolean,
+  ) => void;
   readonly onSetSectionFolded: (railId: string, sectionId: string, folded: boolean) => void;
 }
 
@@ -180,6 +186,7 @@ export function RailCanvas({
   onReorderPin,
   onSetRailColumns,
   onSetRailHidden,
+  onSetRailSectionsFolded,
   onSetSectionFolded,
 }: RailCanvasProps) {
   const pinElements = React.useRef(new Map<string, HTMLButtonElement>());
@@ -397,6 +404,15 @@ export function RailCanvas({
             .join(' ');
           const width = railWidth(rail.columns);
           const resizeTarget = resize?.railId === rail.id ? railWidth(resize.targetColumns) : null;
+          const fold = railFoldSummary(rail);
+          const foldAction = fold.action;
+          const foldCount = fold.sectionIds.length;
+          const foldTitle =
+            foldAction === null
+              ? ''
+              : `${foldAction === 'collapse' ? 'Collapse' : 'Expand'} all ${foldCount} subfolder section${
+                  foldCount === 1 ? '' : 's'
+                } in ${railLabel(rail.id, rail.label)}`;
 
           return (
             <div
@@ -446,6 +462,19 @@ export function RailCanvas({
                   <span className="bb-rail-count">{rail.fileCount}</span>
                   {rail.columns > 1 ? <span className="bb-badge">{rail.columns}×</span> : null}
                 </div>
+                {foldAction !== null ? (
+                  <button
+                    type="button"
+                    className="bb-rail-fold-all"
+                    title={foldTitle}
+                    aria-label={foldTitle}
+                    onClick={() =>
+                      onSetRailSectionsFolded(rail.id, fold.sectionIds, foldAction === 'collapse')
+                    }
+                  >
+                    {foldAction === 'collapse' ? 'Collapse' : 'Expand'}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="bb-rail-hide"

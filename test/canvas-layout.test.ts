@@ -13,12 +13,14 @@ import {
   orderedPins,
   pinAnchorId,
   railColumnsFor,
+  railFoldSummary,
   railWidth,
   reorderPins,
   reorderRails,
   sectionColumnCount,
   setRailColumns,
   setRailHidden,
+  setRailSectionsFolded,
   setSectionFolded,
   splitPinsIntoColumns,
   withNodeState,
@@ -90,6 +92,25 @@ function makeWideGraph() {
 
 function stateWith(patch: Partial<BreadboardGraphUiState>): BreadboardGraphUiState {
   return { ...emptyGraphUiState(), ...patch };
+}
+
+/** Three subfolder sections in one rail, a root-only rail and a second rail. */
+function makeFoldGraph() {
+  return projectGraphJson(
+    {
+      directed: true,
+      nodes: [
+        { id: 'r1', label: 'readme', source_file: 'README.md' },
+        { id: 'p1', label: 'pkg inner', source_file: 'pkg/inner/x.ts' },
+        { id: 's1', label: 'main', source_file: 'src/index.ts' },
+        { id: 'a1', label: 'alpha', source_file: 'src/client/a.ts' },
+        { id: 'b1', label: 'beta', source_file: 'src/host/b.ts' },
+        { id: 'c1', label: 'gamma', source_file: 'src/client/deep/c.ts' },
+      ],
+      links: [],
+    },
+    '2026-01-01T00:00:00.000Z',
+  );
 }
 
 function rail(view: readonly RailView[], id: string): RailView {
@@ -391,5 +412,116 @@ describe('ordering helpers', () => {
 
     const rejected = reorderPins(graph, emptyGraphUiState(), 'src', '(root)', 'src/a.ts', 'src/deep/c.ts', 'before');
     expect(rejected).toEqual(emptyGraphUiState());
+  });
+});
+
+describe('rail fold-all', () => {
+  test('summarizes foldable sections and the next action', () => {
+    const graph = makeFoldGraph();
+    const views = buildRailViews(graph, emptyGraphUiState());
+
+    expect(railFoldSummary(rail(views, '(root)'))).toEqual({
+      sectionIds: [],
+      foldedCount: 0,
+      action: null,
+    });
+
+    const src = railFoldSummary(rail(views, 'src'));
+    expect(new Set(src.sectionIds)).toEqual(new Set(['client', 'client/deep', 'host']));
+    expect(src.foldedCount).toBe(0);
+    expect(src.action).toBe('collapse');
+
+    const mixed = setSectionFolded(emptyGraphUiState(), 'src', 'host', true);
+    const mixedSummary = railFoldSummary(rail(buildRailViews(graph, mixed), 'src'));
+    expect(mixedSummary.foldedCount).toBe(1);
+    expect(mixedSummary.action).toBe('collapse');
+
+    const allFolded = setRailSectionsFolded(emptyGraphUiState(), 'src', src.sectionIds, true);
+    expect(railFoldSummary(rail(buildRailViews(graph, allFolded), 'src'))).toMatchObject({
+      foldedCount: 3,
+      action: 'expand',
+    });
+  });
+
+  test('folds every subfolder section in one state change and keeps root files', () => {
+    const graph = makeFoldGraph();
+    const summary = railFoldSummary(rail(buildRailViews(graph, emptyGraphUiState()), 'src'));
+    const state = setRailSectionsFolded(emptyGraphUiState(), 'src', summary.sectionIds, true);
+
+    expect(Object.keys(state.foldedSections)).toEqual(['src']);
+    expect(new Set(state.foldedSections.src!)).toEqual(new Set(summary.sectionIds));
+
+    const src = rail(buildRailViews(graph, state), 'src');
+    const subfolders = src.sections.filter((section) => section.id !== '(root)');
+    expect(subfolders.every((section) => section.folded && section.pins.length === 0)).toBe(true);
+    const rootSection = src.sections.find((section) => section.id === '(root)')!;
+    expect(rootSection.folded).toBe(false);
+    expect(rootSection.pins.map((pin) => pin.pin.id)).toEqual(['src/index.ts']);
+  });
+
+  test('unfolds back to the empty state', () => {
+    const graph = makeFoldGraph();
+    const summary = railFoldSummary(rail(buildRailViews(graph, emptyGraphUiState()), 'src'));
+    const base = emptyGraphUiState();
+    const folded = setRailSectionsFolded(base, 'src', summary.sectionIds, true);
+    const unfolded = setRailSectionsFolded(folded, 'src', summary.sectionIds, false);
+
+    expect(unfolded).toEqual(base);
+    expect('src' in unfolded.foldedSections).toBe(false);
+  });
+
+  test('leaves state untouched when nothing changes and ignores the root section', () => {
+    const base = emptyGraphUiState();
+    expect(setRailSectionsFolded(base, 'src', ['(root)'], true)).toBe(base);
+    expect(setRailSectionsFolded(base, 'src', [], false)).toBe(base);
+
+    const folded = setRailSectionsFolded(base, 'src', ['client', 'client', '(root)'], true);
+    expect(folded.foldedSections).toEqual({ src: ['client'] });
+    expect(setRailSectionsFolded(folded, 'src', ['client'], true)).toBe(folded);
+  });
+
+  test('keeps an existing folded section and appends the rest', () => {
+    const mixed = setRailSectionsFolded(emptyGraphUiState(), 'src', ['host'], true);
+    const next = setRailSectionsFolded(mixed, 'src', ['client', 'client/deep', 'host'], true);
+    expect(next.foldedSections.src).toEqual(['host', 'client', 'client/deep']);
+  });
+
+  test('preserves other rails and unrelated layout fields', () => {
+    const base = stateWith({
+      railOrder: ['src'],
+      pinOrder: { src: ['src/index.ts'] },
+      nodeStates: { 'src/index.ts': 'expanded' },
+      railColumns: { src: 2 },
+      hiddenRails: ['(root)'],
+      foldedSections: { pkg: ['inner'] },
+    });
+    const next = setRailSectionsFolded(base, 'src', ['client', 'client/deep', 'host'], true);
+
+    expect(next.foldedSections).toEqual({
+      pkg: ['inner'],
+      src: ['client', 'client/deep', 'host'],
+    });
+    expect(next.railOrder).toEqual(['src']);
+    expect(next.pinOrder).toEqual({ src: ['src/index.ts'] });
+    expect(next.nodeStates).toEqual({ 'src/index.ts': 'expanded' });
+    expect(next.railColumns).toEqual({ src: 2 });
+    expect(next.hiddenRails).toEqual(['(root)']);
+  });
+
+  test('anchors folded pins to the hidden section', () => {
+    const graph = makeFoldGraph();
+    const pin = graph.rails
+      .find((entry) => entry.id === 'src')!
+      .sections.find((entry) => entry.id === 'client/deep')!
+      .pins[0]!;
+    const state = setRailSectionsFolded(
+      emptyGraphUiState(),
+      'src',
+      ['client', 'client/deep', 'host'],
+      true,
+    );
+
+    expect(pinAnchorId(state, pin)).toBe(hiddenSectionAnchorId('src', 'client/deep'));
+    expect(isPinVisible(state, pin)).toBe(false);
   });
 });

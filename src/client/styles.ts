@@ -515,6 +515,24 @@ export const BREADBOARD_STYLES = `
   color: var(--dsw-alias-label-primary);
 }
 
+/* Rail-level Expand/Collapse for every subfolder section in one rail. */
+.bb-rail-fold-all {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 10px;
+  text-align: right;
+  cursor: pointer;
+}
+
+.bb-rail-fold-all:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
 .bb-rail-resize {
   position: absolute;
   top: 0;

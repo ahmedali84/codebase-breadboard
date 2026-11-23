@@ -7,12 +7,13 @@ a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
 manual Graphify setup is required. Pins expand inline to show selectable symbols,
 with a right-click menu, Collapse All, and DSH preview.
 Selecting a symbol draws symbol-level wires; inferred edges are dashed. Long rails
-can be widened into file columns; subfolder sections fold and rails hide into
-compact `+` anchors. Rail and pin order, column counts, folds and hidden rails
-persist per workspace and graph. A **Map / Diff** switch overlays Git status on
-the same canvas (`HEAD → working tree` or a custom `base..target` range): additions
-are green, modifications red, deletions hollow dashed red, and unchanged pins
-muted grey, with `+A ~M -D` and the range in the status bar.
+can be widened into file columns; subfolder sections fold individually or all at
+once from the rail header, and rails hide into compact `+` anchors. Rail and pin
+order, column counts, folds and hidden rails persist per workspace and graph. A
+**Map / Diff** switch overlays Git status on the same canvas
+(`HEAD → working tree` or a custom `base..target` range): additions are green,
+modifications red, deletions hollow dashed red, and unchanged pins muted grey,
+with `+A ~M -D` and the range in the status bar.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
 
@@ -126,7 +127,11 @@ that the tab renders or that Graphify indexing works.
     count and `+`. Select a visible pin that links into the folded section; its
     edges must aggregate onto the section `+` as one counted wire instead of
     disappearing. Click `+` to unfold; folding a section that contains the active
-    pin must clear that selection first. Fold state must survive a reload.
+    pin must clear that selection first. Then use the rail header's **Collapse**
+    toggle: every subfolder section in that rail folds at once and the toggle
+    reads **Expand**; clicking it unfolds them all. Root-level files stay
+    visible, a rail with only root files has no toggle, and both actions persist
+    across a reload.
 14. Click **Hide** on a rail: it collapses into a narrow gutter of stacked `+`
     chips; consecutive hidden rails stay in one gutter. Select a visible pin that
     links into a hidden rail; its edges must aggregate onto that rail's `+` with a

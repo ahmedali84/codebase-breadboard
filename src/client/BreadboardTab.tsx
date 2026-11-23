@@ -27,6 +27,7 @@ import {
   reorderRails,
   setRailColumns,
   setRailHidden,
+  setRailSectionsFolded,
   setSectionFolded,
   withNodeState,
   type DropPosition,
@@ -605,6 +606,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     [updateUiState],
   );
 
+  const handleSetRailSectionsFolded = React.useCallback(
+    (railId: string, sectionIds: readonly string[], folded: boolean) => {
+      updateUiState((previous) => setRailSectionsFolded(previous, railId, sectionIds, folded));
+    },
+    [updateUiState],
+  );
+
   const handleSetSectionFolded = React.useCallback(
     (railId: string, sectionId: string, folded: boolean) => {
       updateUiState((previous) => setSectionFolded(previous, railId, sectionId, folded));
@@ -935,6 +943,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       onReorderPin={handleReorderPin}
                       onSetRailColumns={handleSetRailColumns}
                       onSetRailHidden={handleSetRailHidden}
+                      onSetRailSectionsFolded={handleSetRailSectionsFolded}
                       onSetSectionFolded={handleSetSectionFolded}
                     />
                   </div>

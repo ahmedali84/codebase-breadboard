@@ -216,6 +216,85 @@ export function setSectionFolded(
   return { ...state, foldedSections };
 }
 
+export type RailFoldAction = 'expand' | 'collapse';
+
+export interface RailFoldSummary {
+  /** Foldable subfolder sections in view order; the root section is never included. */
+  readonly sectionIds: readonly string[];
+  /** How many of those sections are currently folded. */
+  readonly foldedCount: number;
+  /** Next action for the rail-level toggle, or null when the rail has no subfolders. */
+  readonly action: RailFoldAction | null;
+}
+
+/**
+ * Rail-level Expand/Collapse target set: every subfolder section in one rail.
+ *
+ * A rail with only root-level files has nothing to fold, so its toggle is
+ * absent rather than disabled. Mixed fold sets collapse the rest; only a fully
+ * folded rail offers Expand.
+ */
+export function railFoldSummary(rail: RailView): RailFoldSummary {
+  const sectionIds: string[] = [];
+  let foldedCount = 0;
+  for (const section of rail.sections) {
+    if (!isSectionFoldable(section.id)) continue;
+    sectionIds.push(section.id);
+    if (section.folded) foldedCount += 1;
+  }
+  const action: RailFoldAction | null =
+    sectionIds.length === 0
+      ? null
+      : foldedCount === sectionIds.length
+        ? 'expand'
+        : 'collapse';
+  return { sectionIds, foldedCount, action };
+}
+
+/**
+ * Fold or unfold many sections of one rail in a single state change.
+ *
+ * Folding only adds ids, so a mixed fold set becomes fully folded without
+ * dropping an existing entry; unfolding removes only the listed ids. Every
+ * other rail and field is untouched, and an unchanged result returns the same
+ * state reference so the canvas does not persist a redundant save.
+ */
+export function setRailSectionsFolded(
+  state: BreadboardGraphUiState,
+  railId: string,
+  sectionIds: readonly string[],
+  folded: boolean,
+): BreadboardGraphUiState {
+  const current = state.foldedSections?.[railId] ?? [];
+  const targets = new Set(sectionIds.filter((id) => isSectionFoldable(id)));
+
+  let next: readonly string[];
+  if (folded) {
+    const present = new Set(current);
+    const additions: string[] = [];
+    for (const id of targets) {
+      if (present.has(id)) continue;
+      present.add(id);
+      additions.push(id);
+    }
+    next = additions.length === 0 ? current : [...current, ...additions];
+  } else {
+    next = current.filter((id) => !targets.has(id));
+  }
+
+  if (
+    next === current ||
+    (next.length === current.length && next.every((id, index) => id === current[index]))
+  ) {
+    return state;
+  }
+
+  const foldedSections = { ...(state.foldedSections ?? {}) };
+  if (next.length === 0) delete foldedSections[railId];
+  else foldedSections[railId] = next;
+  return { ...state, foldedSections };
+}
+
 export function hiddenRailAnchorId(railId: string): string {
   return `${HIDDEN_RAIL_ANCHOR_PREFIX}${railId}`;
 }
