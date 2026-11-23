@@ -3,11 +3,7 @@ import {
   hiddenRailAnchorId,
   symbolAnchorId,
 } from '../src/client/canvas/layout.js';
-import {
-  buildFileConnections,
-  buildSymbolConnections,
-  buildSymbolWireSelection,
-} from '../src/client/canvas/symbol-wires.js';
+import { buildSymbolWireSelection } from '../src/client/canvas/symbol-wires.js';
 import type {
   BreadboardGraphUiState,
   BreadboardPin,
@@ -126,33 +122,4 @@ describe('symbol wire selection', () => {
     expect(result.hiddenCount).toBe(2);
   });
 
-  test('groups symbol connections by remote file with relations and directions', () => {
-    const connections = buildSymbolConnections(
-      [edge('a1', 'b1'), edge('a1', 'b2', 'INFERRED', 'uses'), edge('c1', 'a1')],
-      'a1',
-      pins,
-    );
-    expect(connections).toHaveLength(2);
-    expect(connections[0]).toMatchObject({
-      fileId: 'src/b.ts',
-      count: 2,
-      outCount: 2,
-      inCount: 0,
-      relations: { calls: 1, uses: 1 },
-    });
-    expect(connections[1]).toMatchObject({ fileId: 'lib/c.ts', count: 1, inCount: 1 });
-  });
-
-  test('groups file connections by remote file', () => {
-    const connections = buildFileConnections(
-      [
-        { id: 'a->b', source: 'src/a.ts', target: 'src/b.ts', weight: 2, relations: { imports: 2 } },
-        { id: 'c->a', source: 'lib/c.ts', target: 'src/a.ts', weight: 1, relations: { calls: 1 } },
-      ],
-      'src/a.ts',
-      pins,
-    );
-    expect(connections).toHaveLength(2);
-    expect(connections[0]).toMatchObject({ fileId: 'src/b.ts', count: 1, relations: { imports: 2 } });
-  });
 });

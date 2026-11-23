@@ -10,7 +10,6 @@ import type {
 import { BreadboardGlyph } from './BreadboardGlyph.js';
 import { diffStatusLabel, pinTone } from './canvas/diff.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
-import type { BreadboardConnection } from './canvas/symbol-wires.js';
 import { copyToClipboard } from './clipboard.js';
 
 export interface TopBarProps {
@@ -117,12 +116,10 @@ export interface ActiveNodeBarProps {
   readonly selectionCount: number;
   readonly wireCount: number;
   readonly hiddenWireCount: number;
-  readonly connections: readonly BreadboardConnection[];
   readonly canPreview: boolean;
   readonly onClear: () => void;
   readonly onToggleExpand: () => void;
   readonly onOpenPreview: () => void;
-  readonly onConnectionPress: (fileId: string) => void;
 }
 
 type CopyState = 'idle' | 'copied' | 'error';
@@ -161,14 +158,6 @@ function CheckIcon() {
   );
 }
 
-function connectionRelationsTitle(connection: BreadboardConnection): string {
-  const relations = Object.entries(connection.relations)
-    .sort(([, a], [, b]) => b - a)
-    .map(([relation, count]) => `${relation} ×${count}`)
-    .join(', ');
-  return `${connection.filePath}\n${connection.outCount} out · ${connection.inCount} in${relations ? `\n${relations}` : ''}`;
-}
-
 export function ActiveNodeBar({
   pin,
   symbol,
@@ -177,12 +166,10 @@ export function ActiveNodeBar({
   selectionCount,
   wireCount,
   hiddenWireCount,
-  connections,
   canPreview,
   onClear,
   onToggleExpand,
   onOpenPreview,
-  onConnectionPress,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
   const availability = nodeActionAvailability(pin.symbols.length, nodeState);
@@ -318,34 +305,6 @@ export function ActiveNodeBar({
           Preview
         </button>
       </div>
-      {connections.length > 0 ? (
-        <div className="bb-connections">
-          <div className="bb-connections-head">
-            <span>Connections</span>
-            <span className="bb-connections-total">{connections.length}</span>
-          </div>
-          <div className="bb-connections-list">
-            {connections.map((connection) => (
-              <button
-                type="button"
-                className="bb-connection"
-                key={connection.fileId}
-                title={connectionRelationsTitle(connection)}
-                onClick={() => onConnectionPress(connection.fileId)}
-              >
-                <span className="bb-connection-name">{connection.fileName}</span>
-                {connection.outCount > 0 ? (
-                  <span className="bb-connection-dir bb-connection-out">→{connection.outCount}</span>
-                ) : null}
-                {connection.inCount > 0 ? (
-                  <span className="bb-connection-dir bb-connection-in">←{connection.inCount}</span>
-                ) : null}
-                <span className="bb-connection-count">{connection.count}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

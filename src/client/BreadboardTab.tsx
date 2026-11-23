@@ -34,11 +34,7 @@ import {
   type NodeAction,
 } from './canvas/layout.js';
 import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
-import {
-  buildFileConnections,
-  buildSymbolConnections,
-  buildSymbolWireSelection,
-} from './canvas/symbol-wires.js';
+import { buildSymbolWireSelection } from './canvas/symbol-wires.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
 import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
@@ -412,13 +408,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     return counts;
   }, [canvasWires]);
 
-  const connections = React.useMemo(
-    () =>
-      selectionMode === 'symbols'
-        ? buildSymbolConnections(graph?.symbolEdges ?? [], activeSymbolId, pinsById)
-        : buildFileConnections(graph?.edges ?? [], activeFileId, pinsById),
-    [selectionMode, graph, activeSymbolId, activeFileId, pinsById],
-  );
   const selectionCount =
     selectionMode === 'symbols' ? symbolSelection.length : selection.length;
 
@@ -511,25 +500,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       });
     },
     [pinsById],
-  );
-
-  const handleConnectionPress = React.useCallback(
-    (fileId: string) => {
-      const pin = pinsById.get(fileId);
-      if (!pin) return;
-      updateUiState((previous) => {
-        let next = previous;
-        if (isRailHidden(next, pin.railId)) next = setRailHidden(next, pin.railId, false);
-        if (isSectionFolded(next, pin.railId, pin.sectionId)) {
-          next = setSectionFolded(next, pin.railId, pin.sectionId, false);
-        }
-        if (pin.symbols.length > 0) next = withNodeState(next, pin.id, 'expanded');
-        return next;
-      });
-      setRawSymbolSelection([]);
-      setRawSelection([pin.id]);
-    },
-    [pinsById, updateUiState],
   );
 
   const handleSymbolContextMenu = React.useCallback(
@@ -963,12 +933,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           selectionCount={selectionCount}
           wireCount={canvasWires.length}
           hiddenWireCount={hiddenWireCount}
-          connections={connections}
           canPreview={canPreview}
           onClear={clearSelection}
           onToggleExpand={handleToggleActive}
           onOpenPreview={() => handleOpenPreview(activePin, activeSymbol)}
-          onConnectionPress={handleConnectionPress}
         />
       ) : null}
 
