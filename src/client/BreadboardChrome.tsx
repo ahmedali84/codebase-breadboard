@@ -49,7 +49,7 @@ export function TopBar({
     );
   } else if (status === 'ready') {
     syncBadge = <span className="bb-badge bb-badge-ok">Synced</span>;
-  } else if (status === 'error' || status === 'missing_graphify') {
+  } else if (status === 'error' || status === 'missing_cbm') {
     syncBadge = <span className="bb-badge bb-badge-err">Attention</span>;
   } else if (status === 'empty') {
     syncBadge = <span className="bb-badge">Empty</span>;
@@ -99,7 +99,7 @@ export function TopBar({
           className="bb-btn"
           disabled={refreshDisabled}
           onClick={onRefresh}
-          title="Re-run directed Graphify AST extraction"
+          title="Re-run CBM code graph indexing"
         >
           Refresh
         </button>
@@ -323,14 +323,14 @@ export interface StatusBarProps {
 function syncTone(status: WorkspaceIndexStatus | undefined): 'ok' | 'warn' | 'err' | 'idle' {
   if (status === 'ready') return 'ok';
   if (status === 'indexing') return 'warn';
-  if (status === 'error' || status === 'missing_graphify') return 'err';
+  if (status === 'error' || status === 'missing_cbm') return 'err';
   return 'idle';
 }
 
 function syncLabel(status: WorkspaceIndexStatus | undefined): string {
   if (status === 'ready') return 'Synced';
   if (status === 'indexing') return 'Indexing';
-  if (status === 'error' || status === 'missing_graphify') return 'Attention';
+  if (status === 'error' || status === 'missing_cbm') return 'Attention';
   if (status === 'empty') return 'Empty';
   return 'Waiting';
 }
@@ -345,8 +345,8 @@ function fallbackStatus(state: WorkspaceGraphResponse | null): string {
       return 'Indexing…';
     case 'empty':
       return 'No code files indexed';
-    case 'missing_graphify':
-      return 'Graphify unavailable';
+    case 'missing_cbm':
+      return 'CBM unavailable';
     case 'error':
       return 'Index failed';
     default:
@@ -381,7 +381,7 @@ function statsTitle(state: WorkspaceGraphResponse | null): string {
   }
   if (state.lastIndexedAt) lines.push(`Last indexed: ${state.lastIndexedAt}`);
   if (state.durationMs !== null) lines.push(`Index duration: ${state.durationMs}ms`);
-  if (state.environment.graphifyVersion) lines.push(`Graphify: ${state.environment.graphifyVersion}`);
+  if (state.environment.cbmVersion) lines.push(`CBM: ${state.environment.cbmVersion}`);
   if (state.error) lines.push(`Error: ${state.error}`);
   return lines.join('\n');
 }

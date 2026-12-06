@@ -3,8 +3,9 @@
 A DeepSeek Harness plugin that visualizes a workspace codebase as a vertical
 electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
-a managed [Graphify](https://github.com/safishamsi/graphify) AST index, so no
-manual Graphify setup is required. Pins expand inline to show selectable symbols,
+a managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp)
+index, so no manual CBM setup is required beyond having the binary installed. Pins
+expand inline to show selectable symbols,
 with a right-click menu, Collapse All, and DSH preview.
 Selecting a symbol draws symbol-level wires; inferred edges are dashed. Long rails
 can be widened into file columns; subfolder sections fold individually or all at
@@ -64,7 +65,7 @@ bun run verify          # tests + build + artifact and identity assertions
 
 `dist/` is gitignored and loaded live through the profile's `link:` dependency.
 The pre-commit hook and CI only prove that the bundle builds; they do not prove
-that the tab renders or that Graphify indexing works.
+that the tab renders or that CBM indexing works.
 
 ## Manual smoke test
 
@@ -87,8 +88,8 @@ that the tab renders or that Graphify indexing works.
 5. Hover the copy icon next to the active file name (tooltip **Copy path**), click
    it, and paste; the copied text is workspace-relative.
 6. Double-click a pin. Its symbols render inline beneath it; confirm the rows are
-   declarations only (Graphify's `rationale` docstring/comment annotations and
-   file-level container node are excluded) and that each symbol marker lines up
+   declarations only (`Variable`, file/module container nodes, and markdown
+   section nodes are excluded by default) and that each symbol marker lines up
    in the same right-hand slot as the file pin's marker. Double-click the pin
    again to collapse it.
 7. Select a pin and use the Active Node Bar's **Expand / Collapse** toggle: it
@@ -168,7 +169,7 @@ that the tab renders or that Graphify indexing works.
     `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
     lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
 
-Plugin data, including the Graphify index and `ui-state.json`, is stored under
+Plugin data, including the isolated CBM SQLite cache and `ui-state.json`, is stored under
 `$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the
 package identity.
 

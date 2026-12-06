@@ -15,7 +15,7 @@ import {
 } from '../shared/types.js';
 
 /**
- * Per-graph canvas state, stored beside the Graphify cache.
+ * Per-graph canvas state, stored beside the CBM cache.
  *
  * The envelope keeps one entry per graph id so Phase 5's multiple graphs can
  * share a workspace file. Reads are deliberately forgiving: a corrupt or

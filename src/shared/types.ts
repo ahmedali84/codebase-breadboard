@@ -4,7 +4,7 @@ export type WorkspaceIndexStatus =
   | 'ready'
   | 'empty'
   | 'error'
-  | 'missing_graphify';
+  | 'missing_cbm';
 
 export type GraphKind = 'map' | 'diff';
 
@@ -43,9 +43,9 @@ export function emptyDiffCounts(): BreadboardDiffCounts {
 }
 
 export interface EnvironmentDiagnostics {
-  readonly pythonPath: string | null;
-  readonly graphifyAvailable: boolean;
-  readonly graphifyVersion: string | null;
+  readonly cbmPath: string | null;
+  readonly cbmAvailable: boolean;
+  readonly cbmVersion: string | null;
   readonly gitAvailable: boolean;
   readonly error?: string;
 }

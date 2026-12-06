@@ -27,7 +27,7 @@ import {
   type RailView,
 } from '../src/client/canvas/layout.js';
 import { nodeActionAvailability } from '../src/client/canvas/node-actions.js';
-import { projectGraphJson } from '../src/host/projection.js';
+import { projectCbmGraph } from '../src/host/projection.js';
 import {
   emptyGraphUiState,
   normalizeGraphUiState,
@@ -36,24 +36,23 @@ import {
 } from '../src/shared/types.js';
 
 const rawGraph = {
-  directed: true,
   nodes: [
-    { id: 'a1', label: 'alpha', source_file: 'src/a.ts', community: 0, community_name: 'Alpha' },
-    { id: 'a2', label: 'beta', source_file: 'src/a.ts', community: 0, community_name: 'Alpha' },
-    { id: 'b1', label: 'gamma', source_file: 'src/b.ts', community: 1, community_name: 'Beta' },
-    { id: 'c1', label: 'delta', source_file: 'src/deep/c.ts', community: 2 },
-    { id: 'x1', label: 'epsilon', source_file: 'lib/x.ts', community: 0, community_name: 'Alpha' },
-    { id: 'p1', label: 'name', source_file: 'package.json' },
+    { id: 1, label: 'Function', name: 'alpha', qualified_name: 'src.a.alpha', file_path: 'src/a.ts', start_line: 1 },
+    { id: 2, label: 'Function', name: 'beta', qualified_name: 'src.a.beta', file_path: 'src/a.ts', start_line: 4 },
+    { id: 3, label: 'Function', name: 'gamma', qualified_name: 'src.b.gamma', file_path: 'src/b.ts', start_line: 1 },
+    { id: 4, label: 'Function', name: 'delta', qualified_name: 'src.deep.c.delta', file_path: 'src/deep/c.ts', start_line: 1 },
+    { id: 5, label: 'Function', name: 'epsilon', qualified_name: 'lib.x.epsilon', file_path: 'lib/x.ts', start_line: 1 },
+    { id: 6, label: 'Function', name: 'rootMain', qualified_name: 'index.rootMain', file_path: 'index.ts', start_line: 1 },
   ],
-  links: [
-    { source: 'a1', target: 'b1', relation: 'imports', weight: 1 },
-    { source: 'b1', target: 'c1', relation: 'imports', weight: 1 },
-    { source: 'x1', target: 'a1', relation: 'imports', weight: 1 },
+  edges: [
+    { id: 1, source_id: 1, target_id: 3, type: 'IMPORTS' },
+    { id: 2, source_id: 3, target_id: 4, type: 'IMPORTS' },
+    { id: 3, source_id: 5, target_id: 1, type: 'IMPORTS' },
   ],
 };
 
 function makeGraph() {
-  return projectGraphJson(rawGraph, '2026-01-01T00:00:00.000Z');
+  return projectCbmGraph(rawGraph, '2026-01-01T00:00:00.000Z');
 }
 
 function withDiffStatuses(
@@ -75,16 +74,17 @@ function withDiffStatuses(
 }
 
 function makeWideGraph() {
-  return projectGraphJson(
+  return projectCbmGraph(
     {
-      directed: true,
       nodes: Array.from({ length: MAX_VISIBLE_SYMBOLS + 3 }, (_, index) => ({
-        id: `wide-${index}`,
-        label: `symbol ${String(index).padStart(3, '0')}`,
-        source_file: 'src/wide.ts',
-        community: 0,
+        id: index + 1,
+        label: 'Function',
+        name: `symbol ${String(index).padStart(3, '0')}`,
+        qualified_name: `src.wide.sym_${index}`,
+        file_path: 'src/wide.ts',
+        start_line: index + 1,
       })),
-      links: [],
+      edges: [],
     },
     '2026-01-01T00:00:00.000Z',
   );
@@ -96,18 +96,17 @@ function stateWith(patch: Partial<BreadboardGraphUiState>): BreadboardGraphUiSta
 
 /** Three subfolder sections in one rail, a root-only rail and a second rail. */
 function makeFoldGraph() {
-  return projectGraphJson(
+  return projectCbmGraph(
     {
-      directed: true,
       nodes: [
-        { id: 'r1', label: 'readme', source_file: 'README.md' },
-        { id: 'p1', label: 'pkg inner', source_file: 'pkg/inner/x.ts' },
-        { id: 's1', label: 'main', source_file: 'src/index.ts' },
-        { id: 'a1', label: 'alpha', source_file: 'src/client/a.ts' },
-        { id: 'b1', label: 'beta', source_file: 'src/host/b.ts' },
-        { id: 'c1', label: 'gamma', source_file: 'src/client/deep/c.ts' },
+        { id: 1, label: 'Function', name: 'rootEntry', qualified_name: 'index.rootEntry', file_path: 'index.ts', start_line: 1 },
+        { id: 2, label: 'Function', name: 'pkg inner', qualified_name: 'pkg.inner.x.fn', file_path: 'pkg/inner/x.ts', start_line: 1 },
+        { id: 3, label: 'Function', name: 'main', qualified_name: 'src.index.main', file_path: 'src/index.ts', start_line: 1 },
+        { id: 4, label: 'Function', name: 'alpha', qualified_name: 'src.client.a.alpha', file_path: 'src/client/a.ts', start_line: 1 },
+        { id: 5, label: 'Function', name: 'beta', qualified_name: 'src.host.b.beta', file_path: 'src/host/b.ts', start_line: 1 },
+        { id: 6, label: 'Function', name: 'gamma', qualified_name: 'src.client.deep.c.gamma', file_path: 'src/client/deep/c.ts', start_line: 1 },
       ],
-      links: [],
+      edges: [],
     },
     '2026-01-01T00:00:00.000Z',
   );

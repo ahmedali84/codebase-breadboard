@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import {
   emptyDiffCounts,
@@ -20,7 +20,7 @@ import {
   normalizeDiffRequest,
   type GitDiffEntry,
 } from './git-diff.js';
-import { loadAndProjectGraph } from './projection.js';
+import { loadAndProjectCbmGraph } from './projection.js';
 import {
   canonicalWorkspacePath,
   ensureWorkspaceStorageDirs,
@@ -31,6 +31,9 @@ import {
 } from './storage.js';
 
 const execFileAsync = promisify(execFile);
+
+export const CBM_INSTALL_COMMAND =
+  'curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | bash -s -- --skip-config';
 
 interface GitInfo {
   readonly isGitRepo: boolean;
@@ -47,6 +50,8 @@ interface WorkspaceRuntime {
   indexedCommit: string | null;
   durationMs: number | null;
   graph: ProjectedGraph | null;
+  hydrated: boolean;
+  hydrateRun: Promise<void> | null;
   activeRun: Promise<void> | null;
   activeChild: ChildProcess | null;
   watchers: FSWatcher[];
@@ -70,28 +75,15 @@ interface GraphView {
   readonly diff: BreadboardDiffInfo | null;
 }
 
-interface IndexerStdoutResult {
-  readonly ok: boolean;
-  readonly empty?: boolean;
-  readonly missing_graphify?: boolean;
-  readonly error?: string;
-  readonly detectedCodeFiles?: number;
-  readonly nodeCount?: number;
-  readonly edgeCount?: number;
-  readonly communityCount?: number;
-  readonly durationMs?: number;
-}
-
-function resolveIndexerScriptPath(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    resolve(here, '../scripts/graphify_index.py'),
-    resolve(here, '../../scripts/graphify_index.py'),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return candidates[0]!;
+interface CbmCliEnvelope {
+  readonly isError?: boolean;
+  readonly content?: ReadonlyArray<{ readonly type?: string; readonly text?: string }>;
+  readonly structuredContent?: {
+    readonly status?: string;
+    readonly error?: string;
+    readonly nodes?: number;
+    readonly edges?: number;
+  };
 }
 
 async function execText(cmd: string, args: string[], timeoutMs = 8000): Promise<string | null> {
@@ -107,17 +99,12 @@ async function execText(cmd: string, args: string[], timeoutMs = 8000): Promise<
   }
 }
 
-async function probePythonGraphify(pythonPath: string): Promise<{ ok: boolean; version: string | null }> {
-  const out = await execText(
-    pythonPath,
-    [
-      '-c',
-      'import graphify, importlib.metadata as m\ntry:\n v = m.version("graphifyy")\nexcept Exception:\n v = getattr(graphify, "__version__", "installed")\nprint(v)',
-    ],
-    10000,
-  );
+async function probeCbmBinary(binPath: string): Promise<{ ok: boolean; version: string | null }> {
+  const out = await execText(binPath, ['--version'], 5000);
   if (out === null) return { ok: false, version: null };
-  return { ok: true, version: out || 'installed' };
+  const firstLine = out.split(/\r?\n/, 1)[0]?.trim() ?? '';
+  const cleaned = firstLine.replace(/^codebase-memory-mcp\s+/i, '').trim();
+  return { ok: true, version: cleaned || 'installed' };
 }
 
 async function detectEnvironment(): Promise<EnvironmentDiagnostics> {
@@ -125,58 +112,41 @@ async function detectEnvironment(): Promise<EnvironmentDiagnostics> {
   const gitAvailable = gitCheck !== null;
 
   const candidates: string[] = [];
+  const explicit = process.env.CBM_BIN?.trim();
+  if (explicit) candidates.push(explicit);
 
-  // 1. Check `graphify` CLI binary shebang (covers uv tool, pipx, venv installs)
-  const graphifyBin = await execText('which', ['graphify'], 4000);
-  if (graphifyBin && existsSync(graphifyBin)) {
-    try {
-      const firstLine = readFileSync(graphifyBin, 'utf-8').split(/\r?\n/, 1)[0] ?? '';
-      if (firstLine.startsWith('#!')) {
-        const shebang = firstLine.slice(2).trim();
-        const parts = shebang.split(/\s+/);
-        if (parts[0] === '/usr/bin/env' && parts[1]) {
-          candidates.push(parts[1]);
-        } else if (parts[0]) {
-          candidates.push(parts[0]);
-        }
-      }
-    } catch {
-      // ignore unreadable binary
-    }
-  }
+  const whichBin = await execText('which', ['codebase-memory-mcp'], 4000);
+  if (whichBin) candidates.push(whichBin);
 
-  // 2. Ask `uv` if installed
-  const uvPy = await execText(
-    'uv',
-    ['tool', 'run', '--from', 'graphifyy', 'python', '-c', 'import sys; print(sys.executable)'],
-    10000,
+  // Common install paths in case a GUI/service-launched DSH omits ~/.local/bin from PATH.
+  candidates.push(
+    join(homedir(), '.local', 'bin', 'codebase-memory-mcp'),
+    '/usr/local/bin/codebase-memory-mcp',
+    '/opt/homebrew/bin/codebase-memory-mcp',
   );
-  if (uvPy) candidates.push(uvPy);
-
-  // 3. Fallbacks
-  candidates.push('python3', 'python');
 
   const tried = new Set<string>();
   for (const candidate of candidates) {
     if (!candidate || tried.has(candidate)) continue;
     tried.add(candidate);
-    const probe = await probePythonGraphify(candidate);
+    if (isAbsolute(candidate) && !existsSync(candidate)) continue;
+    const probe = await probeCbmBinary(candidate);
     if (probe.ok) {
       return {
-        pythonPath: candidate,
-        graphifyAvailable: true,
-        graphifyVersion: probe.version,
+        cbmPath: candidate,
+        cbmAvailable: true,
+        cbmVersion: probe.version,
         gitAvailable,
       };
     }
   }
 
   return {
-    pythonPath: null,
-    graphifyAvailable: false,
-    graphifyVersion: null,
+    cbmPath: null,
+    cbmAvailable: false,
+    cbmVersion: null,
     gitAvailable,
-    error: 'Graphify Python package not found. Install it with: uv tool install graphifyy',
+    error: `codebase-memory-mcp binary not found. Install it with: ${CBM_INSTALL_COMMAND}`,
   };
 }
 
@@ -199,14 +169,6 @@ async function inspectGitRepo(workspacePath: string): Promise<GitInfo> {
   };
 }
 
-function findIgnoreFile(workspacePath: string): string | null {
-  for (const name of ['.breadboardignore', '.ignore']) {
-    const candidate = join(workspacePath, name);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
 function countsFromEntries(entries: readonly GitDiffEntry[]): BreadboardDiffCounts {
   let added = 0;
   let modified = 0;
@@ -219,16 +181,67 @@ function countsFromEntries(entries: readonly GitDiffEntry[]): BreadboardDiffCoun
   return { added, modified, deleted, unchanged: 0 };
 }
 
+function parseCbmEnvelope(stdout: string): CbmCliEnvelope | null {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed) as CbmCliEnvelope;
+  } catch {
+    // Fallback: scan lines from the end in case stdout carried diagnostic lines before the JSON envelope.
+    const lines = trimmed.split(/\r?\n/).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        return JSON.parse(lines[i]!) as CbmCliEnvelope;
+      } catch {
+        // continue scanning
+      }
+    }
+    return null;
+  }
+}
+
+function extractEnvelopeError(envelope: CbmCliEnvelope | null): string | null {
+  if (!envelope) return null;
+  if (typeof envelope.structuredContent?.error === 'string' && envelope.structuredContent.error.trim()) {
+    return envelope.structuredContent.error.trim();
+  }
+  if (envelope.isError && Array.isArray(envelope.content)) {
+    const text = envelope.content
+      .map((item) => (typeof item?.text === 'string' ? item.text.trim() : ''))
+      .filter(Boolean)
+      .join('\n');
+    if (text) return text;
+  }
+  return null;
+}
+
+function cleanProgressLine(rawLine: string): string | null {
+  const line = rawLine.trim();
+  if (!line) return null;
+  if (/^(?:hint|warning):/i.test(line)) return null;
+  return line;
+}
+
+export interface BreadboardEngineOptions {
+  /** Optional environment detector override (useful for deterministic tests). */
+  readonly detectEnvironment?: () => Promise<EnvironmentDiagnostics>;
+}
+
 export class BreadboardEngine {
   private readonly workspaces = new Map<string, WorkspaceRuntime>();
+  private readonly detectEnv: () => Promise<EnvironmentDiagnostics>;
   private envCache: EnvironmentDiagnostics | null = null;
   private envProbe: Promise<EnvironmentDiagnostics> | null = null;
   private disposed = false;
 
+  constructor(options: BreadboardEngineOptions = {}) {
+    this.detectEnv = options.detectEnvironment ?? detectEnvironment;
+  }
+
   async checkEnvironment(force = false): Promise<EnvironmentDiagnostics> {
     if (!force && this.envCache) return this.envCache;
     if (!force && this.envProbe) return this.envProbe;
-    this.envProbe = detectEnvironment()
+    this.envProbe = this.detectEnv()
       .then((res) => {
         this.envCache = res;
         return res;
@@ -253,47 +266,65 @@ export class BreadboardEngine {
         indexedCommit: null,
         durationMs: null,
         graph: null,
+        hydrated: false,
+        hydrateRun: null,
         activeRun: null,
         activeChild: null,
         watchers: [],
         watchedRefPath: null,
         debounceTimer: null,
       };
-      this.hydrateFromDisk(rt);
       this.workspaces.set(canonical, rt);
     }
     return rt;
   }
 
-  private hydrateFromDisk(rt: WorkspaceRuntime): void {
-    const meta = readWorkspaceMeta(rt.paths);
-    if (meta) {
-      rt.lastIndexedAt = meta.lastIndexedAt;
-      rt.indexedCommit = meta.indexedCommit;
-      rt.durationMs = meta.durationMs;
-      if (meta.empty) {
-        rt.status = 'empty';
-        rt.graph = null;
-        return;
+  private ensureHydrated(rt: WorkspaceRuntime): Promise<void> {
+    if (rt.hydrated) return Promise.resolve();
+    if (rt.hydrateRun) return rt.hydrateRun;
+
+    rt.hydrateRun = (async () => {
+      const meta = readWorkspaceMeta(rt.paths);
+      if (meta) {
+        rt.lastIndexedAt = meta.lastIndexedAt;
+        rt.indexedCommit = meta.indexedCommit;
+        rt.durationMs = meta.durationMs;
+        if (meta.empty) {
+          rt.status = 'empty';
+          rt.graph = null;
+          rt.hydrated = true;
+          return;
+        }
       }
-    }
-    if (existsSync(rt.paths.graphJsonPath)) {
-      try {
-        const stat = statSync(rt.paths.graphJsonPath);
-        const builtAt = meta?.lastIndexedAt ?? stat.mtime.toISOString();
-        const projected = loadAndProjectGraph(rt.paths.graphJsonPath, builtAt, rt.paths.workspacePath);
-        if (projected.directed) {
+
+      if (existsSync(rt.paths.cbmDbPath)) {
+        try {
+          const stat = statSync(rt.paths.cbmDbPath);
+          const builtAt = meta?.lastIndexedAt ?? stat.mtime.toISOString();
+          const projected = await loadAndProjectCbmGraph(
+            rt.paths.cbmDbPath,
+            rt.paths.cbmProjectName,
+            builtAt,
+            rt.paths.workspacePath,
+            meta?.indexedCommit ?? null,
+          );
           rt.graph = projected;
           rt.indexedCommit = projected.builtAtCommit ?? meta?.indexedCommit ?? null;
           rt.lastIndexedAt = builtAt;
           rt.status = projected.stats.fileCount > 0 ? 'ready' : 'empty';
+        } catch {
+          // Corrupt or outdated cache; will rebuild cleanly on demand
+          rt.graph = null;
+          rt.status = 'idle';
         }
-      } catch {
-        // Corrupt or outdated cache; will rebuild cleanly on demand
-        rt.graph = null;
-        rt.status = 'idle';
       }
-    }
+
+      rt.hydrated = true;
+    })().finally(() => {
+      rt.hydrateRun = null;
+    });
+
+    return rt.hydrateRun;
   }
 
   private ensureGitWatcher(rt: WorkspaceRuntime, gitDir: string | null): void {
@@ -377,49 +408,38 @@ export class BreadboardEngine {
 
     rt.activeRun = (async () => {
       const env = await this.checkEnvironment();
-      if (!env.graphifyAvailable || !env.pythonPath) {
-        rt.status = 'missing_graphify';
+      if (!env.cbmAvailable || !env.cbmPath) {
+        rt.status = 'missing_cbm';
         rt.progress = null;
-        rt.error = env.error ?? 'Graphify Python package not found.';
+        rt.error = env.error ?? 'codebase-memory-mcp binary not found.';
         return;
       }
 
       rt.status = 'indexing';
-      rt.progress = 'Starting Graphify AST extraction...';
+      rt.progress = 'Starting CBM code graph indexing...';
       rt.error = null;
 
       ensureWorkspaceStorageDirs(rt.paths);
-      const scriptPath = resolveIndexerScriptPath();
-      if (!existsSync(scriptPath)) {
-        rt.status = 'error';
-        rt.progress = null;
-        rt.error = `Indexer script missing: ${scriptPath}`;
-        return;
-      }
 
       const cliArgs = [
-        scriptPath,
-        '--repo',
+        'cli',
+        '--progress',
+        '--json',
+        'index_repository',
+        '--repo-path',
         rt.paths.workspacePath,
-        '--cache-dir',
-        rt.paths.cacheDir,
-        '--out',
-        rt.paths.graphJsonPath,
-        '--resolution',
-        '1.0',
+        '--name',
+        rt.paths.cbmProjectName,
       ];
-      if (git.headCommit) {
-        cliArgs.push('--commit', git.headCommit);
-      }
-      const ignoreFile = findIgnoreFile(rt.paths.workspacePath);
-      if (ignoreFile) {
-        cliArgs.push('--ignore-file', ignoreFile);
-      }
 
       const startedAt = Date.now();
       const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveRun) => {
-        const child = spawn(env.pythonPath!, cliArgs, {
+        const child = spawn(env.cbmPath!, cliArgs, {
           cwd: rt.paths.workspacePath,
+          env: {
+            ...process.env,
+            CBM_CACHE_DIR: rt.paths.cbmCacheDir,
+          },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         rt.activeChild = child;
@@ -440,10 +460,9 @@ export class BreadboardEngine {
           stderrBuf += chunk;
           const lines = stderrBuf.split(/\r?\n/);
           stderrBuf = lines.pop() ?? '';
-          for (const line of lines) {
-            if (line.startsWith('PROGRESS:')) {
-              rt.progress = line.slice('PROGRESS:'.length).trim();
-            }
+          for (const rawLine of lines) {
+            const msg = cleanProgressLine(rawLine);
+            if (msg) rt.progress = msg;
           }
         });
 
@@ -460,33 +479,19 @@ export class BreadboardEngine {
       if (this.disposed) return;
 
       const durationMs = Date.now() - startedAt;
-      let parsed: IndexerStdoutResult | null = null;
-      const lines = result.stdout.trim().split(/\r?\n/).filter(Boolean);
-      const lastLine = lines[lines.length - 1];
-      if (lastLine) {
-        try {
-          parsed = JSON.parse(lastLine) as IndexerStdoutResult;
-        } catch {
-          parsed = null;
-        }
-      }
+      const envelope = parseCbmEnvelope(result.stdout);
+      const envelopeErr = extractEnvelopeError(envelope);
 
-      if (parsed?.missing_graphify) {
-        rt.status = 'missing_graphify';
-        rt.progress = null;
-        rt.error = parsed.error ?? 'Graphify is not installed in the active Python environment.';
-        return;
-      }
-
-      if (result.code !== 0 || !parsed?.ok) {
+      if (result.code !== 0 || envelope?.isError || envelopeErr) {
         const cleanErr =
-          parsed?.error ||
+          envelopeErr ||
           result.stderr
             .split(/\r?\n/)
-            .filter((l) => !l.startsWith('PROGRESS:'))
+            .map((line) => line.trim())
+            .filter((line) => line && !/^(?:hint|warning):/i.test(line))
             .join('\n')
             .trim() ||
-          `Graphify exited with code ${String(result.code)}`;
+          `codebase-memory-mcp exited with code ${String(result.code)}`;
         rt.status = 'error';
         rt.progress = null;
         rt.error = cleanErr;
@@ -495,29 +500,48 @@ export class BreadboardEngine {
 
       const nowIso = new Date().toISOString();
       rt.lastIndexedAt = nowIso;
-      rt.indexedCommit = git.headCommit;
-      rt.durationMs = parsed.durationMs ?? durationMs;
+      rt.durationMs = durationMs;
       rt.progress = null;
       rt.error = null;
 
-      writeWorkspaceMeta(rt.paths, {
-        workspacePath: rt.paths.workspacePath,
-        lastIndexedAt: nowIso,
-        indexedCommit: git.headCommit,
-        durationMs: rt.durationMs,
-        empty: Boolean(parsed.empty),
-        detectedCodeFiles: parsed.detectedCodeFiles ?? 0,
-      });
-
-      if (parsed.empty) {
+      if (!existsSync(rt.paths.cbmDbPath)) {
+        rt.indexedCommit = git.headCommit;
         rt.graph = null;
         rt.status = 'empty';
+        writeWorkspaceMeta(rt.paths, {
+          workspacePath: rt.paths.workspacePath,
+          lastIndexedAt: nowIso,
+          indexedCommit: git.headCommit,
+          durationMs,
+          empty: true,
+          detectedCodeFiles: 0,
+        });
         return;
       }
 
       try {
-        rt.graph = loadAndProjectGraph(rt.paths.graphJsonPath, nowIso, rt.paths.workspacePath);
-        rt.status = rt.graph.stats.fileCount > 0 ? 'ready' : 'empty';
+        const projected = await loadAndProjectCbmGraph(
+          rt.paths.cbmDbPath,
+          rt.paths.cbmProjectName,
+          nowIso,
+          rt.paths.workspacePath,
+          git.headCommit,
+        );
+        const isEmpty = projected.stats.fileCount === 0;
+        const indexedCommit = projected.builtAtCommit ?? git.headCommit;
+
+        rt.indexedCommit = indexedCommit;
+        rt.graph = isEmpty ? null : projected;
+        rt.status = isEmpty ? 'empty' : 'ready';
+
+        writeWorkspaceMeta(rt.paths, {
+          workspacePath: rt.paths.workspacePath,
+          lastIndexedAt: nowIso,
+          indexedCommit,
+          durationMs,
+          empty: isEmpty,
+          detectedCodeFiles: projected.stats.fileCount,
+        });
       } catch (err) {
         rt.graph = null;
         rt.status = 'error';
@@ -535,7 +559,8 @@ export class BreadboardEngine {
     options: WorkspaceViewOptions = {},
   ): Promise<WorkspaceGraphResponse> {
     const rt = this.getOrCreateRuntime(workspacePath);
-    const [env, git] = await Promise.all([
+    const [, env, git] = await Promise.all([
+      this.ensureHydrated(rt),
       this.checkEnvironment(),
       inspectGitRepo(rt.paths.workspacePath),
     ]);
@@ -544,11 +569,11 @@ export class BreadboardEngine {
 
     const isStaleCommit = Boolean(git.headCommit && rt.indexedCommit && git.headCommit !== rt.indexedCommit);
     const needsInitialIndex = rt.status === 'idle';
-    const shouldAutoIndex = options.autoIndex !== false && env.graphifyAvailable && (needsInitialIndex || isStaleCommit);
+    const shouldAutoIndex = options.autoIndex !== false && env.cbmAvailable && (needsInitialIndex || isStaleCommit);
 
-    if (!env.graphifyAvailable && rt.status !== 'ready') {
-      rt.status = 'missing_graphify';
-      rt.error = env.error ?? 'Graphify Python package not found.';
+    if (!env.cbmAvailable && rt.status !== 'ready') {
+      rt.status = 'missing_cbm';
+      rt.error = env.error ?? 'codebase-memory-mcp binary not found.';
     } else if (shouldAutoIndex && !rt.activeRun) {
       const run = this.triggerIndex(rt, git);
       if (options.wait) {
@@ -567,7 +592,8 @@ export class BreadboardEngine {
     options: WorkspaceViewOptions = {},
   ): Promise<WorkspaceGraphResponse> {
     const rt = this.getOrCreateRuntime(workspacePath);
-    const [env, git] = await Promise.all([
+    const [, env, git] = await Promise.all([
+      this.ensureHydrated(rt),
       this.checkEnvironment(true),
       inspectGitRepo(rt.paths.workspacePath),
     ]);
@@ -584,7 +610,7 @@ export class BreadboardEngine {
   /**
    * Resolve the requested graph view.
    *
-   * Map is the cached AST projection. Diff recomputes the Git comparison on
+   * Map is the cached CBM projection. Diff recomputes the Git comparison on
    * every request and layers it over that same projection, so a refreshed
    * index or a new range is reflected without any extra cache invalidation.
    */

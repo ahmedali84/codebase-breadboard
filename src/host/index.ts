@@ -5,7 +5,7 @@ import {
   type GraphUiStateResponse,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
-import { BreadboardEngine } from './graphify-runner.js';
+import { BreadboardEngine } from './cbm-runner.js';
 import { resolveWorkspaceStorage } from './storage.js';
 import { readGraphUiState, writeGraphUiState } from './ui-state.js';
 
@@ -256,7 +256,7 @@ export function apply(ctx: any): void {
     cmdCtx.effect(() =>
       cmdCtx.commands.register({
         name: 'breadboard',
-        description: 'Open the Breadboard codebase graph in the side panel or refresh its Graphify index',
+        description: 'Open the Breadboard codebase graph in the side panel or refresh its CBM index',
         input: {
           hint: '[status|refresh]',
         },
@@ -290,7 +290,7 @@ export function apply(ctx: any): void {
       toolCtx.tools.register({
         name: 'breadboard_index',
         description:
-          'Inspect or refresh the managed Breadboard directed Graphify AST index for the current workspace (or an explicit workspacePath).',
+          'Inspect or refresh the managed Breadboard directed CBM code graph index for the current workspace (or an explicit workspacePath).',
         parameters: {
           type: 'object',
           additionalProperties: false,

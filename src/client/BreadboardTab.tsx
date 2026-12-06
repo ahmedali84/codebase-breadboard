@@ -709,15 +709,17 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         </div>
       </div>
     );
-  } else if (state?.status === 'missing_graphify') {
+  } else if (state?.status === 'missing_cbm') {
     centered = (
       <div className="bb-center-card">
-        <div className="bb-card-title">Graphify is not installed</div>
+        <div className="bb-card-title">codebase-memory-mcp is not installed</div>
         <div className="bb-card-desc">
-          Breadboard automatically manages Graphify under the hood, but requires the{' '}
-          <code>graphifyy</code> Python package on your machine.
+          Breadboard automatically manages CBM under the hood, but requires the{' '}
+          <code>codebase-memory-mcp</code> binary on your machine.
         </div>
-        <div className="bb-code">uv tool install graphifyy</div>
+        <div className="bb-code">
+          curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | bash -s -- --skip-config
+        </div>
         {state.error ? <div className="bb-card-desc">{state.error}</div> : null}
         <div>
           <button type="button" className="bb-btn" onClick={() => void handleRefresh()}>
@@ -729,8 +731,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   } else if (state?.status === 'error') {
     centered = (
       <div className="bb-center-card">
-        <div className="bb-card-title">Graphify indexing failed</div>
-        <div className="bb-card-desc">{state.error ?? 'Unknown error while running AST extraction.'}</div>
+        <div className="bb-card-title">CBM indexing failed</div>
+        <div className="bb-card-desc">{state.error ?? 'Unknown error while running code graph indexing.'}</div>
         <div>
           <button type="button" className="bb-btn" onClick={() => void handleRefresh()}>
             Retry
@@ -772,7 +774,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       <div className="bb-center-card">
         <div className="bb-card-title">No code files indexed yet</div>
         <div className="bb-card-desc">
-          Graphify scanned this workspace and found no supported code symbols yet. Add source files and click Refresh.
+          CBM scanned this workspace and found no supported code files yet. Add source files and click Refresh.
         </div>
         <div className="bb-workspace-line">{state.workspacePath}</div>
       </div>
@@ -785,7 +787,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           <span className="bb-card-title">Indexing codebase…</span>
         </div>
         <div className="bb-card-desc">
-          {state?.progress ?? 'Running deterministic directed Graphify AST extraction…'}
+          {state?.progress ?? 'Running CBM code graph indexing…'}
         </div>
         <div className="bb-workspace-line">{cwd}</div>
       </div>
@@ -846,10 +848,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                 </button>
               </div>
             ) : null}
-            {!isIndexing && !rpcError && state?.status === 'missing_graphify' ? (
+            {!isIndexing && !rpcError && state?.status === 'missing_cbm' ? (
               <div className="bb-banner bb-banner-error" role="alert">
                 <div className="bb-banner-text">
-                  <span>{state.error ?? 'Graphify is unavailable; showing the last index.'}</span>
+                  <span>{state.error ?? 'CBM is unavailable; showing the last index.'}</span>
                 </div>
                 <button type="button" className="bb-btn bb-btn-small" onClick={() => void handleRefresh()}>
                   Re-check

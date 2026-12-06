@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import type {
   BreadboardCommunity,
@@ -11,31 +11,37 @@ import type {
   BreadboardSymbolEdge,
   ProjectedGraph,
 } from '../shared/types.js';
+import { detectCommunities } from './louvain.js';
+import { openReadOnlySqlite } from './sqlite.js';
 
-interface RawGraphNode {
-  readonly id: string;
-  readonly label?: string;
-  readonly source_file?: string;
-  readonly source_location?: string;
-  readonly file_type?: string;
-  readonly community?: number | null;
-  readonly community_name?: string;
-  readonly kind?: string;
+export interface CbmNodeRow {
+  readonly id: number;
+  readonly label: string;
+  readonly name: string;
+  readonly qualified_name: string;
+  readonly file_path?: string | null;
+  readonly start_line?: number | null;
+  readonly end_line?: number | null;
+  readonly properties?: string | null;
 }
 
-interface RawGraphLink {
-  readonly source: string;
-  readonly target: string;
-  readonly relation?: string;
-  readonly confidence?: string;
-  readonly weight?: number;
+export interface CbmEdgeRow {
+  readonly id: number;
+  readonly source_id: number;
+  readonly target_id: number;
+  readonly type: string;
+  readonly properties?: string | null;
 }
 
-interface RawGraphJson {
-  readonly directed?: boolean;
-  readonly built_at_commit?: string | null;
-  readonly nodes?: readonly RawGraphNode[];
-  readonly links?: readonly RawGraphLink[];
+export interface CbmRawGraph {
+  readonly nodes: readonly CbmNodeRow[];
+  readonly edges: readonly CbmEdgeRow[];
+  readonly builtAtCommit?: string | null;
+}
+
+export interface ProjectCbmOptions {
+  /** Louvain modularity resolution (default 1.0). */
+  readonly resolution?: number;
 }
 
 export const COMMUNITY_PALETTE = [
@@ -56,25 +62,139 @@ export const COMMUNITY_PALETTE = [
 const UNCLUSTERED_COLOR = '#94A3B8';
 
 /**
- * Declaration-level relations that describe a dependency between symbols.
+ * CBM node labels that represent expandable code declarations.
  *
- * `contains`, `method`, `rationale_for`, and the file import relations are
- * structural rather than call/use dependencies, so they stay out of the
- * symbol-level wire graph.
+ * `Variable` is excluded by default to keep expanded files uncluttered;
+ * structural container labels (`File`, `Module`, `Folder`, `Project`, `Branch`,
+ * `Section`, `Process`, `EnvVar`) stay out of the expanded symbol list.
  */
-export const SYMBOL_DEPENDENCY_RELATIONS: ReadonlySet<string> = new Set([
-  'calls',
-  'uses',
-  'references',
-  'inherits',
-  'indirect_call',
+export const DECLARATION_NODE_LABELS: ReadonlySet<string> = new Set([
+  'Function',
+  'Method',
+  'Class',
+  'Interface',
+  'Type',
+  'Enum',
+  'Struct',
+  'Trait',
+  'Macro',
+  'Constructor',
+  'Record',
+  'Protocol',
 ]);
 
-function normalizeConfidence(value: unknown): BreadboardConfidence {
-  if (typeof value !== 'string') return 'UNKNOWN';
-  const normalized = value.trim().toUpperCase();
-  return normalized === 'EXTRACTED' || normalized === 'INFERRED' ? normalized : 'UNKNOWN';
-}
+/**
+ * CBM edge types that represent symbol-to-symbol code dependencies.
+ *
+ * Structural edges (`DEFINES`, `DEFINES_METHOD`, `CONTAINS_*`, `IMPORTS`),
+ * git history (`FILE_CHANGES_WITH`), doc mentions (`MENTIONS`, `REFERENCES_FILE`),
+ * and heuristic similarity (`SIMILAR_TO`, `SEMANTICALLY_RELATED`) stay out of
+ * symbol wires.
+ */
+export const SYMBOL_DEPENDENCY_RELATIONS: ReadonlySet<string> = new Set([
+  'CALLS',
+  'CALL_REFERENCE',
+  'ASYNC_CALLS',
+  'HTTP_CALLS',
+  'USAGE',
+  'USES',
+  'REFERENCES',
+  'INHERITS',
+  'IMPLEMENTS',
+  'EXTENDS',
+  'OVERRIDES',
+  'INSTANTIATES',
+  'DECORATES',
+]);
+
+/**
+ * CBM edge types aggregated into file-to-file breadboard wires.
+ *
+ * Includes `IMPORTS` (often anchored on `Module`/`File` nodes) plus every
+ * symbol dependency edge between distinct code files.
+ */
+export const FILE_DEPENDENCY_RELATIONS: ReadonlySet<string> = new Set([
+  'IMPORTS',
+  ...SYMBOL_DEPENDENCY_RELATIONS,
+]);
+
+/** Non-code file extensions excluded from the Standard Map graph. */
+const NON_CODE_EXTENSIONS: ReadonlySet<string> = new Set([
+  // Docs & prose
+  '.md',
+  '.mdx',
+  '.markdown',
+  '.mkd',
+  '.rst',
+  '.txt',
+  '.adoc',
+  '.asciidoc',
+  '.org',
+  '.rtf',
+  '.pdf',
+  // Data, configs & lockfiles
+  '.json',
+  '.jsonc',
+  '.json5',
+  '.jsonl',
+  '.ndjson',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.env',
+  '.properties',
+  '.xml',
+  '.plist',
+  '.csv',
+  '.tsv',
+  '.lock',
+  '.sum',
+  '.snap',
+  '.map',
+  '.log',
+  // Binary / media assets
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.bmp',
+  '.tiff',
+  '.mp3',
+  '.mp4',
+  '.wav',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.eot',
+  '.otf',
+]);
+
+const EXTENSIONLESS_CODE_FILES: ReadonlySet<string> = new Set([
+  'makefile',
+  'gnumakefile',
+  'dockerfile',
+  'containerfile',
+  'rakefile',
+  'justfile',
+  'vagrantfile',
+  'procfile',
+  'jenkinsfile',
+  'gemfile',
+  'podfile',
+  'fastfile',
+  'brewfile',
+  'build',
+  'workspace',
+]);
+
+/** Confidence threshold separating solid (`EXTRACTED`) from dashed (`INFERRED`) wires. */
+const EXTRACTED_CONFIDENCE_THRESHOLD = 0.8;
 
 export function normalizePosixPath(raw: string): string {
   return raw
@@ -85,67 +205,78 @@ export function normalizePosixPath(raw: string): string {
 }
 
 /**
- * Graphify emits Python/JS docstrings and `# NOTE:`-style comments as separate
- * `rationale` nodes linked by `rationale_for`.
+ * Whether a normalized workspace-relative file path belongs on the Standard
+ * (code-only) Map graph.
  *
- * They annotate code rather than declare it, so the breadboard projection
- * excludes them: keeping them would add phantom symbol rows, inflate symbol
- * counts and pollute per-symbol degrees. The raw Graphify graph is untouched,
- * so a future semantic recipe can still use them.
+ * Non-code docs, data, config, lockfiles, hidden dotfiles, and extensionless
+ * prose files (`README`, `LICENSE`, ...) are excluded unless CBM parsed real
+ * code declarations inside them.
  */
-function isRationaleAnnotation(node: RawGraphNode): boolean {
-  return node.file_type === 'rationale';
+export function isCodeFilePath(filePath: string): boolean {
+  const normalized = normalizePosixPath(filePath);
+  if (!normalized) return false;
+  const slash = normalized.lastIndexOf('/');
+  const base = (slash >= 0 ? normalized.slice(slash + 1) : normalized).toLowerCase();
+  if (!base) return false;
+
+  // Dotfiles (`.gitignore`, `.env`, `.editorconfig`, ...) are config, not source code.
+  if (base.startsWith('.')) return false;
+
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0) {
+    return EXTENSIONLESS_CODE_FILES.has(base);
+  }
+
+  const ext = base.slice(dot);
+  return !NON_CODE_EXTENSIONS.has(ext);
 }
 
-/**
- * Canonical Graphify id for a file's container node.
- *
- * Graphify anchors every file with one non-declaration node whose id is the
- * repo-relative path without its extension, normalized the same way it
- * normalizes symbol ids (for example `src/client/rpc.ts` -> `src_client_rpc`).
- */
-function graphifyFileNodeId(sourceFile: string): string {
-  const slash = sourceFile.lastIndexOf('/');
-  const dot = sourceFile.lastIndexOf('.');
-  const stem = dot > slash ? sourceFile.slice(0, dot) : sourceFile;
-  return stem
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}_]+/gu, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
-}
-
-/**
- * Whether a node is the file's container/anchor node rather than a declaration.
- *
- * The label check is a fallback for paths whose Graphify normalization differs
- * from the local approximation; a declaration cannot normally be spelled like
- * the file name (including its extension), and file nodes are always L1.
- */
-function isGraphifyFileNode(node: RawGraphNode, sourceFile: string): boolean {
-  if (node.id === graphifyFileNodeId(sourceFile)) return true;
-  const base = sourceFile.slice(sourceFile.lastIndexOf('/') + 1);
-  return node.label === base && node.source_location === 'L1';
-}
-
-/**
- * Whether a Graphify `source_file` is a real file inside the workspace.
- *
- * Graphify emits stub nodes for unresolved imports (`node:fs`, external
- * packages), and a graph can reference files that no longer exist. Neither is a
- * breadboard pin, so the projection drops them instead of inventing rails or
- * root-level rows for them. Config files that really exist (package.json,
- * tsconfig.json) are kept.
- */
-function isWorkspaceFile(workspacePath: string, sourceFile: string): boolean {
-  if (!sourceFile) return false;
-  // Windows drive letters and URL-ish stubs (`node:fs`, `npm:react`) never
-  // resolve to a workspace-relative file.
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(sourceFile)) return false;
-  if (sourceFile.startsWith('../') || sourceFile === '..') return false;
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw || raw === '{}') return {};
   try {
-    const absolute = resolve(workspacePath, sourceFile);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function inferEdgeConfidence(edgeType: string, props: Record<string, unknown>): BreadboardConfidence {
+  const confidence = props.confidence;
+  if (typeof confidence === 'number' && Number.isFinite(confidence)) {
+    return confidence >= EXTRACTED_CONFIDENCE_THRESHOLD ? 'EXTRACTED' : 'INFERRED';
+  }
+  if (typeof confidence === 'string') {
+    const upper = confidence.trim().toUpperCase();
+    if (upper === 'EXTRACTED' || upper === 'INFERRED') return upper;
+  }
+
+  const strategy = typeof props.strategy === 'string' ? props.strategy.toLowerCase() : '';
+  if (
+    edgeType === 'CALL_REFERENCE' ||
+    strategy.includes('heuristic') ||
+    strategy.includes('fuzzy') ||
+    strategy.includes('fallback')
+  ) {
+    return 'INFERRED';
+  }
+
+  return 'EXTRACTED';
+}
+
+/**
+ * Whether a CBM `file_path` resolves to an existing regular file inside the
+ * workspace. Drops external stubs, stale deleted files, directories, and
+ * path-traversal escapes.
+ */
+function isWorkspaceFile(workspacePath: string, filePath: string): boolean {
+  if (!filePath) return false;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(filePath)) return false;
+  if (filePath.startsWith('../') || filePath === '..') return false;
+  try {
+    const absolute = resolve(workspacePath, filePath);
     const inside = relative(workspacePath, absolute);
     if (!inside || inside.startsWith('..') || isAbsolute(inside)) return false;
     return statSync(absolute).isFile();
@@ -154,43 +285,39 @@ function isWorkspaceFile(workspacePath: string, sourceFile: string): boolean {
   }
 }
 
-/**
- * Drop nodes whose `source_file` is not a workspace file, plus every link that
- * touches a dropped node. Graphify's raw index stays untouched; this is a
- * projection-layer guard so a stale or external stub never becomes a pin.
- */
-function filterGraphToWorkspace(raw: RawGraphJson, workspacePath: string): RawGraphJson {
-  const nodes = (Array.isArray(raw.nodes) ? raw.nodes : []).filter(
-    (node): node is RawGraphNode => Boolean(node) && typeof node.id === 'string',
-  );
-  const links = (Array.isArray(raw.links) ? raw.links : []).filter(Boolean);
-
+function filterGraphToWorkspace(raw: CbmRawGraph, workspacePath: string): CbmRawGraph {
   const fileCache = new Map<string, boolean>();
-  const isProjectable = (node: RawGraphNode): boolean => {
-    const sourceFile = normalizePosixPath(node.source_file ?? '');
-    if (!sourceFile) return false;
-    let projectable = fileCache.get(sourceFile);
-    if (projectable === undefined) {
-      projectable = isWorkspaceFile(workspacePath, sourceFile);
-      fileCache.set(sourceFile, projectable);
-    }
-    return projectable;
-  };
+  const keptNodes: CbmNodeRow[] = [];
+  const keptIds = new Set<number>();
 
-  const keptNodes = nodes.filter(isProjectable);
-  const keptIds = new Set(keptNodes.map((node) => node.id));
-  const keptLinks = links.filter(
-    (link) =>
-      typeof link.source === 'string' &&
-      typeof link.target === 'string' &&
-      keptIds.has(link.source) &&
-      keptIds.has(link.target),
+  for (const node of raw.nodes) {
+    if (!node || typeof node.id !== 'number') continue;
+    const filePath = normalizePosixPath(node.file_path ?? '');
+    if (!filePath) continue;
+    let exists = fileCache.get(filePath);
+    if (exists === undefined) {
+      exists = isWorkspaceFile(workspacePath, filePath);
+      fileCache.set(filePath, exists);
+    }
+    if (!exists) continue;
+    keptNodes.push(node);
+    keptIds.add(node.id);
+  }
+
+  const keptEdges = raw.edges.filter(
+    (edge) =>
+      edge &&
+      typeof edge.source_id === 'number' &&
+      typeof edge.target_id === 'number' &&
+      keptIds.has(edge.source_id) &&
+      keptIds.has(edge.target_id),
   );
 
-  if (keptNodes.length === nodes.length && keptLinks.length === links.length) {
-    return raw;
-  }
-  return { ...raw, nodes: keptNodes, links: keptLinks };
+  return {
+    nodes: keptNodes,
+    edges: keptEdges,
+    builtAtCommit: raw.builtAtCommit,
+  };
 }
 
 export function splitPathForBreadboard(filePath: string): {
@@ -224,96 +351,208 @@ export function communityColor(communityId: number | null): string {
   return COMMUNITY_PALETTE[communityId % COMMUNITY_PALETTE.length] ?? UNCLUSTERED_COLOR;
 }
 
-export function loadAndProjectGraph(
-  graphJsonPath: string,
-  builtAtFallback: string,
-  workspacePath: string,
-): ProjectedGraph {
-  const raw = JSON.parse(readFileSync(graphJsonPath, 'utf-8')) as RawGraphJson;
-  return projectGraphJson(filterGraphToWorkspace(raw, workspacePath), builtAtFallback);
+function deriveCommunityLabels(
+  communityFiles: ReadonlyMap<number, readonly string[]>,
+): Map<number, string> {
+  const candidates = new Map<number, string>();
+  const labelCounts = new Map<string, number>();
+
+  for (const [cid, files] of communityFiles.entries()) {
+    const dirCounts = new Map<string, number>();
+    for (const filePath of files) {
+      const slash = filePath.lastIndexOf('/');
+      const dir = slash >= 0 ? filePath.slice(0, slash) : '(root)';
+      dirCounts.set(dir, (dirCounts.get(dir) ?? 0) + 1);
+    }
+    let bestDir: string | null = null;
+    let bestCount = 0;
+    for (const [dir, count] of dirCounts.entries()) {
+      if (count > bestCount || (count === bestCount && bestDir !== null && dir.localeCompare(bestDir) < 0)) {
+        bestDir = dir;
+        bestCount = count;
+      }
+    }
+    if (bestDir && bestCount / files.length >= 0.6) {
+      candidates.set(cid, bestDir);
+      labelCounts.set(bestDir, (labelCounts.get(bestDir) ?? 0) + 1);
+    }
+  }
+
+  const seenLabel = new Map<string, number>();
+  const labels = new Map<number, string>();
+  const sortedIds = [...communityFiles.keys()].sort((a, b) => a - b);
+
+  for (const cid of sortedIds) {
+    const base = candidates.get(cid);
+    if (!base) {
+      labels.set(cid, `Community ${cid}`);
+      continue;
+    }
+    const total = labelCounts.get(base) ?? 0;
+    if (total <= 1) {
+      labels.set(cid, base);
+    } else {
+      const idx = (seenLabel.get(base) ?? 0) + 1;
+      seenLabel.set(base, idx);
+      labels.set(cid, `${base} #${idx}`);
+    }
+  }
+
+  return labels;
 }
 
-export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): ProjectedGraph {
-  const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
-  const links = Array.isArray(raw.links) ? raw.links : [];
+/**
+ * Load a workspace's CBM SQLite database and project it into Breadboard's
+ * canonical `ProjectedGraph`.
+ */
+export async function loadAndProjectCbmGraph(
+  dbPath: string,
+  projectName: string,
+  builtAtFallback: string,
+  workspacePath: string,
+  commitFallback: string | null = null,
+  options: ProjectCbmOptions = {},
+): Promise<ProjectedGraph> {
+  const db = await openReadOnlySqlite(dbPath);
+  try {
+    const allNodes = db.queryAll<CbmNodeRow>(
+      `SELECT id, label, name, qualified_name, file_path, start_line, end_line, properties
+       FROM nodes
+       WHERE project = ?`,
+      projectName,
+    );
 
-  // Map symbol node id -> file path & raw node
-  const nodeFile = new Map<string, string>();
-  const fileSymbols = new Map<string, RawGraphNode[]>();
-  const communityLabels = new Map<number, string>();
-  const communitySymbolCounts = new Map<number, number>();
+    const allEdges = db.queryAll<CbmEdgeRow>(
+      `SELECT id, source_id, target_id, type, properties
+       FROM edges
+       WHERE project = ?`,
+      projectName,
+    );
+
+    let headSha: string | null = null;
+    for (const node of allNodes) {
+      if (node.label === 'Branch') {
+        const props = parseJsonObject(node.properties);
+        if (typeof props.head_sha === 'string' && props.head_sha.trim()) {
+          headSha = props.head_sha.trim();
+          break;
+        }
+      }
+    }
+
+    const filtered = filterGraphToWorkspace(
+      {
+        nodes: allNodes,
+        edges: allEdges,
+        builtAtCommit: headSha ?? commitFallback,
+      },
+      workspacePath,
+    );
+    return projectCbmGraph(filtered, builtAtFallback, options);
+  } finally {
+    db.close();
+  }
+}
+
+export function projectCbmGraph(
+  raw: CbmRawGraph,
+  builtAtFallback: string,
+  options: ProjectCbmOptions = {},
+): ProjectedGraph {
+  const rawNodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+  const rawEdges = Array.isArray(raw.edges) ? raw.edges : [];
+
+  // First pass: discover candidate files and which files contain code declarations.
+  const filesWithDeclarations = new Set<string>();
+  const candidateFiles = new Set<string>();
+  for (const node of rawNodes) {
+    if (!node || typeof node.id !== 'number') continue;
+    const filePath = normalizePosixPath(node.file_path ?? '');
+    if (!filePath) continue;
+    if (DECLARATION_NODE_LABELS.has(node.label)) {
+      filesWithDeclarations.add(filePath);
+      candidateFiles.add(filePath);
+    } else if (node.label === 'File' || node.label === 'Module') {
+      candidateFiles.add(filePath);
+    }
+  }
+
+  // Standard Map graph covers code files only.
+  const codeFiles = new Set<string>();
+  for (const filePath of candidateFiles) {
+    if (isCodeFilePath(filePath) || filesWithDeclarations.has(filePath)) {
+      codeFiles.add(filePath);
+    }
+  }
+
+  // Map every node belonging to a surviving code file (including File, Module,
+  // and Variable) so IMPORTS and cross-file USAGE edges still aggregate onto
+  // file-level wires even though only declaration nodes appear as symbols.
+  const nodeFile = new Map<number, string>();
+  const declarationKeyByNodeId = new Map<number, string>();
+  const fileDeclarations = new Map<string, Array<{ id: string; node: CbmNodeRow }>>();
+  for (const filePath of codeFiles) {
+    fileDeclarations.set(filePath, []);
+  }
+
+  const usedDeclarationIds = new Set<string>();
+  for (const node of rawNodes) {
+    if (!node || typeof node.id !== 'number') continue;
+    const filePath = normalizePosixPath(node.file_path ?? '');
+    if (!filePath || !codeFiles.has(filePath)) continue;
+
+    nodeFile.set(node.id, filePath);
+
+    if (!DECLARATION_NODE_LABELS.has(node.label)) continue;
+    const baseKey = (node.qualified_name || `${filePath}::${node.name || node.id}`).trim();
+    const stableId = usedDeclarationIds.has(baseKey) ? `${baseKey}#${node.id}` : baseKey;
+    usedDeclarationIds.add(stableId);
+    declarationKeyByNodeId.set(node.id, stableId);
+    fileDeclarations.get(filePath)!.push({ id: stableId, node });
+  }
+
+  // Build declaration-to-declaration symbol edges and file-to-file edges.
+  const symbolEdges: BreadboardSymbolEdge[] = [];
   const symbolInDegree = new Map<string, number>();
   const symbolOutDegree = new Map<string, number>();
-  const declarationNodeIds = new Set<string>();
+  const edgeMap = new Map<
+    string,
+    { source: string; target: string; weight: number; relations: Record<string, number> }
+  >();
 
-  for (const node of nodes) {
-    if (!node || typeof node.id !== 'string') continue;
-    // Docstring/rationale annotations are not code symbols; skip them before
-    // they can join fileSymbols, community counts or degree maps.
-    if (isRationaleAnnotation(node)) continue;
-    const src = normalizePosixPath(node.source_file ?? '');
-    if (!src) continue;
-    const isFileNode = isGraphifyFileNode(node, src);
-    nodeFile.set(node.id, src);
-    if (!isFileNode) declarationNodeIds.add(node.id);
-    let list = fileSymbols.get(src);
-    if (!list) {
-      list = [];
-      fileSymbols.set(src, list);
-    }
-    list.push(node);
+  for (let index = 0; index < rawEdges.length; index += 1) {
+    const edge = rawEdges[index]!;
+    if (!edge || typeof edge.source_id !== 'number' || typeof edge.target_id !== 'number') continue;
+    const edgeType = typeof edge.type === 'string' ? edge.type.trim().toUpperCase() : '';
+    if (!edgeType || !FILE_DEPENDENCY_RELATIONS.has(edgeType)) continue;
 
-    if (typeof node.community === 'number' && Number.isFinite(node.community)) {
-      if (!isFileNode) {
-        communitySymbolCounts.set(node.community, (communitySymbolCounts.get(node.community) ?? 0) + 1);
-      }
-      if (typeof node.community_name === 'string' && node.community_name.trim()) {
-        communityLabels.set(node.community, node.community_name.trim());
-      }
-    }
-  }
-
-  // Declaration-to-declaration dependency edges. The raw graph also contains
-  // file containers, `contains`/`method` structure and rationale annotations;
-  // those are not symbol-level wires.
-  const symbolEdges: BreadboardSymbolEdge[] = [];
-  for (let index = 0; index < links.length; index += 1) {
-    const link = links[index]!;
-    if (!link || typeof link.source !== 'string' || typeof link.target !== 'string') continue;
-    if (link.source === link.target) continue;
-    if (!declarationNodeIds.has(link.source) || !declarationNodeIds.has(link.target)) continue;
-    const relation = typeof link.relation === 'string' ? link.relation.trim() : '';
-    if (!SYMBOL_DEPENDENCY_RELATIONS.has(relation)) continue;
-    const weight = typeof link.weight === 'number' && Number.isFinite(link.weight) && link.weight > 0 ? link.weight : 1;
-    symbolEdges.push({
-      id: `${link.source}->${link.target}:${relation}:${index}`,
-      source: link.source,
-      target: link.target,
-      relation,
-      confidence: normalizeConfidence(link.confidence),
-      weight,
-    });
-  }
-  symbolEdges.sort(
-    (a, b) =>
-      a.source.localeCompare(b.source) ||
-      a.target.localeCompare(b.target) ||
-      a.relation.localeCompare(b.relation) ||
-      a.id.localeCompare(b.id),
-  );
-
-  // Directed file-to-file edge aggregation
-  const edgeMap = new Map<string, { source: string; target: string; weight: number; relations: Record<string, number> }>();
-
-  for (const link of links) {
-    if (!link || typeof link.source !== 'string' || typeof link.target !== 'string') continue;
-    const fa = nodeFile.get(link.source);
-    const fb = nodeFile.get(link.target);
+    const fa = nodeFile.get(edge.source_id);
+    const fb = nodeFile.get(edge.target_id);
     if (!fa || !fb) continue;
 
-    symbolOutDegree.set(link.source, (symbolOutDegree.get(link.source) ?? 0) + 1);
-    symbolInDegree.set(link.target, (symbolInDegree.get(link.target) ?? 0) + 1);
+    const relation = edgeType.toLowerCase();
 
+    // Symbol-level dependency edge (only between surviving declaration nodes).
+    if (SYMBOL_DEPENDENCY_RELATIONS.has(edgeType) && edge.source_id !== edge.target_id) {
+      const symA = declarationKeyByNodeId.get(edge.source_id);
+      const symB = declarationKeyByNodeId.get(edge.target_id);
+      if (symA && symB && symA !== symB) {
+        const props = parseJsonObject(edge.properties);
+        const confidence = inferEdgeConfidence(edgeType, props);
+        symbolEdges.push({
+          id: `${symA}->${symB}:${relation}:${edge.id ?? index}`,
+          source: symA,
+          target: symB,
+          relation,
+          confidence,
+          weight: 1,
+        });
+        symbolOutDegree.set(symA, (symbolOutDegree.get(symA) ?? 0) + 1);
+        symbolInDegree.set(symB, (symbolInDegree.get(symB) ?? 0) + 1);
+      }
+    }
+
+    // Directed file-to-file edge aggregation (cross-file only).
     if (fa === fb) continue;
     const key = `${fa}\0${fb}`;
     let agg = edgeMap.get(key);
@@ -321,11 +560,17 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
       agg = { source: fa, target: fb, weight: 0, relations: {} };
       edgeMap.set(key, agg);
     }
-    const w = typeof link.weight === 'number' && Number.isFinite(link.weight) && link.weight > 0 ? link.weight : 1;
-    agg.weight += w;
-    const rel = typeof link.relation === 'string' && link.relation.trim() ? link.relation.trim() : 'related';
-    agg.relations[rel] = (agg.relations[rel] ?? 0) + 1;
+    agg.weight += 1;
+    agg.relations[relation] = (agg.relations[relation] ?? 0) + 1;
   }
+
+  symbolEdges.sort(
+    (a, b) =>
+      a.source.localeCompare(b.source) ||
+      a.target.localeCompare(b.target) ||
+      a.relation.localeCompare(b.relation) ||
+      a.id.localeCompare(b.id),
+  );
 
   const edges: BreadboardEdge[] = [...edgeMap.values()]
     .sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target))
@@ -345,73 +590,65 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
   }
 
   let maxFileDegree = 0;
-  for (const filePath of fileSymbols.keys()) {
+  for (const filePath of codeFiles) {
     const deg = (fileInDegree.get(filePath) ?? 0) + (fileOutDegree.get(filePath) ?? 0);
     if (deg > maxFileDegree) maxFileDegree = deg;
   }
 
-  // Group files into rails -> sections
+  // Deterministic Louvain communities over the file dependency graph.
+  const fileCommunity = detectCommunities(
+    [...codeFiles],
+    edges.map((e) => ({ source: e.source, target: e.target, weight: e.weight })),
+    options.resolution ?? 1.0,
+  );
+
+  const communityFilePaths = new Map<number, string[]>();
+  const communitySymbolCounts = new Map<number, number>();
   const railMap = new Map<string, Map<string, BreadboardPin[]>>();
-  const communityFileCounts = new Map<number, number>();
   let totalSymbols = 0;
   let totalOrphans = 0;
 
-  for (const [filePath, rawSyms] of fileSymbols.entries()) {
+  for (const [filePath, declarations] of fileDeclarations.entries()) {
     const { railId, sectionId, fileName } = splitPathForBreadboard(filePath);
-    const fileNode = rawSyms.find((sym) => isGraphifyFileNode(sym, filePath));
-    const declarations = rawSyms.filter((sym) => !isGraphifyFileNode(sym, filePath));
+    const communityId = fileCommunity.get(filePath) ?? null;
 
-    // Pick dominant community among declarations in this file. An otherwise
-    // empty file falls back to its container node so the pin keeps its color.
-    const commCounts = new Map<number, number>();
-    for (const s of declarations) {
-      if (typeof s.community === 'number' && Number.isFinite(s.community)) {
-        commCounts.set(s.community, (commCounts.get(s.community) ?? 0) + 1);
+    if (communityId !== null) {
+      let members = communityFilePaths.get(communityId);
+      if (!members) {
+        members = [];
+        communityFilePaths.set(communityId, members);
       }
-    }
-    let dominantCommunity: number | null = null;
-    let bestCount = -1;
-    for (const [cid, cnt] of commCounts.entries()) {
-      if (cnt > bestCount || (cnt === bestCount && (dominantCommunity === null || cid < dominantCommunity))) {
-        dominantCommunity = cid;
-        bestCount = cnt;
-      }
-    }
-    if (
-      dominantCommunity === null &&
-      fileNode &&
-      typeof fileNode.community === 'number' &&
-      Number.isFinite(fileNode.community)
-    ) {
-      dominantCommunity = fileNode.community;
-    }
-    if (dominantCommunity !== null) {
-      communityFileCounts.set(dominantCommunity, (communityFileCounts.get(dominantCommunity) ?? 0) + 1);
+      members.push(filePath);
+      communitySymbolCounts.set(
+        communityId,
+        (communitySymbolCounts.get(communityId) ?? 0) + declarations.length,
+      );
     }
 
-    const maxSymbolDegree = declarations.reduce((max, symbol) => {
-      const degree = (symbolInDegree.get(symbol.id) ?? 0) + (symbolOutDegree.get(symbol.id) ?? 0);
+    const maxSymbolDegree = declarations.reduce((max, { id }) => {
+      const degree = (symbolInDegree.get(id) ?? 0) + (symbolOutDegree.get(id) ?? 0);
       return Math.max(max, degree);
     }, 0);
+
     const symbols: BreadboardSymbol[] = declarations
-      .map((s) => {
-        const inDegree = symbolInDegree.get(s.id) ?? 0;
-        const outDegree = symbolOutDegree.get(s.id) ?? 0;
+      .map(({ id, node }) => {
+        const inDegree = symbolInDegree.get(id) ?? 0;
+        const outDegree = symbolOutDegree.get(id) ?? 0;
+        const startLine = typeof node.start_line === 'number' && Number.isInteger(node.start_line) && node.start_line > 0
+          ? node.start_line
+          : null;
         return {
-          id: s.id,
-          label: (s.label ?? s.id).trim(),
-          kind: (s.kind ?? s.file_type ?? 'symbol').trim(),
-          sourceLocation:
-            typeof s.source_location === 'string' && s.source_location.trim()
-              ? s.source_location.trim()
-              : null,
-          community: typeof s.community === 'number' && Number.isFinite(s.community) ? s.community : null,
+          id,
+          label: (node.name || id).trim(),
+          kind: node.label.trim().toLowerCase(),
+          sourceLocation: startLine !== null ? `L${startLine}` : null,
+          community: communityId,
           inDegree,
           outDegree,
           normalizedSize: maxSymbolDegree > 0 ? (inDegree + outDegree) / maxSymbolDegree : 0,
         };
       })
-      .sort((a, b) => compareStableNames(a.label, b.label));
+      .sort((a, b) => compareStableNames(a.label, b.label) || a.id.localeCompare(b.id));
 
     totalSymbols += symbols.length;
 
@@ -427,8 +664,8 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
       fileName,
       railId,
       sectionId,
-      community: dominantCommunity,
-      communityColor: communityColor(dominantCommunity),
+      community: communityId,
+      communityColor: communityColor(communityId),
       symbolCount: symbols.length,
       symbols,
       inDegree: inDeg,
@@ -481,26 +718,25 @@ export function projectGraphJson(raw: RawGraphJson, builtAtFallback: string): Pr
       };
     });
 
-  const allCommunityIds = new Set<number>([
-    ...communityFileCounts.keys(),
-    ...communitySymbolCounts.keys(),
-  ]);
-  const communities: BreadboardCommunity[] = [...allCommunityIds]
+  const communityLabels = deriveCommunityLabels(communityFilePaths);
+  const communities: BreadboardCommunity[] = [...communityFilePaths.keys()]
     .sort((a, b) => a - b)
     .map((id) => ({
       id,
       label: communityLabels.get(id) ?? `Community ${id}`,
       color: communityColor(id),
-      fileCount: communityFileCounts.get(id) ?? 0,
+      fileCount: communityFilePaths.get(id)?.length ?? 0,
       symbolCount: communitySymbolCounts.get(id) ?? 0,
     }));
 
-  const fileCount = fileSymbols.size;
+  const fileCount = codeFiles.size;
+  const builtAtCommit =
+    typeof raw.builtAtCommit === 'string' && raw.builtAtCommit.trim() ? raw.builtAtCommit.trim() : null;
 
   return {
-    directed: raw.directed !== false,
+    directed: true,
     builtAt: builtAtFallback,
-    builtAtCommit: typeof raw.built_at_commit === 'string' && raw.built_at_commit.trim() ? raw.built_at_commit.trim() : null,
+    builtAtCommit,
     rails,
     edges,
     symbolEdges,

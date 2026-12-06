@@ -141,10 +141,9 @@ export function diffSummarySegments(summary: DiffSummary): readonly DiffSummaryS
 /**
  * Symbol-row color for a pin.
  *
- * Git status is tracked at the file level, and Graphify stores only a
- * declaration's start line, so Breadboard cannot attribute a hunk to an
- * individual symbol. Diff-view symbol rows therefore stay neutral; the file pin
- * carries the status. Map symbols keep their community color.
+ * Git status is tracked at the file level (no hunk-to-symbol attribution in Diff
+ * overlays), so Diff-view symbol rows stay neutral and the file pin carries the
+ * status. Map symbols keep their community color.
  */
 export function symbolToneColor(pin: BreadboardPin): string {
   return pin.diffStatus === undefined ? pin.communityColor : DIFF_UNCHANGED_COLOR;

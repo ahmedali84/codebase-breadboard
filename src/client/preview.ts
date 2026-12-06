@@ -27,7 +27,7 @@ export function sessionFileAddress(sessionId: string, path: string): string {
 }
 
 /**
- * Convert Graphify's `source_location` (`L68`) to the 1-based line expected by
+ * Convert Breadboard's `sourceLocation` (`L68`) to the 1-based line expected by
  * DSH's file preview navigation. Unknown or malformed locations return
  * `undefined`, leaving the preview at its existing position.
  */

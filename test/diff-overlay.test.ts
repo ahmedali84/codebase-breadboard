@@ -1,21 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { applyDiffOverlay } from '../src/host/diff-overlay.js';
-import { projectGraphJson } from '../src/host/projection.js';
+import { projectCbmGraph } from '../src/host/projection.js';
 import type { BreadboardPin, ProjectedGraph } from '../src/shared/types.js';
 
 const rawGraph = {
-  directed: true,
-  built_at_commit: 'abc123',
+  builtAtCommit: 'abc123',
   nodes: [
-    { id: 'a1', label: 'alpha', source_file: 'src/a.ts', community: 0 },
-    { id: 'b1', label: 'beta', source_file: 'src/b.ts', community: 0 },
-    { id: 'c1', label: 'gamma', source_file: 'src/c.ts', community: 1 },
+    { id: 1, label: 'Function', name: 'alpha', qualified_name: 'src.a.alpha', file_path: 'src/a.ts', start_line: 1 },
+    { id: 2, label: 'Function', name: 'beta', qualified_name: 'src.b.beta', file_path: 'src/b.ts', start_line: 1 },
+    { id: 3, label: 'Function', name: 'gamma', qualified_name: 'src.c.gamma', file_path: 'src/c.ts', start_line: 1 },
   ],
-  links: [{ source: 'a1', target: 'b1', relation: 'calls' }],
+  edges: [{ id: 1, source_id: 1, target_id: 2, type: 'CALLS', properties: '{"confidence":0.95}' }],
 };
 
 function baseGraph(): ProjectedGraph {
-  return projectGraphJson(rawGraph, '2026-01-01T00:00:00.000Z');
+  return projectCbmGraph(rawGraph, '2026-01-01T00:00:00.000Z');
 }
 
 function allPins(graph: ProjectedGraph): BreadboardPin[] {

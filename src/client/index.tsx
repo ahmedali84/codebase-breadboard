@@ -35,7 +35,7 @@ export function apply(ctx: any): void {
           id: 'breadboard',
           order: 45,
           title: () => 'Breadboard',
-          description: () => 'Vertical codebase dependency map powered by Graphify',
+          description: () => 'Vertical codebase dependency map powered by CBM',
           icon: BreadboardGuideIcon,
         },
       ],

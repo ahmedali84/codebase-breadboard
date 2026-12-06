@@ -29,7 +29,7 @@ describe('sessionFileAddress', () => {
 });
 
 describe('previewLine', () => {
-  test('converts Graphify L-locations to 1-based lines', () => {
+  test('converts L-locations to 1-based lines', () => {
     expect(previewLine('L68')).toBe(68);
     expect(previewLine(' L1 ')).toBe(1);
     expect(previewLine('L12-L15')).toBe(12);

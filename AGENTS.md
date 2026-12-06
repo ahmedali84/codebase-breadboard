@@ -14,7 +14,7 @@ Operating rules for agents working in this repository. Product design, UX contra
 A passing build is not "tested". Before handing work back:
 
 1. Run `bun run verify` (build + artifact assertions). It must pass.
-2. If the change affects the sidebar tab, rails/pins/wires, or Graphify indexing, say so explicitly and list the manual smoke-test steps (rebuild, restart/reload DSH, open the Breadboard tab on a workspace).
+2. If the change affects the sidebar tab, rails/pins/wires, or CBM indexing, say so explicitly and list the manual smoke-test steps (rebuild, restart/reload DSH, open the Breadboard tab on a workspace).
 3. Report anything you could not verify. Do not claim an in-DSH behavior works if you only ran the bundler.
 
 ## Repo facts

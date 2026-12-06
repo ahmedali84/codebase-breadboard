@@ -1,14 +1,18 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export interface WorkspaceStoragePaths {
   readonly workspacePath: string;
   readonly workspaceKey: string;
   readonly rootDir: string;
-  readonly cacheDir: string;
-  readonly graphJsonPath: string;
+  /** Isolated CBM_CACHE_DIR dedicated to this workspace. */
+  readonly cbmCacheDir: string;
+  /** Project name passed via `--name` to `codebase-memory-mcp cli index_repository`. */
+  readonly cbmProjectName: string;
+  /** SQLite database file written by CBM inside `cbmCacheDir`. */
+  readonly cbmDbPath: string;
   readonly metaJsonPath: string;
   readonly uiStateJsonPath: string;
 }
@@ -41,10 +45,11 @@ export function canonicalWorkspacePath(inputPath: string): string {
 }
 
 export function workspaceKeyForPath(workspacePath: string): string {
-  const slug = basename(workspacePath)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'workspace';
+  const slug =
+    basename(workspacePath)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'workspace';
   const hash = createHash('sha256').update(workspacePath).digest('hex').slice(0, 12);
   return `${slug}-${hash}`;
 }
@@ -53,20 +58,55 @@ export function resolveWorkspaceStorage(inputPath: string): WorkspaceStoragePath
   const workspacePath = canonicalWorkspacePath(inputPath);
   const workspaceKey = workspaceKeyForPath(workspacePath);
   const rootDir = join(getPluginDataRoot(), 'workspaces', workspaceKey);
+  const cbmCacheDir = join(rootDir, 'cbm');
+  const cbmProjectName = workspaceKey;
   return {
     workspacePath,
     workspaceKey,
     rootDir,
-    cacheDir: join(rootDir, 'cache'),
-    graphJsonPath: join(rootDir, 'graph.json'),
+    cbmCacheDir,
+    cbmProjectName,
+    cbmDbPath: join(cbmCacheDir, `${cbmProjectName}.db`),
     metaJsonPath: join(rootDir, 'meta.json'),
     uiStateJsonPath: join(rootDir, 'ui-state.json'),
   };
 }
 
+/**
+ * Create a directory tree and strip group/world write bits on newly created
+ * segments. CBM refuses `CBM_CACHE_DIR` when an ancestor directory is
+ * group- or world-writable (which can happen under permissive umasks like 0000).
+ */
+function ensurePrivateDirChain(targetDir: string): void {
+  const missing: string[] = [];
+  let cursor = resolve(targetDir);
+  while (!existsSync(cursor)) {
+    missing.push(cursor);
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  for (const dir of missing) {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // Ignore platforms/filesystems without POSIX chmod support.
+    }
+  }
+  try {
+    const mode = statSync(targetDir).mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      chmodSync(targetDir, 0o700);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export function ensureWorkspaceStorageDirs(paths: WorkspaceStoragePaths): void {
-  mkdirSync(paths.rootDir, { recursive: true });
-  mkdirSync(paths.cacheDir, { recursive: true });
+  ensurePrivateDirChain(paths.rootDir);
+  ensurePrivateDirChain(paths.cbmCacheDir);
 }
 
 export function readWorkspaceMeta(paths: WorkspaceStoragePaths): PersistedWorkspaceMeta | null {
