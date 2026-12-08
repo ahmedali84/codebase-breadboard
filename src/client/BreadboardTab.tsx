@@ -39,6 +39,7 @@ import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/mod
 import {
   applyConnectedSymbolsAction,
   buildSymbolWireSelection,
+  connectedPinSummary,
   connectedSymbolsSummary,
   directOwnerChildSymbolIds,
   directPinChildSymbolIds,
@@ -426,14 +427,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const symbolMenuEntry = symbolMenu ? symbolsById.get(symbolMenu.symbolId) ?? null : null;
   const activeConnectedSummary = React.useMemo(
     () =>
-      connectedSymbolsSummary(
-        graph?.symbolEdges ?? [],
-        activeSymbolId,
-        pinsById,
-        uiState,
-      ),
-    [graph, activeSymbolId, pinsById, uiState],
+      selectionMode === 'symbols'
+        ? connectedSymbolsSummary(graph?.symbolEdges ?? [], activeSymbolId, pinsById, uiState)
+        : connectedPinSummary(graph?.edges ?? [], activeFileId, pinsById, uiState),
+    [selectionMode, graph, activeSymbolId, activeFileId, pinsById, uiState],
   );
+  const pinMenuConnectedSummary = React.useMemo(() => {
+    if (!menu) return null;
+    if (selectionMode === 'files' && menu.pinId === activeFileId) return activeConnectedSummary;
+    return connectedPinSummary(graph?.edges ?? [], menu.pinId, pinsById, uiState);
+  }, [menu, selectionMode, activeFileId, activeConnectedSummary, graph, pinsById, uiState]);
   const symbolMenuConnectedSummary = React.useMemo(() => {
     if (!symbolMenu) return null;
     if (symbolMenu.symbolId === activeSymbolId) return activeConnectedSummary;
@@ -1074,10 +1077,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         onFit={viewport.fit}
       />
 
-      {menu && menuPin ? (
+      {menu && menuPin && pinMenuConnectedSummary ? (
         <PinContextMenu
           pin={menuPin}
           nodeState={nodeStateOf(uiState, menuPin.id)}
+          connectedAction={pinMenuConnectedSummary.action}
           point={{ x: menu.x, y: menu.y }}
           containerSize={rootSize}
           canPreview={previewAvailable && menuPin.diffStatus !== 'deleted'}
@@ -1085,6 +1089,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onExpand={() => handleNodeAction(menuPin.id, 'expand')}
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
           onSelectChildren={() => handleSelectPinChildren(menuPin.id)}
+          onToggleConnected={() => handleToggleConnectedSymbols(pinMenuConnectedSummary)}
           onOpenPreview={() => handleOpenPreview(menuPin)}
           onClose={() => setMenu(null)}
         />

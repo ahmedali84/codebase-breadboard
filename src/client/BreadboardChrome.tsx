@@ -325,23 +325,27 @@ export function ActiveNodeBar({
         >
           {expandTargetState === 'expanded' ? 'Collapse' : 'Expand'}
         </button>
-        {symbol ? (
-          <button
-            type="button"
-            className="bb-btn bb-btn-small"
-            disabled={connectedAction === null}
-            onClick={onToggleConnected}
-            title={
-              connectedAction === 'collapse'
+        <button
+          type="button"
+          className="bb-btn bb-btn-small"
+          disabled={connectedAction === null}
+          onClick={onToggleConnected}
+          title={
+            symbol
+              ? connectedAction === 'collapse'
                 ? 'Collapse connected files and classes'
                 : connectedAction === 'expand'
                   ? 'Reveal and expand all connected files and classes to the lowest level'
                   : 'No connected files or classes to expand'
-            }
-          >
-            {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
-          </button>
-        ) : null}
+              : connectedAction === 'collapse'
+                ? 'Collapse connected files'
+                : connectedAction === 'expand'
+                  ? 'Reveal and expand all connected files one level'
+                  : 'No connected files to expand'
+          }
+        >
+          {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
+        </button>
         <span className="bb-actionrow-gap" />
         <button
           type="button"

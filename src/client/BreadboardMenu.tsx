@@ -12,6 +12,7 @@ import { clampMenuPosition } from './menu.js';
 export interface PinContextMenuProps {
   readonly pin: BreadboardPin;
   readonly nodeState: BreadboardNodeState;
+  readonly connectedAction: ConnectedToggleAction | null;
   /** Pointer position relative to the Breadboard root. */
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
@@ -20,12 +21,13 @@ export interface PinContextMenuProps {
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
   readonly onSelectChildren: () => void;
+  readonly onToggleConnected: () => void;
   readonly onOpenPreview: () => void;
   readonly onClose: () => void;
 }
 
 const MENU_WIDTH = 210;
-const MENU_HEIGHT_ESTIMATE = 220;
+const MENU_HEIGHT_ESTIMATE = 250;
 
 /**
  * Breadboard-specific pin menu.
@@ -37,6 +39,7 @@ const MENU_HEIGHT_ESTIMATE = 220;
 export function PinContextMenu({
   pin,
   nodeState,
+  connectedAction,
   point,
   containerSize,
   canPreview,
@@ -44,6 +47,7 @@ export function PinContextMenu({
   onExpand,
   onCollapse,
   onSelectChildren,
+  onToggleConnected,
   onOpenPreview,
   onClose,
 }: PinContextMenuProps) {
@@ -147,6 +151,16 @@ export function PinContextMenu({
         onClick={run(onSelectChildren)}
       >
         Select children
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        disabled={connectedAction === null}
+        title={connectedAction === null ? 'No connected files to expand' : undefined}
+        onClick={run(onToggleConnected)}
+      >
+        {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
       </button>
       <div className="bb-menu-sep" role="separator" />
       <button

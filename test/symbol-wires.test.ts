@@ -6,12 +6,14 @@ import {
 import {
   applyConnectedSymbolsAction,
   buildSymbolWireSelection,
+  connectedPinSummary,
   connectedSymbolsSummary,
   directOwnerChildSymbolIds,
   directPinChildSymbolIds,
   toggleSymbolSelection,
 } from '../src/client/canvas/symbol-wires.js';
 import type {
+  BreadboardEdge,
   BreadboardGraphUiState,
   BreadboardPin,
   BreadboardSymbol,
@@ -520,5 +522,172 @@ describe('connected symbol expand/collapse toggle', () => {
     // Null / unknown active symbol
     expect(connectedSymbolsSummary(graphEdges, null, graphPins, state).action).toBeNull();
     expect(connectedSymbolsSummary(graphEdges, 'does.not.exist', graphPins, state).action).toBeNull();
+  });
+});
+
+describe('connected file pin expand/collapse toggle', () => {
+  function fileEdge(source: string, target: string): BreadboardEdge {
+    return {
+      id: `${source}->${target}`,
+      source,
+      target,
+      weight: 1,
+      relations: ['imports'],
+    };
+  }
+
+  const mainPin: BreadboardPin = {
+    ...pin('src/ui.py', ['ui.main'], 'src'),
+  };
+  const utilsPin: BreadboardPin = {
+    ...pin('src/utils/functions.py', [], 'src'),
+    sectionId: 'utils',
+    symbolCount: 2,
+    symbols: [
+      { ...symbol('fn.Helper'), label: 'Helper', kind: 'class', memberCount: 1 },
+      { ...symbol('fn.Helper.run'), label: 'run', kind: 'method', parentId: 'fn.Helper', parentLabel: 'Helper' },
+    ],
+  };
+  const remotePin: BreadboardPin = {
+    ...pin('lib/remote.py', ['rem.call'], 'lib'),
+  };
+  const emptyPin: BreadboardPin = {
+    ...pin('docs/empty.py', [], 'docs'),
+  };
+  const unrelatedPin: BreadboardPin = {
+    ...pin('src/unrelated.py', ['unrel.fn'], 'src'),
+  };
+
+  const filePins = new Map<string, BreadboardPin>([
+    ['src/ui.py', mainPin],
+    ['src/utils/functions.py', utilsPin],
+    ['lib/remote.py', remotePin],
+    ['docs/empty.py', emptyPin],
+    ['src/unrelated.py', unrelatedPin],
+  ]);
+
+  const fileEdges: readonly BreadboardEdge[] = [
+    fileEdge('src/ui.py', 'src/utils/functions.py'),
+    fileEdge('lib/remote.py', 'src/ui.py'),
+    fileEdge('src/ui.py', 'src/ui.py'),
+  ];
+
+  test('reveals hidden rails and folded sections, expands connected files one level, then flips to collapse', () => {
+    const initial: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: { 'src/unrelated.py': 'expanded' },
+      hiddenRails: ['lib'],
+      foldedSections: { src: ['utils'] },
+    };
+
+    const before = connectedPinSummary(fileEdges, 'src/ui.py', filePins, initial);
+    expect(before.action).toBe('expand');
+    expect(before.ownerSymbolIds).toEqual([]);
+    expect(before.pins.map((p) => p.id).sort()).toEqual(['lib/remote.py', 'src/utils/functions.py']);
+
+    const expanded = applyConnectedSymbolsAction(initial, before);
+    expect(expanded.hiddenRails).toEqual([]);
+    expect(expanded.foldedSections).toEqual({});
+    // Active pin stays collapsed; connected files expand one level; classes stay collapsed.
+    expect(expanded.nodeStates).toEqual({
+      'src/unrelated.py': 'expanded',
+      'src/utils/functions.py': 'expanded',
+      'lib/remote.py': 'expanded',
+    });
+    expect(expanded.symbolStates).toEqual({});
+
+    const afterExpand = connectedPinSummary(fileEdges, 'src/ui.py', filePins, expanded);
+    expect(afterExpand.action).toBe('collapse');
+
+    const collapsed = applyConnectedSymbolsAction(expanded, afterExpand);
+    expect(collapsed.hiddenRails).toEqual([]);
+    expect(collapsed.foldedSections).toEqual({});
+    expect(collapsed.nodeStates).toEqual({ 'src/unrelated.py': 'expanded' });
+
+    const afterCollapse = connectedPinSummary(fileEdges, 'src/ui.py', filePins, collapsed);
+    expect(afterCollapse.action).toBe('expand');
+  });
+
+  test('stays on expand for mixed file states (partial expanded, hidden rail, folded section)', () => {
+    const partial: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: { 'src/utils/functions.py': 'expanded' },
+    };
+    expect(connectedPinSummary(fileEdges, 'src/ui.py', filePins, partial).action).toBe('expand');
+
+    const hiddenRail: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'src/utils/functions.py': 'expanded',
+        'lib/remote.py': 'expanded',
+      },
+      hiddenRails: ['lib'],
+    };
+    expect(connectedPinSummary(fileEdges, 'src/ui.py', filePins, hiddenRail).action).toBe('expand');
+
+    const foldedSection: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'src/utils/functions.py': 'expanded',
+        'lib/remote.py': 'expanded',
+      },
+      foldedSections: { src: ['utils'] },
+    };
+    expect(connectedPinSummary(fileEdges, 'src/ui.py', filePins, foldedSection).action).toBe(
+      'expand',
+    );
+  });
+
+  test('handles symbol-less connected files cleanly without storing expanded state on them', () => {
+    const mixedEdges: readonly BreadboardEdge[] = [
+      fileEdge('src/ui.py', 'docs/empty.py'),
+      fileEdge('src/ui.py', 'lib/remote.py'),
+    ];
+    const hiddenEmpty: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: { 'lib/remote.py': 'expanded' },
+      hiddenRails: ['docs'],
+    };
+
+    const reveal = connectedPinSummary(mixedEdges, 'src/ui.py', filePins, hiddenEmpty);
+    expect(reveal.action).toBe('expand');
+    const revealed = applyConnectedSymbolsAction(hiddenEmpty, reveal);
+    expect(revealed.hiddenRails).toEqual([]);
+    expect(revealed.nodeStates).toEqual({ 'lib/remote.py': 'expanded' });
+
+    // Once visible, flips to collapse (collapsing only lib/remote.py).
+    const readyToCollapse = connectedPinSummary(mixedEdges, 'src/ui.py', filePins, revealed);
+    expect(readyToCollapse.action).toBe('collapse');
+
+    // Connected ONLY to a symbol-less file in a hidden rail: reveals it, then disables.
+    const onlyEmptyEdges: readonly BreadboardEdge[] = [fileEdge('src/ui.py', 'docs/empty.py')];
+    const onlyEmptyInitial: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      hiddenRails: ['docs'],
+    };
+    const revealOnlyEmpty = connectedPinSummary(
+      onlyEmptyEdges,
+      'src/ui.py',
+      filePins,
+      onlyEmptyInitial,
+    );
+    expect(revealOnlyEmpty.action).toBe('expand');
+    const afterRevealOnlyEmpty = applyConnectedSymbolsAction(onlyEmptyInitial, revealOnlyEmpty);
+    expect(afterRevealOnlyEmpty.hiddenRails).toEqual([]);
+    expect(afterRevealOnlyEmpty.nodeStates).toEqual({});
+    expect(
+      connectedPinSummary(onlyEmptyEdges, 'src/ui.py', filePins, afterRevealOnlyEmpty).action,
+    ).toBeNull();
+  });
+
+  test('returns null action for orphans, self-loops only, or null/unknown pins', () => {
+    const state = emptyGraphUiState();
+    expect(connectedPinSummary(fileEdges, 'src/unrelated.py', filePins, state).action).toBeNull();
+    expect(
+      connectedPinSummary([fileEdge('src/ui.py', 'src/ui.py')], 'src/ui.py', filePins, state)
+        .action,
+    ).toBeNull();
+    expect(connectedPinSummary(fileEdges, null, filePins, state).action).toBeNull();
+    expect(connectedPinSummary(fileEdges, 'missing.py', filePins, state).action).toBeNull();
   });
 });

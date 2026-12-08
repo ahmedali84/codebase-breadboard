@@ -1,4 +1,5 @@
 import type {
+  BreadboardEdge,
   BreadboardGraphUiState,
   BreadboardPin,
   BreadboardSymbol,
@@ -258,6 +259,8 @@ export interface ConnectedSymbolTargetPin {
   readonly id: string;
   readonly railId: string;
   readonly sectionId: string;
+  /** False for symbol-less files whose hidden rail/section can still be revealed. */
+  readonly expandable: boolean;
 }
 
 export interface ConnectedSymbolsSummary {
@@ -335,7 +338,7 @@ export function connectedSymbolsSummary(
   const pins: ConnectedSymbolTargetPin[] = [];
   let allExpanded = true;
   for (const pin of remotePins.values()) {
-    pins.push({ id: pin.id, railId: pin.railId, sectionId: pin.sectionId });
+    pins.push({ id: pin.id, railId: pin.railId, sectionId: pin.sectionId, expandable: true });
     if (!isPinVisible(state, pin) || nodeStateOf(state, pin.id) !== 'expanded') {
       allExpanded = false;
     }
@@ -360,13 +363,73 @@ export function connectedSymbolsSummary(
 }
 
 /**
- * Expand or collapse all connected targets of the active symbol in one atomic
+ * Connected reveal/collapse target set for one active file pin.
+ *
+ * Traces file-level edges incident to `activePinId` (excluding self-loops) and
+ * collects the remote file pins so hidden rails and folded subfolder sections
+ * can be revealed and connected files with symbols can be expanded one level
+ * (leaving nested owner classes collapsed).
+ *
+ * Returns `collapse` only when every connected remote pin is visible and every
+ * expandable connected pin is already expanded; mixed or collapsed states
+ * return `expand`, and pins with nothing to reveal or expand return `null`.
+ */
+export function connectedPinSummary(
+  edges: readonly BreadboardEdge[],
+  activePinId: string | null,
+  pinsById: ReadonlyMap<string, BreadboardPin>,
+  state: BreadboardGraphUiState,
+): ConnectedSymbolsSummary {
+  if (activePinId === null || !pinsById.has(activePinId)) {
+    return { pins: [], ownerSymbolIds: [], action: null };
+  }
+
+  const remotePins = new Map<string, BreadboardPin>();
+  for (const edge of edges) {
+    let remoteId: string | null = null;
+    if (edge.source === activePinId && edge.target !== activePinId) {
+      remoteId = edge.target;
+    } else if (edge.target === activePinId && edge.source !== activePinId) {
+      remoteId = edge.source;
+    }
+    if (!remoteId) continue;
+    const remotePin = pinsById.get(remoteId);
+    if (remotePin) remotePins.set(remotePin.id, remotePin);
+  }
+
+  const pins: ConnectedSymbolTargetPin[] = [];
+  let needsExpand = false;
+  let hasExpandable = false;
+  for (const pin of remotePins.values()) {
+    const expandable = pin.symbols.length > 0;
+    pins.push({ id: pin.id, railId: pin.railId, sectionId: pin.sectionId, expandable });
+    if (expandable) hasExpandable = true;
+    if (!isPinVisible(state, pin) || (expandable && nodeStateOf(state, pin.id) !== 'expanded')) {
+      needsExpand = true;
+    }
+  }
+
+  if (pins.length === 0) {
+    return { pins, ownerSymbolIds: [], action: null };
+  }
+  if (needsExpand) {
+    return { pins, ownerSymbolIds: [], action: 'expand' };
+  }
+  return {
+    pins,
+    ownerSymbolIds: [],
+    action: hasExpandable ? 'collapse' : null,
+  };
+}
+
+/**
+ * Expand or collapse all connected targets of the active node in one atomic
  * persisted state transition.
  *
  * Expanding unhides hidden rails, unfolds folded subfolder sections, expands
- * connected remote file pins, and expands connected owner symbols. Collapsing
- * closes those connected remote file pins and connected owner symbols without
- * re-hiding rails or re-folding sections.
+ * connected remote file pins (when they have symbols), and expands connected
+ * owner symbols. Collapsing closes those connected remote file pins and
+ * connected owner symbols without re-hiding rails or re-folding sections.
  */
 export function applyConnectedSymbolsAction(
   state: BreadboardGraphUiState,
@@ -380,7 +443,7 @@ export function applyConnectedSymbolsAction(
     for (const pin of summary.pins) {
       next = setRailHidden(next, pin.railId, false);
       next = setSectionFolded(next, pin.railId, pin.sectionId, false);
-      next = withNodeState(next, pin.id, 'expanded');
+      if (pin.expandable) next = withNodeState(next, pin.id, 'expanded');
     }
     for (const ownerId of summary.ownerSymbolIds) {
       next = withSymbolState(next, ownerId, 'expanded');
@@ -389,7 +452,7 @@ export function applyConnectedSymbolsAction(
   }
 
   for (const pin of summary.pins) {
-    next = withNodeState(next, pin.id, 'collapsed');
+    if (pin.expandable) next = withNodeState(next, pin.id, 'collapsed');
   }
   for (const ownerId of summary.ownerSymbolIds) {
     next = withSymbolState(next, ownerId, 'collapsed');
