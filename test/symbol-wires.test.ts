@@ -235,6 +235,108 @@ describe('symbol wire selection', () => {
         count: 1,
       }),
     ]);
+    expect(memberResult.connectedSymbolIds).toEqual(
+      new Set(['ops.OpA', 'ops.OpA.exec', 'ops.OpA.helper', 'ops.OpB', 'func.get_props']),
+    );
+  });
+
+  test('keeps visible parent symbols unmuted for connected, selected, and deeply nested members', () => {
+    const opsPin: BreadboardPin = {
+      ...pin('ops.py', [], '(root)'),
+      symbolCount: 7,
+      symbols: [
+        { ...symbol('ops.OpenOutputDir'), label: 'OpenOutputDir', kind: 'class', memberCount: 2 },
+        {
+          ...symbol('ops.OpenOutputDir.execute'),
+          label: 'execute',
+          kind: 'method',
+          parentId: 'ops.OpenOutputDir',
+          parentLabel: 'OpenOutputDir',
+        },
+        {
+          ...symbol('ops.OpenOutputDir.poll'),
+          label: 'poll',
+          kind: 'method',
+          parentId: 'ops.OpenOutputDir',
+          parentLabel: 'OpenOutputDir',
+        },
+        { ...symbol('ops.Outer'), label: 'Outer', kind: 'class', memberCount: 1 },
+        {
+          ...symbol('ops.Outer.Inner'),
+          label: 'Inner',
+          kind: 'class',
+          memberCount: 1,
+          parentId: 'ops.Outer',
+          parentLabel: 'Outer',
+        },
+        {
+          ...symbol('ops.Outer.Inner.run'),
+          label: 'run',
+          kind: 'method',
+          parentId: 'ops.Outer.Inner',
+          parentLabel: 'Outer.Inner',
+        },
+        { ...symbol('ops.Unrelated'), label: 'Unrelated', kind: 'class' },
+      ],
+    };
+    const funcPin: BreadboardPin = {
+      ...pin('functions.py', ['fn.get_props'], '(root)'),
+    };
+    const testPins = new Map<string, BreadboardPin>([
+      ['ops.py', opsPin],
+      ['functions.py', funcPin],
+    ]);
+    const visible = new Set([
+      'fn.get_props',
+      'ops.OpenOutputDir',
+      'ops.OpenOutputDir.execute',
+      'ops.OpenOutputDir.poll',
+      'ops.Outer',
+      'ops.Outer.Inner',
+      'ops.Outer.Inner.run',
+      'ops.Unrelated',
+    ]);
+
+    // Connected member: selecting get_props unmutes OpenOutputDir alongside execute, leaving poll muted.
+    const connectedResult = buildSymbolWireSelection(
+      [edge('ops.OpenOutputDir.execute', 'fn.get_props')],
+      ['fn.get_props'],
+      'fn.get_props',
+      testPins,
+      visible,
+      emptyGraphUiState(),
+    );
+    expect(connectedResult.connectedPinIds).toEqual(new Set(['functions.py', 'ops.py']));
+    expect(connectedResult.connectedSymbolIds).toEqual(
+      new Set(['fn.get_props', 'ops.OpenOutputDir', 'ops.OpenOutputDir.execute']),
+    );
+
+    // Selected member with no edges: parent owner still stays unmuted, sibling stays muted.
+    const selectedMemberResult = buildSymbolWireSelection(
+      [],
+      ['ops.OpenOutputDir.execute'],
+      'ops.OpenOutputDir.execute',
+      testPins,
+      visible,
+      emptyGraphUiState(),
+    );
+    expect(selectedMemberResult.connectedPinIds).toEqual(new Set(['ops.py']));
+    expect(selectedMemberResult.connectedSymbolIds).toEqual(
+      new Set(['ops.OpenOutputDir', 'ops.OpenOutputDir.execute']),
+    );
+
+    // Deeper ancestor chain: all visible ancestors of a connected nested member stay unmuted.
+    const nestedResult = buildSymbolWireSelection(
+      [edge('ops.Outer.Inner.run', 'fn.get_props')],
+      ['fn.get_props'],
+      'fn.get_props',
+      testPins,
+      visible,
+      emptyGraphUiState(),
+    );
+    expect(nestedResult.connectedSymbolIds).toEqual(
+      new Set(['fn.get_props', 'ops.Outer', 'ops.Outer.Inner', 'ops.Outer.Inner.run']),
+    );
   });
 });
 

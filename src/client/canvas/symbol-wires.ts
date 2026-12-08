@@ -25,7 +25,7 @@ export interface SymbolWireSelection {
   readonly hiddenCount: number;
   /** File pins containing selected symbols or any direct symbol edge endpoint. */
   readonly connectedPinIds: ReadonlySet<string>;
-  /** Visible symbol rows that are selected or serve as wire endpoints. */
+  /** Visible symbol rows that are selected, serve as wire endpoints, or are ancestors of one. */
   readonly connectedSymbolIds: ReadonlySet<string>;
 }
 
@@ -126,6 +126,17 @@ export function buildSymbolWireSelection(
   }
 
   const symbolPins = buildSymbolPins(pinsById);
+  const addVisibleAncestors = (symbolId: string) => {
+    let parentId = symbolPins.get(symbolId)?.symbol.parentId;
+    const seen = new Set<string>([symbolId]);
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      if (visibleSymbolIds.has(parentId)) {
+        connectedSymbolIds.add(parentId);
+      }
+      parentId = symbolPins.get(parentId)?.symbol.parentId;
+    }
+  };
   const selectedScopeByRawId = new Map<string, string>();
   for (const id of selection) {
     const entry = symbolPins.get(id);
@@ -133,6 +144,7 @@ export function buildSymbolWireSelection(
     selectedScopeByRawId.set(id, id);
     connectedPinIds.add(entry.pin.id);
     connectedSymbolIds.add(id);
+    addVisibleAncestors(id);
   }
   for (const [rawId, { symbol }] of symbolPins.entries()) {
     if (symbol.parentId && selected.has(symbol.parentId) && !selected.has(rawId)) {
@@ -205,8 +217,14 @@ export function buildSymbolWireSelection(
 
     connectedPinIds.add(fromInfo.pin.id);
     connectedPinIds.add(toInfo.pin.id);
-    if (fromInfo.visibleSymbolId) connectedSymbolIds.add(fromInfo.visibleSymbolId);
-    if (toInfo.visibleSymbolId) connectedSymbolIds.add(toInfo.visibleSymbolId);
+    if (fromInfo.visibleSymbolId) {
+      connectedSymbolIds.add(fromInfo.visibleSymbolId);
+      addVisibleAncestors(fromInfo.visibleSymbolId);
+    }
+    if (toInfo.visibleSymbolId) {
+      connectedSymbolIds.add(toInfo.visibleSymbolId);
+      addVisibleAncestors(toInfo.visibleSymbolId);
+    }
 
     if (fromInfo.anchor === toInfo.anchor) continue;
 
