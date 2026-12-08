@@ -1,9 +1,10 @@
 import React from 'react';
-import type { BreadboardSymbol } from '../../shared/types.js';
+import { symbolDisplayName, type BreadboardSymbol } from '../../shared/types.js';
 import { markerSize } from './model.js';
 
 export interface SymbolListProps {
   readonly symbols: readonly BreadboardSymbol[];
+  readonly expandedIds: ReadonlySet<string>;
   readonly hiddenSymbolCount: number;
   readonly color: string;
   /** Render as an indented list under an expanded pin. */
@@ -13,14 +14,22 @@ export interface SymbolListProps {
   readonly connectedIds: ReadonlySet<string>;
   readonly muteInactive: boolean;
   readonly onPress: (id: string, additive: boolean) => void;
+  readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly register: (id: string, element: HTMLButtonElement | null) => void;
 }
 
-function symbolTitle(symbol: BreadboardSymbol): string {
-  const parts = [symbol.label, symbol.kind];
+function symbolTitle(symbol: BreadboardSymbol, expanded: boolean): string {
+  const parts = [symbolDisplayName(symbol), symbol.kind];
   if (symbol.sourceLocation) parts.push(symbol.sourceLocation);
-  parts.push(`${symbol.outDegree} out / ${symbol.inDegree} in`);
+  const memberCount = symbol.memberCount ?? 0;
+  const degreeText = `${symbol.outDegree} out / ${symbol.inDegree} in`;
+  if (memberCount > 0) {
+    parts.push(`${memberCount} ${memberCount === 1 ? 'member' : 'members'} · ${degreeText}`);
+    parts.push(expanded ? 'double-click to collapse' : 'double-click to expand');
+  } else {
+    parts.push(degreeText);
+  }
   parts.push('click to select · Ctrl+Click to add');
   return parts.join('\n');
 }
@@ -30,9 +39,12 @@ function symbolTitle(symbol: BreadboardSymbol): string {
  *
  * The marker sits in the same right-aligned slot as the file pin; selecting a
  * row switches the wire graph to symbol-level edges. The row is the wire anchor.
+ * Owner symbols (e.g. classes with methods) collapse by default and double-click
+ * to reveal their member rows indented beneath them, matching file pins.
  */
 export function SymbolList({
   symbols,
+  expandedIds,
   hiddenSymbolCount,
   color,
   inline = false,
@@ -41,6 +53,7 @@ export function SymbolList({
   connectedIds,
   muteInactive,
   onPress,
+  onToggle,
   onContextMenu,
   register,
 }: SymbolListProps) {
@@ -56,8 +69,12 @@ export function SymbolList({
         const selected = selectedIds.has(symbol.id);
         const size = markerSize(symbol.normalizedSize);
         const muted = muteInactive && !selected && !connectedIds.has(symbol.id);
+        const isMember = Boolean(symbol.parentId);
+        const isExpandable = !isMember && (symbol.memberCount ?? 0) > 0;
+        const isExpanded = isExpandable && expandedIds.has(symbol.id);
         const className = [
           'bb-symbol',
+          isMember ? 'bb-symbol-member' : '',
           selected ? 'bb-symbol-selected' : '',
           muted ? 'bb-symbol-muted' : '',
         ]
@@ -70,15 +87,25 @@ export function SymbolList({
             className={className}
             key={symbol.id}
             data-bb-symbol={symbol.id}
+            data-bb-symbol-parent={symbol.parentId ?? undefined}
+            data-bb-node-state={isExpandable ? (isExpanded ? 'expanded' : 'collapsed') : undefined}
             data-bb-active={symbol.id === activeId ? 'true' : undefined}
             aria-pressed={selected}
-            title={symbolTitle(symbol)}
+            aria-expanded={isExpandable ? isExpanded : undefined}
+            title={symbolTitle(symbol, isExpanded)}
             ref={(element) => {
               register(symbol.id, element);
             }}
             onClick={(event) => {
               onPress(symbol.id, event.ctrlKey || event.metaKey);
             }}
+            onDoubleClick={
+              isExpandable
+                ? () => {
+                    onToggle(symbol.id);
+                  }
+                : undefined
+            }
             onContextMenu={(event) => {
               onContextMenu(symbol.id, event);
             }}

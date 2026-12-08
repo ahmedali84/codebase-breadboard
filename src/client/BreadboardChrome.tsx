@@ -1,11 +1,12 @@
 import React from 'react';
-import type {
-  BreadboardNodeState,
-  BreadboardPin,
-  BreadboardSymbol,
-  GraphKind,
-  WorkspaceGraphResponse,
-  WorkspaceIndexStatus,
+import {
+  symbolDisplayName,
+  type BreadboardNodeState,
+  type BreadboardPin,
+  type BreadboardSymbol,
+  type GraphKind,
+  type WorkspaceGraphResponse,
+  type WorkspaceIndexStatus,
 } from '../shared/types.js';
 import { BreadboardGlyph } from './BreadboardGlyph.js';
 import { diffStatusLabel, pinTone } from './canvas/diff.js';
@@ -113,6 +114,7 @@ export interface ActiveNodeBarProps {
   readonly symbol: BreadboardSymbol | null;
   readonly communityLabel: string;
   readonly nodeState: BreadboardNodeState;
+  readonly symbolState: BreadboardNodeState;
   readonly selectionCount: number;
   readonly wireCount: number;
   readonly hiddenWireCount: number;
@@ -163,6 +165,7 @@ export function ActiveNodeBar({
   symbol,
   communityLabel,
   nodeState,
+  symbolState,
   selectionCount,
   wireCount,
   hiddenWireCount,
@@ -172,7 +175,28 @@ export function ActiveNodeBar({
   onOpenPreview,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
-  const availability = nodeActionAvailability(pin.symbols.length, nodeState);
+  const memberCount = symbol?.memberCount ?? 0;
+  const isOwnerSymbol = symbol !== null && memberCount > 0;
+  const isMemberSymbol = symbol !== null && Boolean(symbol.parentId);
+  const expandTargetState: BreadboardNodeState = isOwnerSymbol
+    ? symbolState
+    : isMemberSymbol
+      ? 'expanded'
+      : nodeState;
+  const availability = isOwnerSymbol
+    ? nodeActionAvailability(memberCount, symbolState)
+    : isMemberSymbol
+      ? nodeActionAvailability(1, 'expanded')
+      : nodeActionAvailability(pin.symbols.length, nodeState);
+  const expandTitle = isOwnerSymbol
+    ? symbolState === 'expanded'
+      ? 'Collapse members inline'
+      : 'Expand members inline'
+    : isMemberSymbol
+      ? 'Collapse parent symbol'
+      : nodeState === 'expanded'
+        ? 'Collapse symbols inline'
+        : 'Expand symbols inline';
 
   React.useEffect(() => {
     if (copyState === 'idle') return;
@@ -203,9 +227,9 @@ export function ActiveNodeBar({
         />
         <span
           className="bb-active-name"
-          title={symbol ? `${symbol.label} in ${pin.filePath}` : pin.filePath}
+          title={symbol ? `${symbolDisplayName(symbol)} in ${pin.filePath}` : pin.filePath}
         >
-          {symbol ? symbol.label : pin.fileName}
+          {symbol ? symbolDisplayName(symbol) : pin.fileName}
         </span>
         {symbol ? <span className="bb-badge">{symbol.kind}</span> : null}
         {selectionCount > 1 ? <span className="bb-badge">{selectionCount} selected</span> : null}
@@ -254,8 +278,16 @@ export function ActiveNodeBar({
             {communityLabel}
           </span>
         ) : null}
-        <span>{pin.symbolCount} symbols</span>
-        {nodeState === 'expanded' ? <span className="bb-badge">Expanded</span> : null}
+        {isOwnerSymbol ? (
+          <span>
+            {memberCount} {memberCount === 1 ? 'member' : 'members'}
+          </span>
+        ) : !symbol ? (
+          <span>{pin.symbolCount} symbols</span>
+        ) : null}
+        {(!symbol && nodeState === 'expanded') || (isOwnerSymbol && symbolState === 'expanded') ? (
+          <span className="bb-badge">Expanded</span>
+        ) : null}
         <span className="bb-degree bb-degree-out" title="Outgoing wires are cyan">
           {degreeSource.outDegree} out
         </span>
@@ -284,9 +316,9 @@ export function ActiveNodeBar({
           className="bb-btn bb-btn-small"
           disabled={!availability.expand && !availability.collapse}
           onClick={onToggleExpand}
-          title={nodeState === 'expanded' ? 'Collapse symbols inline' : 'Expand symbols inline'}
+          title={expandTitle}
         >
-          {nodeState === 'expanded' ? 'Collapse' : 'Expand'}
+          {expandTargetState === 'expanded' ? 'Collapse' : 'Expand'}
         </button>
         <span className="bb-actionrow-gap" />
         <button

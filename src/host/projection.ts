@@ -401,6 +401,225 @@ function deriveCommunityLabels(
   return labels;
 }
 
+function compareSymbols(a: BreadboardSymbol, b: BreadboardSymbol): number {
+  return compareStableNames(a.label, b.label) || a.id.localeCompare(b.id);
+}
+
+/**
+ * Project one file's declarations into Breadboard's 2-level symbol list
+ * (`top-level symbol -> direct member`).
+ *
+ * `DEFINES_METHOD` attaches methods beneath their owning type in the same file.
+ * Deeper nested types (e.g. `Outer.Inner`) stay at level 1 with a flattened
+ * container label — matching how subdirectories flatten into `/a/b` sections —
+ * with their own methods indented underneath.
+ *
+ * Owner symbols aggregate external edges across themselves and their members
+ * (dropping intra-owner calls, just as files drop intra-file edges). Marker
+ * sizes normalize separately within level-1 symbols and level-2 members so
+ * aggregated class totals do not squash individual method markers.
+ */
+function buildFileSymbols(
+  declarations: ReadonlyArray<{ readonly id: string; readonly node: CbmNodeRow }>,
+  methodOwnerBySymbolId: ReadonlyMap<string, string>,
+  symbolInDegree: ReadonlyMap<string, number>,
+  symbolOutDegree: ReadonlyMap<string, number>,
+  symbolIncoming: ReadonlyMap<string, readonly string[]>,
+  symbolOutgoing: ReadonlyMap<string, readonly string[]>,
+  communityId: number | null,
+): BreadboardSymbol[] {
+  if (declarations.length === 0) return [];
+
+  const declById = new Map<string, { readonly id: string; readonly node: CbmNodeRow }>();
+  for (const entry of declarations) declById.set(entry.id, entry);
+
+  // Only declarations that do not themselves own members become level-2 children.
+  // This enforces a single extra level and makes ownership cycles impossible.
+  const ownersWithMembers = new Set<string>();
+  for (const { id } of declarations) {
+    const ownerId = methodOwnerBySymbolId.get(id);
+    if (ownerId && ownerId !== id && declById.has(ownerId)) {
+      ownersWithMembers.add(ownerId);
+    }
+  }
+
+  const memberOwner = new Map<string, string>();
+  const memberIdsByOwner = new Map<string, string[]>();
+  const topLevelDecls: Array<{ readonly id: string; readonly node: CbmNodeRow }> = [];
+  for (const entry of declarations) {
+    const ownerId = methodOwnerBySymbolId.get(entry.id);
+    if (
+      ownerId &&
+      ownerId !== entry.id &&
+      declById.has(ownerId) &&
+      !ownersWithMembers.has(entry.id)
+    ) {
+      memberOwner.set(entry.id, ownerId);
+      let list = memberIdsByOwner.get(ownerId);
+      if (!list) {
+        list = [];
+        memberIdsByOwner.set(ownerId, list);
+      }
+      list.push(entry.id);
+    } else {
+      topLevelDecls.push(entry);
+    }
+  }
+
+  // Index unambiguous qualified names among top-level declarations so nested
+  // classes (e.g. `mod.Outer.Inner`) inherit a flattened `Outer.Inner` label.
+  const topLevelByQName = new Map<string, { readonly id: string; readonly node: CbmNodeRow } | null>();
+  for (const entry of topLevelDecls) {
+    const qname = (entry.node.qualified_name ?? '').trim();
+    if (!qname) continue;
+    topLevelByQName.set(qname, topLevelByQName.has(qname) ? null : entry);
+  }
+
+  const topLevelLabelById = new Map<string, string>();
+  for (const entry of topLevelDecls) {
+    const baseName = (entry.node.name || entry.id).trim();
+    const qname = (entry.node.qualified_name ?? '').trim();
+    const ancestors: string[] = [];
+    const visited = new Set<string>([entry.id]);
+
+    let cursor = qname;
+    while (cursor) {
+      const dot = cursor.lastIndexOf('.');
+      if (dot <= 0) break;
+      cursor = cursor.slice(0, dot);
+      const ancestor = topLevelByQName.get(cursor);
+      if (!ancestor || visited.has(ancestor.id)) continue;
+      visited.add(ancestor.id);
+      const ancestorName = (ancestor.node.name || ancestor.id).trim();
+      if (ancestorName) ancestors.unshift(ancestorName);
+    }
+
+    const prefix = ancestors.join('.');
+    const label =
+      prefix && !baseName.startsWith(`${prefix}.`) ? `${prefix}.${baseName}` : baseName;
+    topLevelLabelById.set(entry.id, label);
+  }
+
+  // Compute external degrees for top-level symbols (owners aggregate their
+  // members' external edges and drop intra-owner calls).
+  const topLevelDegrees = new Map<string, { readonly inDegree: number; readonly outDegree: number }>();
+  let maxTopLevelDegree = 0;
+  for (const entry of topLevelDecls) {
+    const memberIds = memberIdsByOwner.get(entry.id);
+    let inDegree: number;
+    let outDegree: number;
+    if (memberIds && memberIds.length > 0) {
+      const scope = new Set<string>([entry.id, ...memberIds]);
+      inDegree = 0;
+      outDegree = 0;
+      for (const scopedId of scope) {
+        const incoming = symbolIncoming.get(scopedId);
+        if (incoming) {
+          for (const source of incoming) {
+            if (!scope.has(source)) inDegree += 1;
+          }
+        }
+        const outgoing = symbolOutgoing.get(scopedId);
+        if (outgoing) {
+          for (const target of outgoing) {
+            if (!scope.has(target)) outDegree += 1;
+          }
+        }
+      }
+    } else {
+      inDegree = symbolInDegree.get(entry.id) ?? 0;
+      outDegree = symbolOutDegree.get(entry.id) ?? 0;
+    }
+    topLevelDegrees.set(entry.id, { inDegree, outDegree });
+    maxTopLevelDegree = Math.max(maxTopLevelDegree, inDegree + outDegree);
+  }
+
+  let maxMemberDegree = 0;
+  for (const memberId of memberOwner.keys()) {
+    const degree = (symbolInDegree.get(memberId) ?? 0) + (symbolOutDegree.get(memberId) ?? 0);
+    maxMemberDegree = Math.max(maxMemberDegree, degree);
+  }
+
+  const toSymbol = (
+    entry: { readonly id: string; readonly node: CbmNodeRow },
+    label: string,
+    inDegree: number,
+    outDegree: number,
+    maxTierDegree: number,
+    options: { readonly memberCount?: number; readonly parentId?: string; readonly parentLabel?: string } = {},
+  ): BreadboardSymbol => {
+    const startLine =
+      typeof entry.node.start_line === 'number' &&
+      Number.isInteger(entry.node.start_line) &&
+      entry.node.start_line > 0
+        ? entry.node.start_line
+        : null;
+    const base: BreadboardSymbol = {
+      id: entry.id,
+      label,
+      kind: entry.node.label.trim().toLowerCase(),
+      sourceLocation: startLine !== null ? `L${startLine}` : null,
+      community: communityId,
+      inDegree,
+      outDegree,
+      normalizedSize: maxTierDegree > 0 ? (inDegree + outDegree) / maxTierDegree : 0,
+    };
+    if (options.memberCount && options.memberCount > 0) {
+      return { ...base, memberCount: options.memberCount };
+    }
+    if (options.parentId && options.parentLabel) {
+      return { ...base, parentId: options.parentId, parentLabel: options.parentLabel };
+    }
+    return base;
+  };
+
+  const membersByOwner = new Map<string, BreadboardSymbol[]>();
+  for (const [memberId, ownerId] of memberOwner.entries()) {
+    const entry = declById.get(memberId);
+    const parentLabel = topLevelLabelById.get(ownerId);
+    if (!entry || !parentLabel) continue;
+    const label = (entry.node.name || entry.id).trim();
+    const inDegree = symbolInDegree.get(entry.id) ?? 0;
+    const outDegree = symbolOutDegree.get(entry.id) ?? 0;
+    const member = toSymbol(entry, label, inDegree, outDegree, maxMemberDegree, {
+      parentId: ownerId,
+      parentLabel,
+    });
+    let list = membersByOwner.get(ownerId);
+    if (!list) {
+      list = [];
+      membersByOwner.set(ownerId, list);
+    }
+    list.push(member);
+  }
+
+  const topLevelSymbols = topLevelDecls
+    .map((entry) => {
+      const degrees = topLevelDegrees.get(entry.id) ?? { inDegree: 0, outDegree: 0 };
+      const memberCount = membersByOwner.get(entry.id)?.length;
+      return toSymbol(
+        entry,
+        topLevelLabelById.get(entry.id) ?? (entry.node.name || entry.id).trim(),
+        degrees.inDegree,
+        degrees.outDegree,
+        maxTopLevelDegree,
+        { memberCount },
+      );
+    })
+    .sort(compareSymbols);
+
+  const ordered: BreadboardSymbol[] = [];
+  for (const parent of topLevelSymbols) {
+    ordered.push(parent);
+    const children = membersByOwner.get(parent.id);
+    if (children) {
+      children.sort(compareSymbols);
+      ordered.push(...children);
+    }
+  }
+  return ordered;
+}
+
 /**
  * Load a workspace's CBM SQLite database and project it into Breadboard's
  * canonical `ProjectedGraph`.
@@ -511,10 +730,14 @@ export function projectCbmGraph(
     fileDeclarations.get(filePath)!.push({ id: stableId, node });
   }
 
-  // Build declaration-to-declaration symbol edges and file-to-file edges.
+  // Build declaration-to-declaration symbol edges, same-file DEFINES_METHOD
+  // ownership, and file-to-file edges.
   const symbolEdges: BreadboardSymbolEdge[] = [];
   const symbolInDegree = new Map<string, number>();
   const symbolOutDegree = new Map<string, number>();
+  const symbolIncoming = new Map<string, string[]>();
+  const symbolOutgoing = new Map<string, string[]>();
+  const methodOwnerBySymbolId = new Map<string, string>();
   const edgeMap = new Map<
     string,
     { source: string; target: string; weight: number; relations: Record<string, number> }
@@ -524,7 +747,25 @@ export function projectCbmGraph(
     const edge = rawEdges[index]!;
     if (!edge || typeof edge.source_id !== 'number' || typeof edge.target_id !== 'number') continue;
     const edgeType = typeof edge.type === 'string' ? edge.type.trim().toUpperCase() : '';
-    if (!edgeType || !FILE_DEPENDENCY_RELATIONS.has(edgeType)) continue;
+    if (!edgeType) continue;
+
+    if (edgeType === 'DEFINES_METHOD' && edge.source_id !== edge.target_id) {
+      const fa = nodeFile.get(edge.source_id);
+      const fb = nodeFile.get(edge.target_id);
+      if (fa && fa === fb) {
+        const ownerId = declarationKeyByNodeId.get(edge.source_id);
+        const memberId = declarationKeyByNodeId.get(edge.target_id);
+        if (ownerId && memberId && ownerId !== memberId) {
+          const existing = methodOwnerBySymbolId.get(memberId);
+          if (!existing || ownerId.localeCompare(existing) < 0) {
+            methodOwnerBySymbolId.set(memberId, ownerId);
+          }
+        }
+      }
+      continue;
+    }
+
+    if (!FILE_DEPENDENCY_RELATIONS.has(edgeType)) continue;
 
     const fa = nodeFile.get(edge.source_id);
     const fb = nodeFile.get(edge.target_id);
@@ -549,6 +790,18 @@ export function projectCbmGraph(
         });
         symbolOutDegree.set(symA, (symbolOutDegree.get(symA) ?? 0) + 1);
         symbolInDegree.set(symB, (symbolInDegree.get(symB) ?? 0) + 1);
+        let outList = symbolOutgoing.get(symA);
+        if (!outList) {
+          outList = [];
+          symbolOutgoing.set(symA, outList);
+        }
+        outList.push(symB);
+        let inList = symbolIncoming.get(symB);
+        if (!inList) {
+          inList = [];
+          symbolIncoming.set(symB, inList);
+        }
+        inList.push(symA);
       }
     }
 
@@ -625,30 +878,15 @@ export function projectCbmGraph(
       );
     }
 
-    const maxSymbolDegree = declarations.reduce((max, { id }) => {
-      const degree = (symbolInDegree.get(id) ?? 0) + (symbolOutDegree.get(id) ?? 0);
-      return Math.max(max, degree);
-    }, 0);
-
-    const symbols: BreadboardSymbol[] = declarations
-      .map(({ id, node }) => {
-        const inDegree = symbolInDegree.get(id) ?? 0;
-        const outDegree = symbolOutDegree.get(id) ?? 0;
-        const startLine = typeof node.start_line === 'number' && Number.isInteger(node.start_line) && node.start_line > 0
-          ? node.start_line
-          : null;
-        return {
-          id,
-          label: (node.name || id).trim(),
-          kind: node.label.trim().toLowerCase(),
-          sourceLocation: startLine !== null ? `L${startLine}` : null,
-          community: communityId,
-          inDegree,
-          outDegree,
-          normalizedSize: maxSymbolDegree > 0 ? (inDegree + outDegree) / maxSymbolDegree : 0,
-        };
-      })
-      .sort((a, b) => compareStableNames(a.label, b.label) || a.id.localeCompare(b.id));
+    const symbols = buildFileSymbols(
+      declarations,
+      methodOwnerBySymbolId,
+      symbolInDegree,
+      symbolOutDegree,
+      symbolIncoming,
+      symbolOutgoing,
+      communityId,
+    );
 
     totalSymbols += symbols.length;
 

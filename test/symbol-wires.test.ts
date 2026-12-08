@@ -3,7 +3,10 @@ import {
   hiddenRailAnchorId,
   symbolAnchorId,
 } from '../src/client/canvas/layout.js';
-import { buildSymbolWireSelection } from '../src/client/canvas/symbol-wires.js';
+import {
+  buildSymbolWireSelection,
+  toggleSymbolSelection,
+} from '../src/client/canvas/symbol-wires.js';
 import type {
   BreadboardGraphUiState,
   BreadboardPin,
@@ -122,4 +125,142 @@ describe('symbol wire selection', () => {
     expect(result.hiddenCount).toBe(2);
   });
 
+  test('aggregates owner symbol wires across members, drops intra-owner calls, and lands remote wires on collapsed owners', () => {
+    const classPin: BreadboardPin = {
+      ...pin('ops.py', [], '(root)'),
+      symbolCount: 5,
+      symbols: [
+        { ...symbol('ops.OpA'), label: 'OpA', kind: 'class', memberCount: 2 },
+        { ...symbol('ops.OpA.exec'), label: 'exec', kind: 'method', parentId: 'ops.OpA', parentLabel: 'OpA' },
+        { ...symbol('ops.OpA.helper'), label: 'helper', kind: 'method', parentId: 'ops.OpA', parentLabel: 'OpA' },
+        { ...symbol('ops.OpB'), label: 'OpB', kind: 'class', memberCount: 1 },
+        { ...symbol('ops.OpB.run'), label: 'run', kind: 'method', parentId: 'ops.OpB', parentLabel: 'OpB' },
+      ],
+    };
+    const funcPin: BreadboardPin = {
+      ...pin('func.py', ['func.get_props'], '(root)'),
+    };
+    const hierarchyPins = new Map<string, BreadboardPin>([
+      ['ops.py', classPin],
+      ['func.py', funcPin],
+    ]);
+    const hierarchyEdges: readonly BreadboardSymbolEdge[] = [
+      edge('ops.OpA.exec', 'func.get_props'),
+      edge('ops.OpA.helper', 'func.get_props'),
+      // Intra-class call inside OpA
+      edge('ops.OpA.exec', 'ops.OpA.helper'),
+      // Cross-class call from OpA.exec -> OpB.run
+      edge('ops.OpA.exec', 'ops.OpB.run'),
+    ];
+
+    // Selecting OpA (collapsed) aggregates its members' external calls, drops intra-class calls,
+    // and lands the call to OpB.run on the visible collapsed OpB row.
+    const collapsedVisible = new Set(['ops.OpA', 'ops.OpB', 'func.get_props']);
+    const collapsedResult = buildSymbolWireSelection(
+      hierarchyEdges,
+      ['ops.OpA'],
+      'ops.OpA',
+      hierarchyPins,
+      collapsedVisible,
+      emptyGraphUiState(),
+    );
+    expect(collapsedResult.wires).toEqual([
+      expect.objectContaining({
+        from: symbolAnchorId('ops.OpA'),
+        to: symbolAnchorId('func.get_props'),
+        direction: 'out',
+        count: 2,
+      }),
+      expect.objectContaining({
+        from: symbolAnchorId('ops.OpA'),
+        to: symbolAnchorId('ops.OpB'),
+        direction: 'out',
+        count: 1,
+      }),
+    ]);
+    expect(collapsedResult.connectedSymbolIds).toEqual(
+      new Set(['ops.OpA', 'ops.OpB', 'func.get_props']),
+    );
+
+    // Expanding OpA does not move OpA's own wires onto its children when OpA itself is selected.
+    const expandedOpAVisible = new Set([
+      'ops.OpA',
+      'ops.OpA.exec',
+      'ops.OpA.helper',
+      'ops.OpB',
+      'func.get_props',
+    ]);
+    const expandedOwnerResult = buildSymbolWireSelection(
+      hierarchyEdges,
+      ['ops.OpA'],
+      'ops.OpA',
+      hierarchyPins,
+      expandedOpAVisible,
+      emptyGraphUiState(),
+    );
+    expect(expandedOwnerResult.wires).toEqual(collapsedResult.wires);
+    expect(expandedOwnerResult.connectedSymbolIds).toEqual(
+      new Set(['ops.OpA', 'ops.OpB', 'func.get_props']),
+    );
+
+    // Drilling down into OpA.exec reveals the intra-class wire to OpA.helper while still landing on collapsed OpB.
+    const memberResult = buildSymbolWireSelection(
+      hierarchyEdges,
+      ['ops.OpA.exec'],
+      'ops.OpA.exec',
+      hierarchyPins,
+      expandedOpAVisible,
+      emptyGraphUiState(),
+    );
+    expect(memberResult.wires).toEqual([
+      expect.objectContaining({
+        from: symbolAnchorId('ops.OpA.exec'),
+        to: symbolAnchorId('func.get_props'),
+        count: 1,
+      }),
+      expect.objectContaining({
+        from: symbolAnchorId('ops.OpA.exec'),
+        to: symbolAnchorId('ops.OpA.helper'),
+        count: 1,
+      }),
+      expect.objectContaining({
+        from: symbolAnchorId('ops.OpA.exec'),
+        to: symbolAnchorId('ops.OpB'),
+        count: 1,
+      }),
+    ]);
+  });
+});
+
+describe('toggleSymbolSelection', () => {
+  const parents: Readonly<Record<string, string>> = {
+    'ops.OpA.exec': 'ops.OpA',
+    'ops.OpA.poll': 'ops.OpA',
+    'ops.OpB.exec': 'ops.OpB',
+  };
+  const parentOf = (id: string) => parents[id];
+
+  test('forbids selecting an owner and its own member simultaneously while allowing disjoint multi-selection', () => {
+    expect(toggleSymbolSelection(['ops.OpA'], 'ops.OpA.exec', true, parentOf)).toEqual([
+      'ops.OpA.exec',
+    ]);
+    expect(
+      toggleSymbolSelection(['ops.OpA.exec', 'ops.OpA.poll'], 'ops.OpA', true, parentOf),
+    ).toEqual(['ops.OpA']);
+    expect(
+      toggleSymbolSelection(['ops.OpA.exec', 'func.get_props'], 'ops.OpA', true, parentOf),
+    ).toEqual(['func.get_props', 'ops.OpA']);
+    expect(toggleSymbolSelection(['ops.OpA.exec'], 'func.get_props', true, parentOf)).toEqual([
+      'ops.OpA.exec',
+      'func.get_props',
+    ]);
+    expect(toggleSymbolSelection(['ops.OpB'], 'ops.OpA.exec', true, parentOf)).toEqual([
+      'ops.OpB',
+      'ops.OpA.exec',
+    ]);
+    expect(toggleSymbolSelection(['ops.OpA'], 'ops.OpA', true, parentOf)).toEqual([]);
+    expect(toggleSymbolSelection(['ops.OpA', 'ops.OpB'], 'ops.OpA.exec', false, parentOf)).toEqual([
+      'ops.OpA.exec',
+    ]);
+  });
 });

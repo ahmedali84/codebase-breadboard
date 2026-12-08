@@ -37,6 +37,7 @@ export interface PinRowProps {
   readonly pin: BreadboardPin;
   readonly nodeState: BreadboardNodeState;
   readonly symbols: readonly BreadboardSymbol[];
+  readonly expandedSymbolIds: ReadonlySet<string>;
   readonly hiddenSymbolCount: number;
   readonly selected: boolean;
   readonly active: boolean;
@@ -55,6 +56,7 @@ export interface PinRowProps {
   readonly connectedSymbolIds: ReadonlySet<string>;
   readonly muteInactiveSymbols: boolean;
   readonly onSymbolPress: (id: string, additive: boolean) => void;
+  readonly onSymbolToggle: (id: string) => void;
   readonly onSymbolContextMenu: (
     id: string,
     event: React.MouseEvent<HTMLButtonElement>,
@@ -85,6 +87,7 @@ const PinRow = React.memo(function PinRow({
   pin,
   nodeState,
   symbols,
+  expandedSymbolIds,
   hiddenSymbolCount,
   selected,
   active,
@@ -103,6 +106,7 @@ const PinRow = React.memo(function PinRow({
   connectedSymbolIds,
   muteInactiveSymbols,
   onSymbolPress,
+  onSymbolToggle,
   onSymbolContextMenu,
   registerSymbol,
 }: PinRowProps) {
@@ -179,6 +183,7 @@ const PinRow = React.memo(function PinRow({
       {nodeState === 'expanded' ? (
         <SymbolList
           symbols={symbols}
+          expandedIds={expandedSymbolIds}
           hiddenSymbolCount={hiddenSymbolCount}
           color={symbolToneColor(pin)}
           inline
@@ -187,6 +192,7 @@ const PinRow = React.memo(function PinRow({
           connectedIds={connectedSymbolIds}
           muteInactive={muteInactiveSymbols}
           onPress={onSymbolPress}
+          onToggle={onSymbolToggle}
           onContextMenu={onSymbolContextMenu}
           register={registerSymbol}
         />

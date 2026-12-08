@@ -23,7 +23,9 @@ import {
   setRailSectionsFolded,
   setSectionFolded,
   splitPinsIntoColumns,
+  symbolStateOf,
   withNodeState,
+  withSymbolState,
   type RailView,
 } from '../src/client/canvas/layout.js';
 import { nodeActionAvailability } from '../src/client/canvas/node-actions.js';
@@ -198,6 +200,7 @@ describe('rail layout state', () => {
       railOrder: ['src'],
       pinOrder: {},
       nodeStates: {},
+      symbolStates: {},
       railColumns: {},
       hiddenRails: [],
       foldedSections: {},
@@ -367,17 +370,70 @@ describe('node state transitions', () => {
     expect(withNodeState(collapsed, 'src/a.ts', 'collapsed')).toBe(collapsed);
   });
 
-  test('collapseAllNodes clears expanded pins and preserves order', () => {
+  test('collapseAllNodes clears expanded pins and symbols while preserving order', () => {
     const open = stateWith({
       railOrder: ['src', '(root)'],
       pinOrder: { src: ['src/b.ts', 'src/a.ts'] },
       nodeStates: { 'src/a.ts': 'expanded', 'src/b.ts': 'expanded' },
+      symbolStates: { 'ops.AddRule': 'expanded' },
     });
     const collapsed = collapseAllNodes(open);
     expect(collapsed.nodeStates).toEqual({});
+    expect(collapsed.symbolStates).toEqual({});
     expect(collapsed.railOrder).toEqual(['src', '(root)']);
     expect(collapsed.pinOrder).toEqual({ src: ['src/b.ts', 'src/a.ts'] });
     expect(collapseAllNodes(collapsed)).toBe(collapsed);
+  });
+
+  test('level-1 owner symbols start collapsed, expand inline, and preserve expansion across file collapse', () => {
+    const graph = projectCbmGraph(
+      {
+        nodes: [
+          { id: 1, label: 'Class', name: 'AddRule', qualified_name: 'ops.AddRule', file_path: 'ops.py', start_line: 1 },
+          { id: 2, label: 'Method', name: 'execute', qualified_name: 'ops.AddRule.execute', file_path: 'ops.py', start_line: 2 },
+          { id: 3, label: 'Method', name: 'poll', qualified_name: 'ops.AddRule.poll', file_path: 'ops.py', start_line: 5 },
+          { id: 4, label: 'Function', name: 'register', qualified_name: 'ops.register', file_path: 'ops.py', start_line: 10 },
+        ],
+        edges: [
+          { id: 1, source_id: 1, target_id: 2, type: 'DEFINES_METHOD' },
+          { id: 2, source_id: 1, target_id: 3, type: 'DEFINES_METHOD' },
+        ],
+      },
+      '2026-01-01T00:00:00.000Z',
+    );
+
+    // Expanding the file shows only level-1 symbols (AddRule collapsed by default).
+    const fileExpanded = withNodeState(emptyGraphUiState(), 'ops.py', 'expanded');
+    const pinCollapsedClass = buildRailViews(graph, fileExpanded)[0]!.sections[0]!.pins[0]!;
+    expect(pinCollapsedClass.symbols.map((s) => s.label)).toEqual(['AddRule', 'register']);
+    expect(pinCollapsedClass.expandedSymbolIds.size).toBe(0);
+
+    // Expanding AddRule reveals its indented methods inline.
+    const classExpanded = withSymbolState(fileExpanded, 'ops.AddRule', 'expanded');
+    const pinExpandedClass = buildRailViews(graph, classExpanded)[0]!.sections[0]!.pins[0]!;
+    expect(pinExpandedClass.symbols.map((s) => s.label)).toEqual([
+      'AddRule',
+      'execute',
+      'poll',
+      'register',
+    ]);
+    expect(pinExpandedClass.expandedSymbolIds).toEqual(new Set(['ops.AddRule']));
+
+    // Collapsing and re-expanding the file preserves AddRule's expanded state.
+    const fileCollapsedAgain = withNodeState(classExpanded, 'ops.py', 'collapsed');
+    expect(symbolStateOf(fileCollapsedAgain, 'ops.AddRule')).toBe('expanded');
+    const fileReExpanded = withNodeState(fileCollapsedAgain, 'ops.py', 'expanded');
+    const pinReExpanded = buildRailViews(graph, fileReExpanded)[0]!.sections[0]!.pins[0]!;
+    expect(pinReExpanded.symbols.map((s) => s.label)).toEqual([
+      'AddRule',
+      'execute',
+      'poll',
+      'register',
+    ]);
+
+    // Collapse All clears both file and class expansion states.
+    const afterCollapseAll = collapseAllNodes(fileReExpanded);
+    expect(symbolStateOf(afterCollapseAll, 'ops.AddRule')).toBe('collapsed');
   });
 });
 

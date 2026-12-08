@@ -29,12 +29,14 @@ import {
   setRailHidden,
   setRailSectionsFolded,
   setSectionFolded,
+  symbolStateOf,
   withNodeState,
+  withSymbolState,
   type DropPosition,
   type NodeAction,
 } from './canvas/layout.js';
 import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
-import { buildSymbolWireSelection } from './canvas/symbol-wires.js';
+import { buildSymbolWireSelection, toggleSymbolSelection } from './canvas/symbol-wires.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
 import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
@@ -303,6 +305,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         ? pinsById.get(activeFileId) ?? null
         : null;
   const activeNodeState = activePin ? nodeStateOf(uiState, activePin.id) : 'collapsed';
+  const activeSymbolState = activeSymbol ? symbolStateOf(uiState, activeSymbol.id) : 'collapsed';
 
   // Refresh can remove a file and hiding/folding can make one unreachable;
   // forget stale or hidden ids so they cannot resurrect a stale selection.
@@ -435,9 +438,12 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         const current = previous.filter(
           (entry) => symbolsById.has(entry) && visibleSymbolIds.has(entry),
         );
-        if (!additive) return [id];
-        if (current.includes(id)) return current.filter((entry) => entry !== id);
-        return [...current, id];
+        return toggleSymbolSelection(
+          current,
+          id,
+          additive,
+          (symbolId) => symbolsById.get(symbolId)?.symbol.parentId,
+        );
       });
     },
     [symbolsById, visibleSymbolIds],
@@ -480,6 +486,25 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       handleNodeAction(pinId, 'toggle');
     },
     [handleNodeAction],
+  );
+
+  const handleSymbolAction = React.useCallback(
+    (symbolId: string, action: NodeAction) => {
+      const entry = symbolsById.get(symbolId);
+      if (!entry) return;
+      if ((entry.symbol.memberCount ?? 0) === 0 && action !== 'collapse') return;
+      updateUiState((previous) =>
+        withSymbolState(previous, symbolId, nextNodeState(symbolStateOf(previous, symbolId), action)),
+      );
+    },
+    [symbolsById, updateUiState],
+  );
+
+  const handleSymbolToggle = React.useCallback(
+    (symbolId: string) => {
+      handleSymbolAction(symbolId, 'toggle');
+    },
+    [handleSymbolAction],
   );
 
   const handlePinContextMenu = React.useCallback(
@@ -537,12 +562,40 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
   const handleToggleActive = React.useCallback(() => {
     if (!activePin) return;
+    if (activeSymbol && (activeSymbol.memberCount ?? 0) > 0) {
+      handleSymbolAction(activeSymbol.id, 'toggle');
+      return;
+    }
+    if (activeSymbol?.parentId) {
+      const parentId = activeSymbol.parentId;
+      setRawSymbolSelection((previous) => {
+        const remaining = previous.filter(
+          (id) =>
+            id !== parentId &&
+            symbolsById.get(id)?.symbol.parentId !== parentId &&
+            symbolsById.has(id) &&
+            visibleSymbolIds.has(id),
+        );
+        return [...remaining, parentId];
+      });
+      handleSymbolAction(parentId, 'collapse');
+      return;
+    }
     if (selectionMode === 'symbols' && nodeStateOf(uiState, activePin.id) === 'expanded') {
       setRawSymbolSelection([]);
       setRawSelection([activePin.id]);
     }
     handleNodeAction(activePin.id, 'toggle');
-  }, [activePin, handleNodeAction, selectionMode, uiState]);
+  }, [
+    activePin,
+    activeSymbol,
+    handleNodeAction,
+    handleSymbolAction,
+    selectionMode,
+    symbolsById,
+    uiState,
+    visibleSymbolIds,
+  ]);
 
   const handleReorderRail = React.useCallback(
     (fromId: string, toId: string, position: DropPosition) => {
@@ -910,6 +963,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       onPinToggle={handlePinToggle}
                       onPinContextMenu={handlePinContextMenu}
                       onSymbolPress={handleSymbolPress}
+                      onSymbolToggle={handleSymbolToggle}
                       onSymbolContextMenu={handleSymbolContextMenu}
                       onReorderRail={handleReorderRail}
                       onReorderPin={handleReorderPin}
@@ -932,6 +986,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           symbol={activeSymbol}
           communityLabel={communityLabel}
           nodeState={activeNodeState}
+          symbolState={activeSymbolState}
           selectionCount={selectionCount}
           wireCount={canvasWires.length}
           hiddenWireCount={hiddenWireCount}
@@ -970,8 +1025,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       {symbolMenu && symbolMenuEntry ? (
         <SymbolContextMenu
           symbol={symbolMenuEntry.symbol}
+          nodeState={symbolStateOf(uiState, symbolMenuEntry.symbol.id)}
           point={{ x: symbolMenu.x, y: symbolMenu.y }}
           containerSize={rootSize}
+          onExpand={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'expand')}
+          onCollapse={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'collapse')}
           onPreview={() => handleOpenPreview(symbolMenuEntry.pin, symbolMenuEntry.symbol)}
           onClose={() => setSymbolMenu(null)}
         />

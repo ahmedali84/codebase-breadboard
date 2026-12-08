@@ -67,6 +67,8 @@ export interface BreadboardGraphUiState {
   readonly pinOrder: Readonly<Record<string, readonly string[]>>;
   /** Pin id -> expanded state. Collapsed pins have no entry. */
   readonly nodeStates: Readonly<Record<string, BreadboardNodeState>>;
+  /** Owner symbol id -> expanded state. Collapsed symbols have no entry. */
+  readonly symbolStates: Readonly<Record<string, BreadboardNodeState>>;
   /** Rail id -> file-column count (2 or 3); a missing entry means one column. */
   readonly railColumns: Readonly<Record<string, number>>;
   /** Rail ids collapsed into a compact `+` run. */
@@ -76,7 +78,7 @@ export interface BreadboardGraphUiState {
 }
 
 /** Current on-disk schema version for `ui-state.json`. */
-export const BREADBOARD_UI_STATE_VERSION = 2;
+export const BREADBOARD_UI_STATE_VERSION = 3;
 
 /** RPC payload for one graph's persisted canvas state. */
 export interface GraphUiStateResponse {
@@ -90,6 +92,7 @@ export function emptyGraphUiState(): BreadboardGraphUiState {
     railOrder: [],
     pinOrder: {},
     nodeStates: {},
+    symbolStates: {},
     railColumns: {},
     hiddenRails: [],
     foldedSections: {},
@@ -97,7 +100,7 @@ export function emptyGraphUiState(): BreadboardGraphUiState {
 }
 
 /**
- * Fill fields missing from an older host's v1 response. The current host
+ * Fill fields missing from an older host's response. The current host
  * sanitizes before replying, but a reloaded client can meet a host that has not
  * been restarted yet.
  */
@@ -108,6 +111,7 @@ export function normalizeGraphUiState(
     railOrder: value?.railOrder ?? [],
     pinOrder: value?.pinOrder ?? {},
     nodeStates: value?.nodeStates ?? {},
+    symbolStates: value?.symbolStates ?? {},
     railColumns: value?.railColumns ?? {},
     hiddenRails: value?.hiddenRails ?? [],
     foldedSections: value?.foldedSections ?? {},
@@ -122,8 +126,19 @@ export interface BreadboardSymbol {
   readonly community: number | null;
   readonly inDegree: number;
   readonly outDegree: number;
-  /** Total degree normalized against the busiest symbol in this file. */
+  /** Total degree normalized within this symbol's hierarchy tier in the file. */
   readonly normalizedSize: number;
+  /** Number of direct member symbols owned by this declaration (omitted for leaves). */
+  readonly memberCount?: number;
+  /** Owning symbol id when this symbol is a member of another declaration in the same file. */
+  readonly parentId?: string;
+  /** Display label of the owning symbol (e.g. `AddRule` or `Outer.Inner`). */
+  readonly parentLabel?: string;
+}
+
+/** Qualified display name for a symbol (`Owner.member` for members, bare `label` otherwise). */
+export function symbolDisplayName(symbol: Pick<BreadboardSymbol, 'label' | 'parentLabel'>): string {
+  return symbol.parentLabel ? `${symbol.parentLabel}.${symbol.label}` : symbol.label;
 }
 
 export interface BreadboardPin {

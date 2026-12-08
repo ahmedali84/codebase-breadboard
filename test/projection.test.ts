@@ -10,6 +10,7 @@ import {
   type CbmEdgeRow,
   type CbmNodeRow,
 } from '../src/host/projection.js';
+import { symbolDisplayName } from '../src/shared/types.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -263,6 +264,157 @@ describe('CBM SQLite projection', () => {
     // Both files have zero cross-file edges, so both are orphans with null community.
     expect(aPin.community).toBeNull();
     expect(bPin.community).toBeNull();
+  });
+
+  test('groups DEFINES_METHOD members beneath their same-file owner and flattens nested types', () => {
+    const graph = projectCbmGraph(
+      {
+        nodes: [
+          { id: 1, label: 'Class', name: 'AddTrait', qualified_name: 'ops.AddTrait', file_path: 'ops.py', start_line: 1 },
+          { id: 2, label: 'Method', name: 'poll', qualified_name: 'ops.AddTrait.poll', file_path: 'ops.py', start_line: 2 },
+          { id: 3, label: 'Method', name: 'execute', qualified_name: 'ops.AddTrait.execute', file_path: 'ops.py', start_line: 5 },
+          { id: 4, label: 'Class', name: 'AddRule', qualified_name: 'ops.AddRule', file_path: 'ops.py', start_line: 10 },
+          { id: 5, label: 'Method', name: 'execute', qualified_name: 'ops.AddRule.execute', file_path: 'ops.py', start_line: 12 },
+          { id: 6, label: 'Function', name: 'register', qualified_name: 'ops.register', file_path: 'ops.py', start_line: 20 },
+          // Nested class inside AddRule with its own method
+          { id: 7, label: 'Class', name: 'Inner', qualified_name: 'ops.AddRule.Inner', file_path: 'ops.py', start_line: 15 },
+          { id: 8, label: 'Method', name: 'run', qualified_name: 'ops.AddRule.Inner.run', file_path: 'ops.py', start_line: 16 },
+          // Cross-file receiver method (must stay top-level in its own file)
+          { id: 9, label: 'Method', name: 'remote_helper', qualified_name: 'ext.remote_helper', file_path: 'ext.py', start_line: 1 },
+        ],
+        edges: [
+          { id: 1, source_id: 1, target_id: 2, type: 'DEFINES_METHOD' },
+          { id: 2, source_id: 1, target_id: 3, type: 'DEFINES_METHOD' },
+          { id: 3, source_id: 4, target_id: 5, type: 'DEFINES_METHOD' },
+          { id: 4, source_id: 7, target_id: 8, type: 'DEFINES_METHOD' },
+          { id: 5, source_id: 1, target_id: 9, type: 'DEFINES_METHOD' },
+        ],
+      },
+      '2026-01-01T00:00:00.000Z',
+    );
+
+    const pins = graph.rails.flatMap((rail) => rail.sections.flatMap((section) => section.pins));
+    const opsPin = pins.find((pin) => pin.filePath === 'ops.py')!;
+    const extPin = pins.find((pin) => pin.filePath === 'ext.py')!;
+
+    expect(
+      opsPin.symbols.map((symbol) => ({
+        label: symbol.label,
+        parentId: symbol.parentId,
+        parentLabel: symbol.parentLabel,
+        display: symbolDisplayName(symbol),
+      })),
+    ).toEqual([
+      { label: 'AddRule', parentId: undefined, parentLabel: undefined, display: 'AddRule' },
+      { label: 'execute', parentId: 'ops.AddRule', parentLabel: 'AddRule', display: 'AddRule.execute' },
+      { label: 'AddRule.Inner', parentId: undefined, parentLabel: undefined, display: 'AddRule.Inner' },
+      { label: 'run', parentId: 'ops.AddRule.Inner', parentLabel: 'AddRule.Inner', display: 'AddRule.Inner.run' },
+      { label: 'AddTrait', parentId: undefined, parentLabel: undefined, display: 'AddTrait' },
+      { label: 'execute', parentId: 'ops.AddTrait', parentLabel: 'AddTrait', display: 'AddTrait.execute' },
+      { label: 'poll', parentId: 'ops.AddTrait', parentLabel: 'AddTrait', display: 'AddTrait.poll' },
+      { label: 'register', parentId: undefined, parentLabel: undefined, display: 'register' },
+    ]);
+
+    // Cross-file DEFINES_METHOD does not orphan-indent or create dependency wires.
+    expect(extPin.symbols).toHaveLength(1);
+    expect(extPin.symbols[0]!.parentId).toBeUndefined();
+    expect(graph.symbolEdges).toEqual([]);
+    expect(graph.edges).toEqual([]);
+  });
+
+  test('aggregates owner symbol degrees across members, drops intra-owner calls, and normalizes tiers separately', () => {
+    const graph = projectCbmGraph(
+      {
+        nodes: [
+          { id: 1, label: 'Class', name: 'BusyOp', qualified_name: 'ops.BusyOp', file_path: 'ops.py', start_line: 1 },
+          { id: 2, label: 'Method', name: 'execute', qualified_name: 'ops.BusyOp.execute', file_path: 'ops.py', start_line: 2 },
+          { id: 3, label: 'Method', name: 'helper', qualified_name: 'ops.BusyOp.helper', file_path: 'ops.py', start_line: 6 },
+          { id: 4, label: 'Class', name: 'IdleOp', qualified_name: 'ops.IdleOp', file_path: 'ops.py', start_line: 10 },
+          { id: 5, label: 'Method', name: 'execute', qualified_name: 'ops.IdleOp.execute', file_path: 'ops.py', start_line: 11 },
+          { id: 6, label: 'Function', name: 'register', qualified_name: 'ops.register', file_path: 'ops.py', start_line: 15 },
+          { id: 10, label: 'Function', name: 'get_props', qualified_name: 'func.get_props', file_path: 'functions.py', start_line: 1 },
+          { id: 11, label: 'Function', name: 'get_traits', qualified_name: 'func.get_traits', file_path: 'functions.py', start_line: 5 },
+          { id: 12, label: 'Function', name: 'save', qualified_name: 'func.save', file_path: 'functions.py', start_line: 9 },
+        ],
+        edges: [
+          { id: 1, source_id: 1, target_id: 2, type: 'DEFINES_METHOD' },
+          { id: 2, source_id: 1, target_id: 3, type: 'DEFINES_METHOD' },
+          { id: 3, source_id: 4, target_id: 5, type: 'DEFINES_METHOD' },
+          // BusyOp.execute -> two external calls + one intra-class call to BusyOp.helper
+          { id: 10, source_id: 2, target_id: 10, type: 'CALLS' },
+          { id: 11, source_id: 2, target_id: 11, type: 'CALLS' },
+          { id: 12, source_id: 2, target_id: 3, type: 'CALLS' },
+          // BusyOp.helper -> one external call
+          { id: 13, source_id: 3, target_id: 12, type: 'CALLS' },
+          // register -> BusyOp (direct class usage)
+          { id: 14, source_id: 6, target_id: 1, type: 'USAGE' },
+        ],
+      },
+      '2026-01-01T00:00:00.000Z',
+    );
+
+    const opsPin = graph.rails
+      .flatMap((rail) => rail.sections.flatMap((section) => section.pins))
+      .find((pin) => pin.filePath === 'ops.py')!;
+    const byId = new Map(opsPin.symbols.map((symbol) => [symbol.id, symbol]));
+
+    // BusyOp aggregates 3 external out (get_props, get_traits, save) + 1 external in (register);
+    // intra-class BusyOp.execute -> BusyOp.helper is excluded from BusyOp.
+    expect(byId.get('ops.BusyOp')).toMatchObject({
+      memberCount: 2,
+      outDegree: 3,
+      inDegree: 1,
+      normalizedSize: 1,
+    });
+    expect(byId.get('ops.IdleOp')).toMatchObject({
+      memberCount: 1,
+      outDegree: 0,
+      inDegree: 0,
+      normalizedSize: 0,
+    });
+    expect(byId.get('ops.register')).toMatchObject({
+      outDegree: 1,
+      inDegree: 0,
+      normalizedSize: 0.25,
+    });
+
+    // Members keep their own degrees (including intra-class calls) and normalize against max member degree (3).
+    expect(byId.get('ops.BusyOp.execute')).toMatchObject({
+      outDegree: 3,
+      inDegree: 0,
+      normalizedSize: 1,
+    });
+    expect(byId.get('ops.BusyOp.helper')).toMatchObject({
+      outDegree: 1,
+      inDegree: 1,
+      normalizedSize: 2 / 3,
+    });
+    expect(byId.get('ops.IdleOp.execute')).toMatchObject({
+      outDegree: 0,
+      inDegree: 0,
+      normalizedSize: 0,
+    });
+  });
+
+  test('keeps every declaration visible when DEFINES_METHOD contains a cycle', () => {
+    const graph = projectCbmGraph(
+      {
+        nodes: [
+          { id: 1, label: 'Class', name: 'Alpha', qualified_name: 'a.Alpha', file_path: 'a.py', start_line: 1 },
+          { id: 2, label: 'Class', name: 'Beta', qualified_name: 'a.Beta', file_path: 'a.py', start_line: 5 },
+        ],
+        edges: [
+          { id: 1, source_id: 1, target_id: 2, type: 'DEFINES_METHOD' },
+          { id: 2, source_id: 2, target_id: 1, type: 'DEFINES_METHOD' },
+        ],
+      },
+      '2026-01-01T00:00:00.000Z',
+    );
+    const aPin = graph.rails[0]!.sections[0]!.pins[0]!;
+    expect(aPin.symbols.map((s) => [s.label, s.parentId])).toEqual([
+      ['Alpha', undefined],
+      ['Beta', undefined],
+    ]);
   });
 
   test('a deleted file disappears on the next SQLite load', async () => {

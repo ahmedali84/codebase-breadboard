@@ -85,6 +85,7 @@ describe('graph UI state persistence', () => {
       railOrder: ['src', '(root)'],
       pinOrder: { src: ['src/b.ts', 'src/a.ts'] },
       nodeStates: { 'src/a.ts': 'expanded' as const },
+      symbolStates: { 'src.a.Service': 'expanded' as const },
       railColumns: { src: 2 },
       hiddenRails: ['(root)'],
       foldedSections: { src: ['client'] },
@@ -104,17 +105,18 @@ describe('graph UI state persistence', () => {
       railOrder: ['(root)'],
       pinOrder: {},
       nodeStates: {},
+      symbolStates: {},
       railColumns: {},
       hiddenRails: [],
       foldedSections: {},
     });
 
     const envelope = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(envelope.version).toBe(2);
+    expect(envelope.version).toBe(3);
     expect(Object.keys(envelope.graphs).sort()).toEqual(['diff', 'standard']);
   });
 
-  test('migrates a version-1 envelope with the new fields defaulted', () => {
+  test('migrates version-1 and version-2 envelopes with the new fields defaulted', () => {
     const path = tempFile();
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(
@@ -136,13 +138,42 @@ describe('graph UI state persistence', () => {
       railOrder: ['src'],
       pinOrder: { src: ['src/a.ts'] },
       nodeStates: { 'src/a.ts': 'expanded' },
+      symbolStates: {},
       railColumns: {},
       hiddenRails: [],
       foldedSections: {},
     });
 
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 2,
+        graphs: {
+          standard: {
+            railOrder: ['src'],
+            pinOrder: { src: ['src/a.ts'] },
+            nodeStates: { 'src/a.ts': 'expanded' },
+            railColumns: { src: 2 },
+            hiddenRails: [],
+            foldedSections: {},
+          },
+        },
+      }),
+      'utf-8',
+    );
+
+    expect(readGraphUiState(path, 'standard')).toEqual({
+      railOrder: ['src'],
+      pinOrder: { src: ['src/a.ts'] },
+      nodeStates: { 'src/a.ts': 'expanded' },
+      symbolStates: {},
+      railColumns: { src: 2 },
+      hiddenRails: [],
+      foldedSections: {},
+    });
+
     writeGraphUiState(path, 'standard', readGraphUiState(path, 'standard'));
-    expect(JSON.parse(readFileSync(path, 'utf-8')).version).toBe(2);
+    expect(JSON.parse(readFileSync(path, 'utf-8')).version).toBe(3);
   });
 
   test('returns empty for a missing file or unknown graph', () => {

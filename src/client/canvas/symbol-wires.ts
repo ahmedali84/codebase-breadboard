@@ -14,13 +14,19 @@ export interface SymbolWireSelection {
   readonly hiddenCount: number;
   /** File pins containing selected symbols or any direct symbol edge endpoint. */
   readonly connectedPinIds: ReadonlySet<string>;
-  /** Visible symbol rows that are direct symbol edge endpoints. */
+  /** Visible symbol rows that are selected or serve as wire endpoints. */
   readonly connectedSymbolIds: ReadonlySet<string>;
 }
 
 interface SymbolPin {
   readonly pin: BreadboardPin;
   readonly symbol: BreadboardSymbol;
+}
+
+interface ResolvedEndpoint {
+  readonly anchor: string;
+  readonly pin: BreadboardPin;
+  readonly visibleSymbolId: string | null;
 }
 
 function buildSymbolPins(pinsById: ReadonlyMap<string, BreadboardPin>): ReadonlyMap<string, SymbolPin> {
@@ -32,11 +38,39 @@ function buildSymbolPins(pinsById: ReadonlyMap<string, BreadboardPin>): Readonly
 }
 
 /**
+ * Update symbol selection with ancestor/descendant exclusion.
+ *
+ * A container symbol (e.g. a class) and its own members (methods) cannot be
+ * selected simultaneously: adding a member drops its owning container and adding
+ * a container drops its members, while disjoint symbols across levels (e.g. a
+ * method and a top-level function in another file) can still be multi-selected.
+ */
+export function toggleSymbolSelection(
+  current: readonly string[],
+  clickedId: string,
+  additive: boolean,
+  parentOf: (symbolId: string) => string | undefined,
+): readonly string[] {
+  if (!additive) return [clickedId];
+  if (current.includes(clickedId)) {
+    return current.filter((id) => id !== clickedId);
+  }
+  const clickedParent = parentOf(clickedId);
+  const filtered = current.filter(
+    (id) => id !== clickedParent && parentOf(id) !== clickedId,
+  );
+  return [...filtered, clickedId];
+}
+
+/**
  * Symbol-level wires for the selected symbol(s).
  *
- * A remote symbol with a rendered row is a symbol-to-symbol endpoint. A remote
- * symbol whose row is collapsed, capped, folded, or hidden aggregates to its
- * file pin (or that pin's hidden `+` anchor), so no endpoint disappears.
+ * Selecting an owner symbol (e.g. a class) aggregates external edges across the
+ * owner and all of its direct members onto the owner's row, dropping intra-owner
+ * calls whether the owner is collapsed or expanded. On the remote side, a visible
+ * symbol row lands symbol-to-symbol; a hidden member aggregates onto its visible
+ * parent class row; a collapsed file, capped row, folded section, or hidden rail
+ * aggregates onto its file pin or hidden `+` anchor.
  */
 export function buildSymbolWireSelection(
   edges: readonly BreadboardSymbolEdge[],
@@ -55,19 +89,64 @@ export function buildSymbolWireSelection(
   }
 
   const symbolPins = buildSymbolPins(pinsById);
+  const selectedScopeByRawId = new Map<string, string>();
   for (const id of selection) {
     const entry = symbolPins.get(id);
     if (!entry) continue;
+    selectedScopeByRawId.set(id, id);
     connectedPinIds.add(entry.pin.id);
     connectedSymbolIds.add(id);
   }
-  const resolve = (symbolId: string): { anchor: string; pin: BreadboardPin } | null => {
-    const entry = symbolPins.get(symbolId);
+  for (const [rawId, { symbol }] of symbolPins.entries()) {
+    if (symbol.parentId && selected.has(symbol.parentId) && !selected.has(rawId)) {
+      selectedScopeByRawId.set(rawId, symbol.parentId);
+    }
+  }
+
+  const resolve = (rawSymbolId: string, scopeId: string | null): ResolvedEndpoint | null => {
+    const entry = symbolPins.get(rawSymbolId);
     if (!entry) return null;
-    const visible = visibleSymbolIds.has(symbolId) && isPinVisible(state, entry.pin);
+
+    if (scopeId !== null) {
+      const scopeEntry = symbolPins.get(scopeId);
+      if (!scopeEntry) return null;
+      const scopeVisible =
+        visibleSymbolIds.has(scopeId) && isPinVisible(state, scopeEntry.pin);
+      return {
+        anchor: scopeVisible ? symbolAnchorId(scopeId) : pinAnchorId(state, scopeEntry.pin),
+        pin: scopeEntry.pin,
+        visibleSymbolId: scopeVisible ? scopeId : null,
+      };
+    }
+
+    if (!isPinVisible(state, entry.pin)) {
+      return {
+        anchor: pinAnchorId(state, entry.pin),
+        pin: entry.pin,
+        visibleSymbolId: null,
+      };
+    }
+
+    if (visibleSymbolIds.has(rawSymbolId)) {
+      return {
+        anchor: symbolAnchorId(rawSymbolId),
+        pin: entry.pin,
+        visibleSymbolId: rawSymbolId,
+      };
+    }
+
+    if (entry.symbol.parentId && visibleSymbolIds.has(entry.symbol.parentId)) {
+      return {
+        anchor: symbolAnchorId(entry.symbol.parentId),
+        pin: entry.pin,
+        visibleSymbolId: entry.symbol.parentId,
+      };
+    }
+
     return {
-      anchor: visible ? symbolAnchorId(symbolId) : pinAnchorId(state, entry.pin),
+      anchor: pinAnchorId(state, entry.pin),
       pin: entry.pin,
+      visibleSymbolId: null,
     };
   };
 
@@ -78,31 +157,28 @@ export function buildSymbolWireSelection(
   let hiddenCount = 0;
 
   for (const edge of edges) {
-    const sourceSelected = selected.has(edge.source);
-    const targetSelected = selected.has(edge.target);
-    if (!sourceSelected && !targetSelected) continue;
+    const sourceScope = selectedScopeByRawId.get(edge.source) ?? null;
+    const targetScope = selectedScopeByRawId.get(edge.target) ?? null;
+    if (sourceScope === null && targetScope === null) continue;
+    if (sourceScope !== null && sourceScope === targetScope) continue;
 
-    const fromInfo = resolve(edge.source);
-    const toInfo = resolve(edge.target);
+    const fromInfo = resolve(edge.source, sourceScope);
+    const toInfo = resolve(edge.target, targetScope);
     if (!fromInfo || !toInfo) continue;
 
     connectedPinIds.add(fromInfo.pin.id);
     connectedPinIds.add(toInfo.pin.id);
-    if (visibleSymbolIds.has(edge.source) && isPinVisible(state, fromInfo.pin)) {
-      connectedSymbolIds.add(edge.source);
-    }
-    if (visibleSymbolIds.has(edge.target) && isPinVisible(state, toInfo.pin)) {
-      connectedSymbolIds.add(edge.target);
-    }
+    if (fromInfo.visibleSymbolId) connectedSymbolIds.add(fromInfo.visibleSymbolId);
+    if (toInfo.visibleSymbolId) connectedSymbolIds.add(toInfo.visibleSymbolId);
 
     if (fromInfo.anchor === toInfo.anchor) continue;
 
     const direction: WireDirection =
-      activeId !== null && edge.source === activeId
+      activeId !== null && sourceScope === activeId
         ? 'out'
-        : activeId !== null && edge.target === activeId
+        : activeId !== null && targetScope === activeId
           ? 'in'
-          : sourceSelected
+          : sourceScope !== null
             ? 'out'
             : 'in';
     const inferred = edge.confidence === 'INFERRED';

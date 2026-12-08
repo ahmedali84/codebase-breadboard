@@ -29,6 +29,7 @@ export const HIDDEN_SECTION_ANCHOR_PREFIX = 'hidden-section:';
 export const SYMBOL_ANCHOR_PREFIX = 'symbol:';
 
 const EMPTY_SYMBOLS: readonly BreadboardSymbol[] = [];
+const EMPTY_EXPANDED_SYMBOLS: ReadonlySet<string> = new Set();
 
 export type NodeAction = 'expand' | 'collapse' | 'toggle';
 
@@ -37,6 +38,8 @@ export interface PinView {
   readonly nodeState: BreadboardNodeState;
   /** Rendered inline under an expanded pin; empty while collapsed. */
   readonly symbols: readonly BreadboardSymbol[];
+  /** Owner symbol ids inside `symbols` whose direct members are currently expanded. */
+  readonly expandedSymbolIds: ReadonlySet<string>;
   readonly hiddenSymbolCount: number;
 }
 
@@ -73,6 +76,13 @@ export function nodeStateOf(state: BreadboardGraphUiState, pinId: string): Bread
   return state.nodeStates[pinId] === 'expanded' ? 'expanded' : 'collapsed';
 }
 
+export function symbolStateOf(
+  state: BreadboardGraphUiState,
+  symbolId: string,
+): BreadboardNodeState {
+  return state.symbolStates?.[symbolId] === 'expanded' ? 'expanded' : 'collapsed';
+}
+
 /**
  * Resolve one interaction to the node's next state.
  *
@@ -104,10 +114,29 @@ export function withNodeState(
   return { ...state, nodeStates };
 }
 
-/** Clear every expanded node; ordering is untouched. */
+/** Return a new state with one owner symbol's state applied, or the same object when unchanged. */
+export function withSymbolState(
+  state: BreadboardGraphUiState,
+  symbolId: string,
+  next: BreadboardNodeState,
+): BreadboardGraphUiState {
+  if (symbolStateOf(state, symbolId) === next) return state;
+
+  const symbolStates = { ...(state.symbolStates ?? {}) };
+  if (next === 'collapsed') delete symbolStates[symbolId];
+  else symbolStates[symbolId] = next;
+  return { ...state, symbolStates };
+}
+
+/** Clear every expanded file and owner symbol; ordering is untouched. */
 export function collapseAllNodes(state: BreadboardGraphUiState): BreadboardGraphUiState {
-  if (Object.keys(state.nodeStates).length === 0) return state;
-  return { ...state, nodeStates: {} };
+  if (
+    Object.keys(state.nodeStates).length === 0 &&
+    Object.keys(state.symbolStates ?? {}).length === 0
+  ) {
+    return state;
+  }
+  return { ...state, nodeStates: {}, symbolStates: {} };
 }
 
 export function clampRailColumns(value: number): number {
@@ -422,10 +451,42 @@ function capSymbols(symbols: readonly BreadboardSymbol[]): {
   };
 }
 
+function visiblePinSymbols(
+  symbols: readonly BreadboardSymbol[],
+  state: BreadboardGraphUiState,
+): readonly BreadboardSymbol[] {
+  let hasCollapsedMember = false;
+  for (const symbol of symbols) {
+    if (symbol.parentId && symbolStateOf(state, symbol.parentId) !== 'expanded') {
+      hasCollapsedMember = true;
+      break;
+    }
+  }
+  if (!hasCollapsedMember) return symbols;
+  return symbols.filter(
+    (symbol) => !symbol.parentId || symbolStateOf(state, symbol.parentId) === 'expanded',
+  );
+}
+
+function expandedOwnersIn(
+  symbols: readonly BreadboardSymbol[],
+  state: BreadboardGraphUiState,
+): ReadonlySet<string> {
+  let expanded: Set<string> | null = null;
+  for (const symbol of symbols) {
+    if ((symbol.memberCount ?? 0) > 0 && symbolStateOf(state, symbol.id) === 'expanded') {
+      if (!expanded) expanded = new Set<string>();
+      expanded.add(symbol.id);
+    }
+  }
+  return expanded ?? EMPTY_EXPANDED_SYMBOLS;
+}
+
 /**
  * Flatten the canonical graph into the rails the canvas paints.
  *
- * An expanded pin keeps its row and carries a capped slice of its symbols inline;
+ * An expanded pin keeps its row and carries a capped slice of its visible
+ * symbols inline (with members hidden until their owner symbol is expanded);
  * a state stored for a pin without symbols (or for a pin that no longer exists)
  * is ignored.
  */
@@ -449,11 +510,23 @@ export function buildRailViews(
             const nodeState = pin.symbols.length > 0 ? nodeStateOf(state, pin.id) : 'collapsed';
 
             if (nodeState === 'expanded') {
-              const visible = capSymbols(pin.symbols);
-              return { pin, nodeState, symbols: visible.symbols, hiddenSymbolCount: visible.hidden };
+              const visible = capSymbols(visiblePinSymbols(pin.symbols, state));
+              return {
+                pin,
+                nodeState,
+                symbols: visible.symbols,
+                expandedSymbolIds: expandedOwnersIn(visible.symbols, state),
+                hiddenSymbolCount: visible.hidden,
+              };
             }
 
-            return { pin, nodeState: 'collapsed', symbols: EMPTY_SYMBOLS, hiddenSymbolCount: 0 };
+            return {
+              pin,
+              nodeState: 'collapsed',
+              symbols: EMPTY_SYMBOLS,
+              expandedSymbolIds: EMPTY_EXPANDED_SYMBOLS,
+              hiddenSymbolCount: 0,
+            };
           });
 
       return {

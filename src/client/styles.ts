@@ -886,6 +886,7 @@ export const BREADBOARD_STYLES = `
 }
 
 .bb-symbol {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -905,6 +906,30 @@ export const BREADBOARD_STYLES = `
 
 .bb-symbols-inline .bb-symbol {
   padding-left: 22px;
+}
+
+.bb-symbols-inline .bb-symbol-member {
+  padding-left: 34px;
+}
+
+.bb-symbols-inline .bb-symbol-member::before {
+  content: '';
+  position: absolute;
+  left: 26px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--dsw-alias-border-l1);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.bb-symbols-inline .bb-symbol-member + .bb-symbol-member::before {
+  top: -1px;
+}
+
+.bb-symbols-inline .bb-symbol-member + .bb-symbol:not(.bb-symbol-member) {
+  margin-top: 3px;
 }
 
 .bb-symbol:hover {
@@ -946,6 +971,15 @@ export const BREADBOARD_STYLES = `
   white-space: nowrap;
   font-size: 11.5px;
   color: var(--dsw-alias-label-secondary);
+}
+
+.bb-symbol[data-bb-node-state="expanded"] .bb-symbol-name {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+.bb-symbol-member .bb-symbol-name {
+  font-size: 11px;
 }
 
 .bb-symbol-slot {

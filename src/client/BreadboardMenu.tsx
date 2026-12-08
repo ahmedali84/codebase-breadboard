@@ -1,5 +1,10 @@
 import React from 'react';
-import type { BreadboardNodeState, BreadboardPin, BreadboardSymbol } from '../shared/types.js';
+import {
+  symbolDisplayName,
+  type BreadboardNodeState,
+  type BreadboardPin,
+  type BreadboardSymbol,
+} from '../shared/types.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
 import { clampMenuPosition } from './menu.js';
 
@@ -149,28 +154,42 @@ export function PinContextMenu({
 
 export interface SymbolContextMenuProps {
   readonly symbol: BreadboardSymbol;
+  readonly nodeState: BreadboardNodeState;
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
+  readonly onExpand: () => void;
+  readonly onCollapse: () => void;
   readonly onPreview: () => void;
   readonly onClose: () => void;
 }
 
 const SYMBOL_MENU_WIDTH = 180;
 const SYMBOL_MENU_HEIGHT = 44;
+const OWNER_SYMBOL_MENU_HEIGHT = 112;
 
-/** Symbol menu: Preview is the only action, matching the Active Node Bar. */
+/**
+ * Symbol menu: Preview for leaf symbols, plus Expand / Collapse for owner
+ * symbols (e.g. classes with members), matching the pin menu contract.
+ */
 export function SymbolContextMenu({
   symbol,
+  nodeState,
   point,
   containerSize,
+  onExpand,
+  onCollapse,
   onPreview,
   onClose,
 }: SymbolContextMenuProps) {
+  const memberCount = symbol.memberCount ?? 0;
+  const isOwner = memberCount > 0;
+  const estimatedHeight = isOwner ? OWNER_SYMBOL_MENU_HEIGHT : SYMBOL_MENU_HEIGHT;
+  const availability = nodeActionAvailability(memberCount, nodeState);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = React.useState(() =>
     clampMenuPosition(point, containerSize, {
       width: SYMBOL_MENU_WIDTH,
-      height: SYMBOL_MENU_HEIGHT,
+      height: estimatedHeight,
     }),
   );
 
@@ -180,12 +199,12 @@ export function SymbolContextMenu({
     const next = clampMenuPosition(
       point,
       containerSize,
-      { width: menu.offsetWidth || SYMBOL_MENU_WIDTH, height: menu.offsetHeight || SYMBOL_MENU_HEIGHT },
+      { width: menu.offsetWidth || SYMBOL_MENU_WIDTH, height: menu.offsetHeight || estimatedHeight },
     );
     setPosition((previous) =>
       previous.left === next.left && previous.top === next.top ? previous : next,
     );
-  }, [point, containerSize]);
+  }, [point, containerSize, estimatedHeight]);
 
   React.useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -219,24 +238,49 @@ export function SymbolContextMenu({
     menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }, []);
 
+  const run = (action: () => void) => () => {
+    onClose();
+    action();
+  };
+
   return (
     <div
       ref={menuRef}
       className="bb-menu"
       role="menu"
-      aria-label={`Actions for ${symbol.label}`}
+      aria-label={`Actions for ${symbolDisplayName(symbol)}`}
       data-bb-menu="symbol"
       style={{ left: position.left, top: position.top }}
       onContextMenu={(event) => event.preventDefault()}
     >
+      {isOwner ? (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="bb-menu-item"
+            disabled={!availability.expand}
+            onClick={run(onExpand)}
+          >
+            Expand
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="bb-menu-item"
+            disabled={!availability.collapse}
+            onClick={run(onCollapse)}
+          >
+            Collapse
+          </button>
+          <div className="bb-menu-sep" role="separator" />
+        </>
+      ) : null}
       <button
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        onClick={() => {
-          onClose();
-          onPreview();
-        }}
+        onClick={run(onPreview)}
       >
         Preview
       </button>

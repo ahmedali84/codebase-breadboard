@@ -156,4 +156,61 @@ describe('BreadboardEngine (CBM integration)', () => {
       engine.dispose();
     }
   });
+
+  test('nests Python class methods under their owning class via CBM DEFINES_METHOD', async () => {
+    const probeEngine = new BreadboardEngine();
+    const env = await probeEngine.checkEnvironment();
+    probeEngine.dispose();
+    if (!env.cbmAvailable) {
+      return;
+    }
+
+    const repo = mkdtempSync(join(tmpdir(), 'breadboard-cbm-py-'));
+    const profile = mkdtempSync(join(tmpdir(), 'breadboard-cbm-py-profile-'));
+    temporaryDirectories.push(repo, profile);
+    process.env.DSH_PROFILE_DIR = profile;
+
+    writeFileSync(
+      join(repo, 'ops.py'),
+      [
+        'class AddTrait:',
+        '    def poll(self):',
+        '        return True',
+        '    def execute(self):',
+        '        return 1',
+        '',
+        'class AddRule:',
+        '    class Helper:',
+        '        def run(self):',
+        '            return 2',
+        '    def execute(self):',
+        '        return 3',
+        '',
+        'def register():',
+        '    return None',
+        '',
+      ].join('\n'),
+    );
+
+    const engine = new BreadboardEngine();
+    try {
+      const state = await engine.getWorkspaceState(repo, { wait: true });
+      expect(state.status).toBe('ready');
+      const opsPin = state.graph!.rails
+        .flatMap((r) => r.sections.flatMap((s) => s.pins))
+        .find((p) => p.filePath === 'ops.py')!;
+      expect(opsPin.symbols.map((s) => [s.label, s.parentLabel ?? null])).toEqual([
+        ['AddRule', null],
+        ['execute', 'AddRule'],
+        ['AddRule.Helper', null],
+        ['run', 'AddRule.Helper'],
+        ['AddTrait', null],
+        ['execute', 'AddTrait'],
+        ['poll', 'AddTrait'],
+        ['register', null],
+      ]);
+    } finally {
+      engine.dispose();
+    }
+  });
 });

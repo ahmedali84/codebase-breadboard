@@ -35,7 +35,7 @@ const MAX_FOLDED_SECTIONS_PER_RAIL = 5000;
 const MAX_ID_LENGTH = 4096;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_RAIL_COLUMNS = 3;
-const SUPPORTED_VERSIONS = new Set([1, BREADBOARD_UI_STATE_VERSION]);
+const SUPPORTED_VERSIONS = new Set([1, 2, BREADBOARD_UI_STATE_VERSION]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -131,6 +131,7 @@ export function sanitizeGraphUiState(value: unknown): BreadboardGraphUiState {
     railOrder: sanitizeIdList(value.railOrder, MAX_RAILS),
     pinOrder: sanitizePinOrder(value.pinOrder),
     nodeStates: sanitizeNodeStates(value.nodeStates),
+    symbolStates: sanitizeNodeStates(value.symbolStates),
     railColumns: sanitizeRailColumns(value.railColumns),
     hiddenRails: sanitizeIdList(value.hiddenRails, MAX_RAILS),
     foldedSections: sanitizeFoldedSections(value.foldedSections),
