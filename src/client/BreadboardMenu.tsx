@@ -18,12 +18,13 @@ export interface PinContextMenuProps {
   readonly onCopyPath: () => void;
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
+  readonly onSelectChildren: () => void;
   readonly onOpenPreview: () => void;
   readonly onClose: () => void;
 }
 
 const MENU_WIDTH = 210;
-const MENU_HEIGHT_ESTIMATE = 190;
+const MENU_HEIGHT_ESTIMATE = 220;
 
 /**
  * Breadboard-specific pin menu.
@@ -41,6 +42,7 @@ export function PinContextMenu({
   onCopyPath,
   onExpand,
   onCollapse,
+  onSelectChildren,
   onOpenPreview,
   onClose,
 }: PinContextMenuProps) {
@@ -136,6 +138,15 @@ export function PinContextMenu({
       >
         Collapse
       </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        disabled={!availability.selectChildren}
+        onClick={run(onSelectChildren)}
+      >
+        Select children
+      </button>
       <div className="bb-menu-sep" role="separator" />
       <button
         type="button"
@@ -159,17 +170,19 @@ export interface SymbolContextMenuProps {
   readonly containerSize: { readonly width: number; readonly height: number };
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
+  readonly onSelectChildren: () => void;
   readonly onPreview: () => void;
   readonly onClose: () => void;
 }
 
 const SYMBOL_MENU_WIDTH = 180;
 const SYMBOL_MENU_HEIGHT = 44;
-const OWNER_SYMBOL_MENU_HEIGHT = 112;
+const OWNER_SYMBOL_MENU_HEIGHT = 144;
 
 /**
- * Symbol menu: Preview for leaf symbols, plus Expand / Collapse for owner
- * symbols (e.g. classes with members), matching the pin menu contract.
+ * Symbol menu: Preview for leaf symbols, plus Expand / Collapse / Select
+ * children for owner symbols (e.g. classes with members), matching the pin menu
+ * contract.
  */
 export function SymbolContextMenu({
   symbol,
@@ -178,6 +191,7 @@ export function SymbolContextMenu({
   containerSize,
   onExpand,
   onCollapse,
+  onSelectChildren,
   onPreview,
   onClose,
 }: SymbolContextMenuProps) {
@@ -272,6 +286,15 @@ export function SymbolContextMenu({
             onClick={run(onCollapse)}
           >
             Collapse
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="bb-menu-item"
+            disabled={!availability.selectChildren}
+            onClick={run(onSelectChildren)}
+          >
+            Select children
           </button>
           <div className="bb-menu-sep" role="separator" />
         </>

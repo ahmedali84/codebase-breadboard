@@ -36,7 +36,12 @@ import {
   type NodeAction,
 } from './canvas/layout.js';
 import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
-import { buildSymbolWireSelection, toggleSymbolSelection } from './canvas/symbol-wires.js';
+import {
+  buildSymbolWireSelection,
+  directOwnerChildSymbolIds,
+  directPinChildSymbolIds,
+  toggleSymbolSelection,
+} from './canvas/symbol-wires.js';
 import { useCanvasViewport } from './canvas/useCanvasViewport.js';
 import { useGraphUiState } from './canvas/useGraphUiState.js';
 import { copyToClipboard } from './clipboard.js';
@@ -505,6 +510,34 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       handleSymbolAction(symbolId, 'toggle');
     },
     [handleSymbolAction],
+  );
+
+  const handleSelectPinChildren = React.useCallback(
+    (pinId: string) => {
+      const pin = pinsById.get(pinId);
+      if (!pin) return;
+      const children = directPinChildSymbolIds(pin);
+      if (children.length === 0) return;
+      updateUiState((previous) => withNodeState(previous, pinId, 'expanded'));
+      setRawSelection((previous) => (previous.length === 0 ? previous : []));
+      setRawSymbolSelection(children);
+    },
+    [pinsById, updateUiState],
+  );
+
+  const handleSelectSymbolChildren = React.useCallback(
+    (symbolId: string) => {
+      const entry = symbolsById.get(symbolId);
+      if (!entry) return;
+      const children = directOwnerChildSymbolIds(entry.pin, symbolId);
+      if (children.length === 0) return;
+      updateUiState((previous) =>
+        withSymbolState(withNodeState(previous, entry.pin.id, 'expanded'), symbolId, 'expanded'),
+      );
+      setRawSelection((previous) => (previous.length === 0 ? previous : []));
+      setRawSymbolSelection(children);
+    },
+    [symbolsById, updateUiState],
   );
 
   const handlePinContextMenu = React.useCallback(
@@ -1018,6 +1051,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onCopyPath={() => void handleCopyPath(menuPin)}
           onExpand={() => handleNodeAction(menuPin.id, 'expand')}
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
+          onSelectChildren={() => handleSelectPinChildren(menuPin.id)}
           onOpenPreview={() => handleOpenPreview(menuPin)}
           onClose={() => setMenu(null)}
         />
@@ -1030,6 +1064,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           containerSize={rootSize}
           onExpand={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'expand')}
           onCollapse={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'collapse')}
+          onSelectChildren={() => handleSelectSymbolChildren(symbolMenuEntry.symbol.id)}
           onPreview={() => handleOpenPreview(symbolMenuEntry.pin, symbolMenuEntry.symbol)}
           onClose={() => setSymbolMenu(null)}
         />

@@ -36,8 +36,8 @@ Instead of circular force-directed hairballs that waste vertical space and force
 - `Ctrl + Click` node → toggle multi-selection (latest added becomes active node).
 - `Click` empty canvas → deselect all.
 - `Double-click` node → toggle **Expand** (symbols dissolve inline beneath the file row).
-- `Right-click` node → context menu: Copy filepath · Expand · Collapse · Preview.
-- `Right-click` symbol → Preview (opens the parent file at the symbol's source line).
+- `Right-click` node → context menu: Copy filepath · Expand · Collapse · Select children · Preview (`Select children` auto-expands when collapsed and selects direct top-level symbols).
+- `Right-click` symbol → Preview (opens the parent file at the symbol's source line); owner symbols also offer Expand · Collapse · Select children (auto-expands when collapsed and selects direct members).
   - *State rule:* Each node’s expansion state is mutually exclusive (`collapsed | expanded`). **Collapse All** resets it. Expanded symbols render inline beneath the file row, which stays selectable and anchored for its wires, and each symbol marker uses the same right-hand pin slot as its file. Standard Map graphs cover code files only and list callable/type declarations (`Function`, `Method`, `Class`, `Interface`, `Type`, etc.); `Variable`, container (`File`/`Module`), and doc (`Section`) nodes stay out of expanded symbol rows while remaining in the raw CBM SQLite graph.
 - **Navigation (spreadsheet conventions):**
   - `Wheel` → scroll vertically

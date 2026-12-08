@@ -38,6 +38,32 @@ function buildSymbolPins(pinsById: ReadonlyMap<string, BreadboardPin>): Readonly
 }
 
 /**
+ * Direct child symbol ids for a file pin: top-level symbols only.
+ *
+ * Members owned by a container symbol (e.g. class methods) are excluded so the
+ * selection stays at one level and respects ancestor/descendant exclusion.
+ */
+export function directPinChildSymbolIds(pin: BreadboardPin): readonly string[] {
+  const ids: string[] = [];
+  for (const symbol of pin.symbols) {
+    if (!symbol.parentId) ids.push(symbol.id);
+  }
+  return ids;
+}
+
+/** Direct child symbol ids for an owner symbol (e.g. methods of a class). */
+export function directOwnerChildSymbolIds(
+  pin: BreadboardPin,
+  ownerSymbolId: string,
+): readonly string[] {
+  const ids: string[] = [];
+  for (const symbol of pin.symbols) {
+    if (symbol.parentId === ownerSymbolId) ids.push(symbol.id);
+  }
+  return ids;
+}
+
+/**
  * Update symbol selection with ancestor/descendant exclusion.
  *
  * A container symbol (e.g. a class) and its own members (methods) cannot be

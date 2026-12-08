@@ -325,28 +325,32 @@ describe('rail layout state', () => {
 });
 
 describe('node action availability', () => {
-  test('a collapsed pin with symbols can expand', () => {
+  test('a collapsed pin with symbols can expand or select children', () => {
     expect(nodeActionAvailability(3, 'collapsed')).toEqual({
       expand: true,
       collapse: false,
+      selectChildren: true,
     });
   });
 
-  test('an expanded pin can only collapse', () => {
+  test('an expanded pin can collapse or select children', () => {
     expect(nodeActionAvailability(3, 'expanded')).toEqual({
       expand: false,
       collapse: true,
+      selectChildren: true,
     });
   });
 
-  test('a pin without symbols cannot expand or collapse', () => {
+  test('a pin without symbols cannot expand or select children', () => {
     expect(nodeActionAvailability(0, 'collapsed')).toEqual({
       expand: false,
       collapse: false,
+      selectChildren: false,
     });
     expect(nodeActionAvailability(0, 'expanded')).toEqual({
       expand: false,
       collapse: true,
+      selectChildren: false,
     });
   });
 });

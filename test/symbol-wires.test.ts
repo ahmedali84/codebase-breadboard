@@ -5,6 +5,8 @@ import {
 } from '../src/client/canvas/layout.js';
 import {
   buildSymbolWireSelection,
+  directOwnerChildSymbolIds,
+  directPinChildSymbolIds,
   toggleSymbolSelection,
 } from '../src/client/canvas/symbol-wires.js';
 import type {
@@ -262,5 +264,34 @@ describe('toggleSymbolSelection', () => {
     expect(toggleSymbolSelection(['ops.OpA', 'ops.OpB'], 'ops.OpA.exec', false, parentOf)).toEqual([
       'ops.OpA.exec',
     ]);
+  });
+});
+
+describe('direct child selection', () => {
+  const mixedPin: BreadboardPin = {
+    ...pin('src/ops.ts', []),
+    symbolCount: 5,
+    symbols: [
+      { ...symbol('ops.OpA'), kind: 'class', memberCount: 2 },
+      { ...symbol('ops.OpA.exec'), kind: 'method', parentId: 'ops.OpA', parentLabel: 'OpA' },
+      { ...symbol('ops.OpA.poll'), kind: 'method', parentId: 'ops.OpA', parentLabel: 'OpA' },
+      { ...symbol('ops.OpB'), kind: 'class', memberCount: 1 },
+      { ...symbol('ops.OpB.run'), kind: 'method', parentId: 'ops.OpB', parentLabel: 'OpB' },
+      symbol('ops.helper'),
+    ],
+  };
+
+  test('directPinChildSymbolIds selects only top-level symbols in order', () => {
+    expect(directPinChildSymbolIds(mixedPin)).toEqual(['ops.OpA', 'ops.OpB', 'ops.helper']);
+    expect(directPinChildSymbolIds(pin('src/empty.ts', []))).toEqual([]);
+  });
+
+  test('directOwnerChildSymbolIds selects only direct members of the requested owner', () => {
+    expect(directOwnerChildSymbolIds(mixedPin, 'ops.OpA')).toEqual([
+      'ops.OpA.exec',
+      'ops.OpA.poll',
+    ]);
+    expect(directOwnerChildSymbolIds(mixedPin, 'ops.OpB')).toEqual(['ops.OpB.run']);
+    expect(directOwnerChildSymbolIds(mixedPin, 'ops.helper')).toEqual([]);
   });
 });

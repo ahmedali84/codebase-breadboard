@@ -3,13 +3,15 @@ import type { BreadboardNodeState } from '../../shared/types.js';
 export interface NodeActionAvailability {
   readonly expand: boolean;
   readonly collapse: boolean;
+  readonly selectChildren: boolean;
 }
 
 /**
- * Which Expand / Collapse affordances apply to one pin.
+ * Which Expand / Collapse / Select children affordances apply to one node.
  *
- * A pin without symbols cannot reveal children, so Expand is unavailable;
- * Collapse only applies while the pin is expanded.
+ * A node without children cannot expand or select children; Collapse only
+ * applies while the node is expanded, while Select children stays available
+ * when collapsed and auto-expands before selecting direct children.
  */
 export function nodeActionAvailability(
   symbolCount: number,
@@ -19,5 +21,6 @@ export function nodeActionAvailability(
   return {
     expand: hasSymbols && nodeState !== 'expanded',
     collapse: nodeState === 'expanded',
+    selectChildren: hasSymbols,
   };
 }
