@@ -34,6 +34,24 @@ function symbolTitle(symbol: BreadboardSymbol, expanded: boolean): string {
   return parts.join('\n');
 }
 
+/** Whether a pointer event landed on a visible disclosure caret. */
+export function isCaretClick(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.bb-caret-toggle') !== null;
+}
+
+/** Quiet `▸` / `▾` disclosure cue shared by expandable files and owner symbols. */
+export function DisclosureCaret({ visible }: { readonly visible: boolean }) {
+  return (
+    <span className={visible ? 'bb-caret bb-caret-toggle' : 'bb-caret'} aria-hidden="true">
+      {visible ? (
+        <svg viewBox="0 0 8 8" width={8} height={8} focusable="false">
+          <path d="M2.25 1.5 L6.25 4 L2.25 6.5 Z" fill="currentColor" />
+        </svg>
+      ) : null}
+    </span>
+  );
+}
+
 /**
  * Child symbol rows for an expanded file.
  *
@@ -97,11 +115,16 @@ export function SymbolList({
               register(symbol.id, element);
             }}
             onClick={(event) => {
+              if (isExpandable && isCaretClick(event.target)) {
+                onToggle(symbol.id);
+                return;
+              }
               onPress(symbol.id, event.ctrlKey || event.metaKey);
             }}
             onDoubleClick={
               isExpandable
-                ? () => {
+                ? (event) => {
+                    if (isCaretClick(event.target)) return;
                     onToggle(symbol.id);
                   }
                 : undefined
@@ -110,6 +133,7 @@ export function SymbolList({
               onContextMenu(symbol.id, event);
             }}
           >
+            {!isMember ? <DisclosureCaret visible={isExpandable} /> : null}
             <span className="bb-symbol-name">{symbol.label}</span>
             <span className="bb-symbol-slot" data-bb-symbol-slot>
               <span

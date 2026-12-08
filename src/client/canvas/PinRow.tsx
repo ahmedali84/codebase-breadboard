@@ -7,7 +7,7 @@ import type {
 import type { DropPosition } from './layout.js';
 import { diffStatusLabel, pinTone, symbolToneColor } from './diff.js';
 import { markerSize } from './model.js';
-import { SymbolList } from './SymbolList.js';
+import { DisclosureCaret, isCaretClick, SymbolList } from './SymbolList.js';
 
 /** Shared drag callbacks so memoized pin rows do not take per-render closures. */
 export interface PinDragController {
@@ -112,6 +112,7 @@ const PinRow = React.memo(function PinRow({
 }: PinRowProps) {
   const size = markerSize(pin.normalizedSize);
   const tone = pinTone(pin);
+  const isExpandable = pin.symbols.length > 0;
   const setRef = React.useCallback(
     (element: HTMLButtonElement | null) => {
       register(pin.id, element);
@@ -153,10 +154,10 @@ const PinRow = React.memo(function PinRow({
         type="button"
         className={`bb-pin${pin.isOrphan ? ' bb-pin-orphan' : ''}`}
         aria-pressed={selected}
-        aria-expanded={nodeState !== 'collapsed'}
+        aria-expanded={isExpandable ? nodeState === 'expanded' : undefined}
         data-bb-active={active ? 'true' : undefined}
         data-bb-pin={pin.id}
-        data-bb-node-state={nodeState}
+        data-bb-node-state={isExpandable ? nodeState : undefined}
         data-bb-diff={pin.diffStatus ?? undefined}
         title={pinTitle(pin, nodeState)}
         draggable
@@ -166,15 +167,21 @@ const PinRow = React.memo(function PinRow({
         }}
         onDragEnd={dnd.end}
         onClick={(event) => {
+          if (isExpandable && isCaretClick(event.target)) {
+            onToggle(pin.id);
+            return;
+          }
           onPress(pin.id, event.ctrlKey || event.metaKey);
         }}
-        onDoubleClick={() => {
+        onDoubleClick={(event) => {
+          if (!isExpandable || isCaretClick(event.target)) return;
           onToggle(pin.id);
         }}
         onContextMenu={(event) => {
           onContextMenu(pin.id, event);
         }}
       >
+        <DisclosureCaret visible={isExpandable} />
         <span className="bb-pin-label">{pin.fileName}</span>
         <span className="bb-pin-slot" data-bb-pin-slot>
           <span className="bb-pin-marker" style={markerStyle} />

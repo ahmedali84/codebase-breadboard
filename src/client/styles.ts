@@ -785,10 +785,10 @@ export const BREADBOARD_STYLES = `
 .bb-pin {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   width: 100%;
   height: 26px;
-  padding: 0 2px 0 4px;
+  padding: 0 2px 0 1px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -796,6 +796,49 @@ export const BREADBOARD_STYLES = `
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.bb-caret {
+  flex: 0 0 12px;
+  width: 12px;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--dsw-alias-label-tertiary);
+  opacity: 0.75;
+  pointer-events: none;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.bb-caret-toggle {
+  pointer-events: auto;
+}
+
+.bb-caret svg {
+  display: block;
+  transition: transform 120ms ease;
+}
+
+.bb-pin:hover .bb-caret,
+.bb-symbol:hover .bb-caret,
+.bb-pin[data-bb-node-state="expanded"] .bb-caret,
+.bb-symbol[data-bb-node-state="expanded"] .bb-caret {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 1;
+}
+
+.bb-pin .bb-caret-toggle:hover,
+.bb-symbol .bb-caret-toggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+  opacity: 1;
+}
+
+.bb-pin[data-bb-node-state="expanded"] .bb-caret svg,
+.bb-symbol[data-bb-node-state="expanded"] .bb-caret svg {
+  transform: rotate(90deg);
 }
 
 .bb-pin:hover {
@@ -841,6 +884,7 @@ export const BREADBOARD_STYLES = `
 .bb-pin-slot {
   flex: 0 0 24px;
   width: 24px;
+  margin-left: 6px;
   align-self: stretch;
   display: flex;
   align-items: center;
@@ -878,7 +922,7 @@ export const BREADBOARD_STYLES = `
 .bb-symbols-inline::before {
   content: '';
   position: absolute;
-  left: 12px;
+  left: 7px;
   top: 0;
   bottom: 0;
   width: 1px;
@@ -889,11 +933,11 @@ export const BREADBOARD_STYLES = `
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   width: 100%;
   height: 22px;
   min-width: 0;
-  padding: 0 2px 0 4px;
+  padding: 0 2px 0 2px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -905,17 +949,17 @@ export const BREADBOARD_STYLES = `
 }
 
 .bb-symbols-inline .bb-symbol {
-  padding-left: 22px;
+  padding-left: 13px;
 }
 
 .bb-symbols-inline .bb-symbol-member {
-  padding-left: 34px;
+  padding-left: 32px;
 }
 
 .bb-symbols-inline .bb-symbol-member::before {
   content: '';
   position: absolute;
-  left: 26px;
+  left: 19px;
   top: 0;
   bottom: 0;
   width: 1px;
@@ -985,6 +1029,7 @@ export const BREADBOARD_STYLES = `
 .bb-symbol-slot {
   flex: 0 0 24px;
   width: 24px;
+  margin-left: 6px;
   align-self: stretch;
   display: flex;
   align-items: center;
@@ -1008,7 +1053,7 @@ export const BREADBOARD_STYLES = `
 }
 
 .bb-symbols-inline .bb-symbol-more {
-  padding-left: 22px;
+  padding-left: 27px;
 }
 
 /* Wires */
