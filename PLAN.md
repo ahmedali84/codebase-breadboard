@@ -25,7 +25,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Triggered from the right-sidebar Guide (`+`) or via `/breadboard` in chat.
    - **Top Bar:** Active graph name (quick-switcher dropdown) · Collapse All · Refresh · Manage Graphs.
    - **Canvas:** Breadboard rails + SVG jumper wires.
-   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Expand / Collapse, Open in DSH preview.
+   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Expand / Collapse, Expand/Collapse connected *(for symbols)*, Open in DSH preview.
    - **Status Bar:** Node stats (total / files / symbols; in Diff mode `+A ~M -D` + git range) · CBM sync badge · Zoom controls (`- 100% + Fit`).
 2. **Main Plugin Manager (`sidebar.panellist` + main panel)** *(Phase 5)*:
    - Unified graph list (`Map` / `Diff` badges + filter pills), active indicator, git-unavailable guard.
@@ -37,7 +37,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
 - `Click` empty canvas → deselect all.
 - `Double-click` node → toggle **Expand** (symbols dissolve inline beneath the file row).
 - `Right-click` node → context menu: Copy filepath · Expand · Collapse · Select children · Preview (`Select children` auto-expands when collapsed and selects direct top-level symbols).
-- `Right-click` symbol → Preview (opens the parent file at the symbol's source line); owner symbols also offer Expand · Collapse · Select children (auto-expands when collapsed and selects direct members).
+- `Right-click` symbol → Expand connected / Collapse connected (stateless toggle revealing connected remote files, hidden rails, folded sections, and connected owner classes to the lowest level; switches to Collapse connected only when all connected targets are already expanded) · Preview (opens the parent file at the symbol's source line); owner symbols also offer Expand · Collapse · Select children (auto-expands when collapsed and selects direct members).
   - *State rule:* Each node’s expansion state is mutually exclusive (`collapsed | expanded`). **Collapse All** resets it. Expanded symbols render inline beneath the file row, which stays selectable and anchored for its wires, and each symbol marker uses the same right-hand pin slot as its file. Standard Map graphs cover code files only and list callable/type declarations (`Function`, `Method`, `Class`, `Interface`, `Type`, etc.); `Variable`, container (`File`/`Module`), and doc (`Section`) nodes stay out of expanded symbol rows while remaining in the raw CBM SQLite graph.
 - **Navigation (spreadsheet conventions):**
   - `Wheel` → scroll vertically

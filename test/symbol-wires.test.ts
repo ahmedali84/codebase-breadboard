@@ -4,7 +4,9 @@ import {
   symbolAnchorId,
 } from '../src/client/canvas/layout.js';
 import {
+  applyConnectedSymbolsAction,
   buildSymbolWireSelection,
+  connectedSymbolsSummary,
   directOwnerChildSymbolIds,
   directPinChildSymbolIds,
   toggleSymbolSelection,
@@ -293,5 +295,230 @@ describe('direct child selection', () => {
     ]);
     expect(directOwnerChildSymbolIds(mixedPin, 'ops.OpB')).toEqual(['ops.OpB.run']);
     expect(directOwnerChildSymbolIds(mixedPin, 'ops.helper')).toEqual([]);
+  });
+});
+
+describe('connected symbol expand/collapse toggle', () => {
+  const uiPin: BreadboardPin = {
+    ...pin('src/ui.py', [], 'src'),
+    symbolCount: 6,
+    symbols: [
+      { ...symbol('ui.TokenPanel'), label: 'TokenPanel', kind: 'class', memberCount: 2 },
+      { ...symbol('ui.TokenPanel.draw'), label: 'draw', kind: 'method', parentId: 'ui.TokenPanel', parentLabel: 'TokenPanel' },
+      { ...symbol('ui.TokenPanel.helper'), label: 'helper', kind: 'method', parentId: 'ui.TokenPanel', parentLabel: 'TokenPanel' },
+      { ...symbol('ui.OtherPanel'), label: 'OtherPanel', kind: 'class', memberCount: 1 },
+      { ...symbol('ui.OtherPanel.render'), label: 'render', kind: 'method', parentId: 'ui.OtherPanel', parentLabel: 'OtherPanel' },
+      { ...symbol('ui.top_fn'), label: 'top_fn', kind: 'function' },
+    ],
+  };
+
+  const functionsPin: BreadboardPin = {
+    ...pin('src/utils/functions.py', [], 'src'),
+    sectionId: 'utils',
+    symbolCount: 5,
+    symbols: [
+      { ...symbol('fn.format'), label: 'format', kind: 'function' },
+      { ...symbol('fn.Helper'), label: 'Helper', kind: 'class', memberCount: 1 },
+      { ...symbol('fn.Helper.compute'), label: 'compute', kind: 'method', parentId: 'fn.Helper', parentLabel: 'Helper' },
+      { ...symbol('fn.Unused'), label: 'Unused', kind: 'class', memberCount: 1 },
+      { ...symbol('fn.Unused.noop'), label: 'noop', kind: 'method', parentId: 'fn.Unused', parentLabel: 'Unused' },
+    ],
+  };
+
+  const remotePin: BreadboardPin = {
+    ...pin('lib/remote.py', [], 'lib'),
+    symbolCount: 2,
+    symbols: [
+      { ...symbol('rem.Base'), label: 'Base', kind: 'class', memberCount: 1 },
+      { ...symbol('rem.Base.init'), label: 'init', kind: 'method', parentId: 'rem.Base', parentLabel: 'Base' },
+    ],
+  };
+
+  const unrelatedPin: BreadboardPin = {
+    ...pin('src/unrelated.py', ['unrel.fn'], 'src'),
+  };
+
+  const graphPins = new Map<string, BreadboardPin>([
+    ['src/ui.py', uiPin],
+    ['src/utils/functions.py', functionsPin],
+    ['lib/remote.py', remotePin],
+    ['src/unrelated.py', unrelatedPin],
+  ]);
+
+  const graphEdges: readonly BreadboardSymbolEdge[] = [
+    // Outgoing from member of TokenPanel to top-level function and nested method in folded section
+    edge('ui.TokenPanel.draw', 'fn.format'),
+    edge('ui.TokenPanel.draw', 'fn.Helper.compute'),
+    // Incoming from remote class itself (not its member) in a hidden rail
+    edge('rem.Base', 'ui.TokenPanel'),
+    // Intra-class call inside TokenPanel (ignored when TokenPanel is active)
+    edge('ui.TokenPanel.draw', 'ui.TokenPanel.helper'),
+    // Same-file top-level call
+    edge('ui.TokenPanel.draw', 'ui.top_fn'),
+  ];
+
+  test('expands hidden rails, folded sections, remote files, and connected owner classes only, then flips to collapse', () => {
+    const initial: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'src/ui.py': 'expanded',
+        'src/unrelated.py': 'expanded',
+      },
+      symbolStates: {
+        'fn.Unused': 'collapsed',
+      },
+      hiddenRails: ['lib'],
+      foldedSections: { src: ['utils'] },
+    };
+
+    const before = connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, initial);
+    expect(before.action).toBe('expand');
+    expect(before.pins.map((p) => p.id).sort()).toEqual(['lib/remote.py', 'src/utils/functions.py']);
+    // Only fn.Helper is connected via a member; rem.Base is targeted directly, fn.Unused is unconnected.
+    expect(before.ownerSymbolIds).toEqual(['fn.Helper']);
+
+    const expanded = applyConnectedSymbolsAction(initial, before);
+    expect(expanded.hiddenRails).toEqual([]);
+    expect(expanded.foldedSections).toEqual({});
+    expect(expanded.nodeStates).toEqual({
+      'src/ui.py': 'expanded',
+      'src/unrelated.py': 'expanded',
+      'src/utils/functions.py': 'expanded',
+      'lib/remote.py': 'expanded',
+    });
+    expect(expanded.symbolStates['fn.Helper']).toBe('expanded');
+    expect(expanded.symbolStates['fn.Unused']).toBe('collapsed');
+    expect(expanded.symbolStates['rem.Base']).toBeUndefined();
+
+    // Once all connected targets are revealed and expanded, the toggle flips to collapse.
+    const afterExpand = connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, expanded);
+    expect(afterExpand.action).toBe('collapse');
+
+    // Collapsing closes only connected remote files and connected owner classes,
+    // leaving active pin, unrelated expanded files, rails, and sections untouched.
+    const collapsed = applyConnectedSymbolsAction(expanded, afterExpand);
+    expect(collapsed.hiddenRails).toEqual([]);
+    expect(collapsed.foldedSections).toEqual({});
+    expect(collapsed.nodeStates).toEqual({
+      'src/ui.py': 'expanded',
+      'src/unrelated.py': 'expanded',
+    });
+    expect(collapsed.symbolStates['fn.Helper']).toBeUndefined();
+
+    // Flips cleanly back to expand.
+    const afterCollapse = connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, collapsed);
+    expect(afterCollapse.action).toBe('expand');
+  });
+
+  test('stays on expand in every mixed state (partial files, collapsed owner, hidden rail, folded section)', () => {
+    // One remote file expanded, one collapsed
+    const partialFiles: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: { 'src/ui.py': 'expanded', 'src/utils/functions.py': 'expanded' },
+      symbolStates: { 'fn.Helper': 'expanded' },
+    };
+    expect(connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, partialFiles).action).toBe(
+      'expand',
+    );
+
+    // Both remote files expanded, but connected owner class still collapsed
+    const collapsedOwner: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'src/ui.py': 'expanded',
+        'src/utils/functions.py': 'expanded',
+        'lib/remote.py': 'expanded',
+      },
+    };
+    expect(
+      connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, collapsedOwner).action,
+    ).toBe('expand');
+
+    // Remote files & owner expanded, but one remote file sits in a hidden rail
+    const hiddenRailState: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'src/ui.py': 'expanded',
+        'src/utils/functions.py': 'expanded',
+        'lib/remote.py': 'expanded',
+      },
+      symbolStates: { 'fn.Helper': 'expanded' },
+      hiddenRails: ['lib'],
+    };
+    expect(
+      connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, hiddenRailState).action,
+    ).toBe('expand');
+
+    // Remote files & owner expanded, but one remote file sits in a folded section
+    const foldedSectionState: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'src/ui.py': 'expanded',
+        'src/utils/functions.py': 'expanded',
+        'lib/remote.py': 'expanded',
+      },
+      symbolStates: { 'fn.Helper': 'expanded' },
+      foldedSections: { src: ['utils'] },
+    };
+    expect(
+      connectedSymbolsSummary(graphEdges, 'ui.TokenPanel', graphPins, foldedSectionState).action,
+    ).toBe('expand');
+  });
+
+  test('handles same-file sibling class members without collapsing the active file or active parent class', () => {
+    const sameFileEdges: readonly BreadboardSymbolEdge[] = [
+      edge('ui.TokenPanel.draw', 'ui.TokenPanel.helper'),
+      edge('ui.TokenPanel.draw', 'ui.OtherPanel.render'),
+    ];
+    const base: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: { 'src/ui.py': 'expanded' },
+      symbolStates: { 'ui.TokenPanel': 'expanded' },
+    };
+
+    const summary = connectedSymbolsSummary(sameFileEdges, 'ui.TokenPanel.draw', graphPins, base);
+    expect(summary.pins).toEqual([]);
+    expect(summary.ownerSymbolIds).toEqual(['ui.OtherPanel']);
+    expect(summary.action).toBe('expand');
+
+    const expanded = applyConnectedSymbolsAction(base, summary);
+    expect(expanded.symbolStates).toEqual({
+      'ui.TokenPanel': 'expanded',
+      'ui.OtherPanel': 'expanded',
+    });
+
+    const afterExpand = connectedSymbolsSummary(sameFileEdges, 'ui.TokenPanel.draw', graphPins, expanded);
+    expect(afterExpand.action).toBe('collapse');
+
+    const collapsed = applyConnectedSymbolsAction(expanded, afterExpand);
+    expect(collapsed.nodeStates).toEqual({ 'src/ui.py': 'expanded' });
+    expect(collapsed.symbolStates).toEqual({ 'ui.TokenPanel': 'expanded' });
+  });
+
+  test('returns null action and no-ops for orphans, same-file-only top-level calls, or null active symbol', () => {
+    const state: BreadboardGraphUiState = {
+      ...emptyGraphUiState(),
+      nodeStates: { 'src/ui.py': 'expanded' },
+      symbolStates: { 'ui.TokenPanel': 'expanded' },
+    };
+
+    // Orphan symbol
+    const orphan = connectedSymbolsSummary(graphEdges, 'unrel.fn', graphPins, state);
+    expect(orphan.action).toBeNull();
+    expect(applyConnectedSymbolsAction(state, orphan)).toBe(state);
+
+    // Same-file top-level only + intra-class only
+    const sameFileOnly = connectedSymbolsSummary(
+      [edge('ui.TokenPanel.draw', 'ui.top_fn'), edge('ui.TokenPanel.draw', 'ui.TokenPanel.helper')],
+      'ui.TokenPanel.draw',
+      graphPins,
+      state,
+    );
+    expect(sameFileOnly.action).toBeNull();
+    expect(applyConnectedSymbolsAction(state, sameFileOnly)).toBe(state);
+
+    // Null / unknown active symbol
+    expect(connectedSymbolsSummary(graphEdges, null, graphPins, state).action).toBeNull();
+    expect(connectedSymbolsSummary(graphEdges, 'does.not.exist', graphPins, state).action).toBeNull();
   });
 });

@@ -11,6 +11,7 @@ import {
 import { BreadboardGlyph } from './BreadboardGlyph.js';
 import { diffStatusLabel, pinTone } from './canvas/diff.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
+import type { ConnectedToggleAction } from './canvas/symbol-wires.js';
 import { copyToClipboard } from './clipboard.js';
 
 export interface TopBarProps {
@@ -119,8 +120,10 @@ export interface ActiveNodeBarProps {
   readonly wireCount: number;
   readonly hiddenWireCount: number;
   readonly canPreview: boolean;
+  readonly connectedAction: ConnectedToggleAction | null;
   readonly onClear: () => void;
   readonly onToggleExpand: () => void;
+  readonly onToggleConnected: () => void;
   readonly onOpenPreview: () => void;
 }
 
@@ -170,8 +173,10 @@ export function ActiveNodeBar({
   wireCount,
   hiddenWireCount,
   canPreview,
+  connectedAction,
   onClear,
   onToggleExpand,
+  onToggleConnected,
   onOpenPreview,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
@@ -320,6 +325,23 @@ export function ActiveNodeBar({
         >
           {expandTargetState === 'expanded' ? 'Collapse' : 'Expand'}
         </button>
+        {symbol ? (
+          <button
+            type="button"
+            className="bb-btn bb-btn-small"
+            disabled={connectedAction === null}
+            onClick={onToggleConnected}
+            title={
+              connectedAction === 'collapse'
+                ? 'Collapse connected files and classes'
+                : connectedAction === 'expand'
+                  ? 'Reveal and expand all connected files and classes to the lowest level'
+                  : 'No connected files or classes to expand'
+            }
+          >
+            {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
+          </button>
+        ) : null}
         <span className="bb-actionrow-gap" />
         <button
           type="button"

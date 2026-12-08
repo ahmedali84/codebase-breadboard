@@ -37,7 +37,9 @@ import {
 } from './canvas/layout.js';
 import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
 import {
+  applyConnectedSymbolsAction,
   buildSymbolWireSelection,
+  connectedSymbolsSummary,
   directOwnerChildSymbolIds,
   directPinChildSymbolIds,
   toggleSymbolSelection,
@@ -422,6 +424,26 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const expandedCount = React.useMemo(() => expandedNodeCount(railViews), [railViews]);
   const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
   const symbolMenuEntry = symbolMenu ? symbolsById.get(symbolMenu.symbolId) ?? null : null;
+  const activeConnectedSummary = React.useMemo(
+    () =>
+      connectedSymbolsSummary(
+        graph?.symbolEdges ?? [],
+        activeSymbolId,
+        pinsById,
+        uiState,
+      ),
+    [graph, activeSymbolId, pinsById, uiState],
+  );
+  const symbolMenuConnectedSummary = React.useMemo(() => {
+    if (!symbolMenu) return null;
+    if (symbolMenu.symbolId === activeSymbolId) return activeConnectedSummary;
+    return connectedSymbolsSummary(
+      graph?.symbolEdges ?? [],
+      symbolMenu.symbolId,
+      pinsById,
+      uiState,
+    );
+  }, [symbolMenu, activeSymbolId, activeConnectedSummary, graph, pinsById, uiState]);
 
   const handlePinPress = React.useCallback(
     (id: string, additive: boolean) => {
@@ -538,6 +560,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       setRawSymbolSelection(children);
     },
     [symbolsById, updateUiState],
+  );
+
+  const handleToggleConnectedSymbols = React.useCallback(
+    (summary: typeof activeConnectedSummary) => {
+      const action = summary.action;
+      if (action === null) return;
+      updateUiState((previous) => applyConnectedSymbolsAction(previous, summary, action));
+    },
+    [updateUiState],
   );
 
   const handlePinContextMenu = React.useCallback(
@@ -1024,8 +1055,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           wireCount={canvasWires.length}
           hiddenWireCount={hiddenWireCount}
           canPreview={canPreview}
+          connectedAction={activeConnectedSummary.action}
           onClear={clearSelection}
           onToggleExpand={handleToggleActive}
+          onToggleConnected={() => handleToggleConnectedSymbols(activeConnectedSummary)}
           onOpenPreview={() => handleOpenPreview(activePin, activeSymbol)}
         />
       ) : null}
@@ -1056,15 +1089,17 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onClose={() => setMenu(null)}
         />
       ) : null}
-      {symbolMenu && symbolMenuEntry ? (
+      {symbolMenu && symbolMenuEntry && symbolMenuConnectedSummary ? (
         <SymbolContextMenu
           symbol={symbolMenuEntry.symbol}
           nodeState={symbolStateOf(uiState, symbolMenuEntry.symbol.id)}
+          connectedAction={symbolMenuConnectedSummary.action}
           point={{ x: symbolMenu.x, y: symbolMenu.y }}
           containerSize={rootSize}
           onExpand={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'expand')}
           onCollapse={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'collapse')}
           onSelectChildren={() => handleSelectSymbolChildren(symbolMenuEntry.symbol.id)}
+          onToggleConnected={() => handleToggleConnectedSymbols(symbolMenuConnectedSummary)}
           onPreview={() => handleOpenPreview(symbolMenuEntry.pin, symbolMenuEntry.symbol)}
           onClose={() => setSymbolMenu(null)}
         />

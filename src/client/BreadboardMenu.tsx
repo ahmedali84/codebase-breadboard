@@ -6,6 +6,7 @@ import {
   type BreadboardSymbol,
 } from '../shared/types.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
+import type { ConnectedToggleAction } from './canvas/symbol-wires.js';
 import { clampMenuPosition } from './menu.js';
 
 export interface PinContextMenuProps {
@@ -166,32 +167,36 @@ export function PinContextMenu({
 export interface SymbolContextMenuProps {
   readonly symbol: BreadboardSymbol;
   readonly nodeState: BreadboardNodeState;
+  readonly connectedAction: ConnectedToggleAction | null;
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
   readonly onSelectChildren: () => void;
+  readonly onToggleConnected: () => void;
   readonly onPreview: () => void;
   readonly onClose: () => void;
 }
 
-const SYMBOL_MENU_WIDTH = 180;
-const SYMBOL_MENU_HEIGHT = 44;
-const OWNER_SYMBOL_MENU_HEIGHT = 144;
+const SYMBOL_MENU_WIDTH = 200;
+const SYMBOL_MENU_HEIGHT = 82;
+const OWNER_SYMBOL_MENU_HEIGHT = 176;
 
 /**
- * Symbol menu: Preview for leaf symbols, plus Expand / Collapse / Select
- * children for owner symbols (e.g. classes with members), matching the pin menu
- * contract.
+ * Symbol menu: Expand/Collapse connected and Preview for leaf symbols, plus
+ * Expand / Collapse / Select children for owner symbols (e.g. classes with
+ * members), matching the pin menu contract.
  */
 export function SymbolContextMenu({
   symbol,
   nodeState,
+  connectedAction,
   point,
   containerSize,
   onExpand,
   onCollapse,
   onSelectChildren,
+  onToggleConnected,
   onPreview,
   onClose,
 }: SymbolContextMenuProps) {
@@ -296,9 +301,19 @@ export function SymbolContextMenu({
           >
             Select children
           </button>
-          <div className="bb-menu-sep" role="separator" />
         </>
       ) : null}
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        disabled={connectedAction === null}
+        title={connectedAction === null ? 'No connected files or classes to expand' : undefined}
+        onClick={run(onToggleConnected)}
+      >
+        {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
+      </button>
+      <div className="bb-menu-sep" role="separator" />
       <button
         type="button"
         role="menuitem"
