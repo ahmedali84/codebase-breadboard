@@ -13,6 +13,16 @@ export interface GitDiffEntry {
   readonly status: GitDiffStatus;
 }
 
+/** One `--unified=0` diff hunk in 1-based line coordinates. */
+export interface GitDiffHunk {
+  readonly oldStart: number;
+  readonly oldCount: number;
+  readonly newStart: number;
+  readonly newCount: number;
+  /** Removed (`-`) line bodies from this hunk, without the leading `-`. */
+  readonly removedLines?: readonly string[];
+}
+
 export interface GitDiffRequest {
   readonly base: string;
   /** null compares against the working tree. */
@@ -36,6 +46,8 @@ export const MAX_DIFF_FILES = 2000;
 const GIT_TIMEOUT_MS = 15_000;
 const GIT_MAX_BUFFER = 8 * 1024 * 1024;
 const MAX_REVISION_LENGTH = 256;
+const HUNK_PATH_BATCH_SIZE = 100;
+const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 interface GitRun {
   readonly ok: boolean;
@@ -365,4 +377,213 @@ export async function computeGitDiff(
     truncated: finished.truncated,
     error: null,
   };
+}
+
+function unescapeGitQuotedPath(raw: string): string {
+  if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) return raw;
+  const inner = raw.slice(1, -1);
+  const bytes: number[] = [];
+
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!;
+    if (ch !== '\\' || i + 1 >= inner.length) {
+      for (const b of Buffer.from(ch, 'utf-8')) bytes.push(b);
+      continue;
+    }
+    const next = inner[i + 1]!;
+    if (next >= '0' && next <= '7' && i + 3 < inner.length) {
+      const oct = inner.slice(i + 1, i + 4);
+      if (/^[0-7]{3}$/.test(oct)) {
+        bytes.push(Number.parseInt(oct, 8) & 0xff);
+        i += 3;
+        continue;
+      }
+    }
+    i += 1;
+    switch (next) {
+      case '\\':
+        bytes.push(0x5c);
+        break;
+      case '"':
+        bytes.push(0x22);
+        break;
+      case 'a':
+        bytes.push(0x07);
+        break;
+      case 'b':
+        bytes.push(0x08);
+        break;
+      case 'f':
+        bytes.push(0x0c);
+        break;
+      case 'n':
+        bytes.push(0x0a);
+        break;
+      case 'r':
+        bytes.push(0x0d);
+        break;
+      case 't':
+        bytes.push(0x09);
+        break;
+      case 'v':
+        bytes.push(0x0b);
+        break;
+      default:
+        for (const b of Buffer.from(next, 'utf-8')) bytes.push(b);
+        break;
+    }
+  }
+
+  return Buffer.from(bytes).toString('utf-8');
+}
+
+function parseDstHeaderPath(rawHeaderTarget: string): string | null {
+  if (!rawHeaderTarget || rawHeaderTarget === '/dev/null') return null;
+  const unquoted = unescapeGitQuotedPath(rawHeaderTarget);
+  const withoutPrefix = unquoted.startsWith('b/') ? unquoted.slice(2) : unquoted;
+  return normalizeDiffPath(withoutPrefix);
+}
+
+/**
+ * Parse `git diff --unified=0 --src-prefix=a/ --dst-prefix=b/` output into
+ * per-file hunk coordinates.
+ *
+ * Tracks each hunk's remaining old/new line counts so file content lines that
+ * happen to start with `+++ ` or `@@ ` can never be mistaken for diff headers.
+ */
+export function parseUnifiedHunks(stdout: string): Map<string, GitDiffHunk[]> {
+  const byPath = new Map<string, GitDiffHunk[]>();
+  if (!stdout) return byPath;
+
+  const lines = stdout.split(/\r?\n/);
+  let currentPath: string | null = null;
+  let currentRemoved: string[] | null = null;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+
+  for (const line of lines) {
+    if (oldRemaining > 0 || newRemaining > 0) {
+      const prefix = line[0];
+      if (prefix === '+') {
+        newRemaining = Math.max(0, newRemaining - 1);
+        continue;
+      }
+      if (prefix === '-') {
+        currentRemoved?.push(line.slice(1));
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        continue;
+      }
+      if (prefix === ' ') {
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        newRemaining = Math.max(0, newRemaining - 1);
+        continue;
+      }
+      if (prefix === '\\') {
+        continue;
+      }
+      oldRemaining = 0;
+      newRemaining = 0;
+      currentRemoved = null;
+    }
+
+    if (line.startsWith('diff --git ')) {
+      currentPath = null;
+      currentRemoved = null;
+      continue;
+    }
+
+    if (line.startsWith('+++ ')) {
+      currentPath = parseDstHeaderPath(line.slice(4));
+      currentRemoved = null;
+      continue;
+    }
+
+    if (currentPath !== null && line.startsWith('@@ ')) {
+      const match = HUNK_HEADER_RE.exec(line);
+      if (!match) continue;
+      const oldStart = Number(match[1]);
+      const oldCount = match[2] === undefined ? 1 : Number(match[2]);
+      const newStart = Number(match[3]);
+      const newCount = match[4] === undefined ? 1 : Number(match[4]);
+      if (
+        !Number.isInteger(oldStart) ||
+        !Number.isInteger(oldCount) ||
+        !Number.isInteger(newStart) ||
+        !Number.isInteger(newCount)
+      ) {
+        continue;
+      }
+      let list = byPath.get(currentPath);
+      if (!list) {
+        list = [];
+        byPath.set(currentPath, list);
+      }
+      const removedLines: string[] = [];
+      list.push({ oldStart, oldCount, newStart, newCount, removedLines });
+      currentRemoved = removedLines;
+      oldRemaining = oldCount;
+      newRemaining = newCount;
+    }
+  }
+
+  return byPath;
+}
+
+/**
+ * Compute zero-context line hunks for a set of modified workspace-relative
+ * files between `baseCommit` and either `targetCommit` or the working tree.
+ *
+ * Batches paths to stay well within OS argv limits and degrades gracefully
+ * (omitting a batch rather than failing the Diff view) if a huge diff overflows
+ * the buffer cap.
+ */
+export async function computeGitDiffHunks(
+  workspacePath: string,
+  baseCommit: string,
+  targetCommit: string | null,
+  filePaths: readonly string[],
+): Promise<Map<string, GitDiffHunk[]>> {
+  const uniquePaths: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of filePaths) {
+    const normalized = normalizeDiffPath(raw);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    uniquePaths.push(normalized);
+  }
+
+  const hunks = new Map<string, GitDiffHunk[]>();
+  if (uniquePaths.length === 0) return hunks;
+
+  for (let start = 0; start < uniquePaths.length; start += HUNK_PATH_BATCH_SIZE) {
+    const batch = uniquePaths.slice(start, start + HUNK_PATH_BATCH_SIZE);
+    const args = [
+      '-c',
+      'core.quotepath=false',
+      'diff',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--unified=0',
+      '--diff-algorithm=histogram',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--relative',
+      baseCommit,
+    ];
+    if (targetCommit) args.push(targetCommit);
+    args.push('--', ...batch);
+
+    const diff = await runGit(workspacePath, args);
+    if (!diff.ok) continue;
+
+    for (const [path, fileHunks] of parseUnifiedHunks(diff.stdout)) {
+      const existing = hunks.get(path);
+      if (existing) existing.push(...fileHunks);
+      else hunks.set(path, fileHunks);
+    }
+  }
+
+  return hunks;
 }

@@ -11,9 +11,9 @@ import {
   diffSummaryText,
   pinTone,
   summarizeDiffPins,
-  symbolToneColor,
+  symbolTone,
 } from '../src/client/canvas/diff.js';
-import type { BreadboardDiffStatus, BreadboardPin } from '../src/shared/types.js';
+import type { BreadboardDiffStatus, BreadboardPin, BreadboardSymbol } from '../src/shared/types.js';
 
 function pin(diffStatus?: BreadboardDiffStatus, isOrphan = false): BreadboardPin {
   return {
@@ -76,11 +76,46 @@ describe('pin tones', () => {
     });
   });
 
-  test('Diff symbol rows stay neutral while Map symbols keep their community color', () => {
-    expect(symbolToneColor(pin())).toBe('#4E79A7');
-    for (const status of ['added', 'modified', 'deleted', 'unchanged'] as const) {
-      expect(symbolToneColor(pin(status))).toBe(DIFF_UNCHANGED_COLOR);
-    }
+  test('Map symbols keep their community color while Diff symbols reflect their own status', () => {
+    const sym = (diffStatus?: BreadboardDiffStatus): Pick<BreadboardSymbol, 'diffStatus'> => ({
+      diffStatus,
+    });
+
+    expect(symbolTone(pin(), sym())).toEqual({
+      color: '#4E79A7',
+      dashed: false,
+      filled: true,
+      dimmed: false,
+      statusLabel: null,
+    });
+    expect(symbolTone(pin('modified'), sym('added'))).toMatchObject({
+      color: DIFF_ADDED_COLOR,
+      filled: true,
+      dashed: false,
+      dimmed: false,
+      statusLabel: 'Added',
+    });
+    expect(symbolTone(pin('modified'), sym('modified'))).toMatchObject({
+      color: DIFF_MODIFIED_COLOR,
+      filled: true,
+      dashed: false,
+      dimmed: false,
+      statusLabel: 'Modified',
+    });
+    expect(symbolTone(pin('modified'), sym('unchanged'))).toMatchObject({
+      color: DIFF_UNCHANGED_COLOR,
+      filled: false,
+      dashed: false,
+      dimmed: true,
+      statusLabel: 'Unchanged',
+    });
+    // Fallback when a Diff pin carries a symbol without diffStatus.
+    expect(symbolTone(pin('modified'), sym())).toMatchObject({
+      color: DIFF_UNCHANGED_COLOR,
+      filled: false,
+      dimmed: true,
+      statusLabel: 'Unchanged',
+    });
   });
 
   test('summarizes changed files for collapsed rails and folded sections', () => {

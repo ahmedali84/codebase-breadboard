@@ -1,12 +1,18 @@
 import React from 'react';
-import { symbolDisplayName, type BreadboardSymbol } from '../../shared/types.js';
+import {
+  symbolDisplayName,
+  type BreadboardDiffStatus,
+  type BreadboardPin,
+  type BreadboardSymbol,
+} from '../../shared/types.js';
+import { diffStatusLabel, symbolTone } from './diff.js';
 import { markerSize } from './model.js';
 
 export interface SymbolListProps {
+  readonly pin: Pick<BreadboardPin, 'communityColor' | 'diffStatus'>;
   readonly symbols: readonly BreadboardSymbol[];
   readonly expandedIds: ReadonlySet<string>;
   readonly hiddenSymbolCount: number;
-  readonly color: string;
   /** Render as an indented list under an expanded pin. */
   readonly inline?: boolean;
   readonly selectedIds: ReadonlySet<string>;
@@ -25,11 +31,16 @@ export interface SymbolListProps {
 
 function symbolTitle(
   symbol: BreadboardSymbol,
+  diffStatus: BreadboardDiffStatus | undefined,
   expanded: boolean,
   focusMode: boolean,
   collapseProtected: boolean,
 ): string {
-  const parts = [symbolDisplayName(symbol), symbol.kind];
+  const displayName = symbolDisplayName(symbol);
+  const parts = [
+    diffStatus ? `${displayName} (${diffStatusLabel(diffStatus)})` : displayName,
+    symbol.kind,
+  ];
   if (symbol.sourceLocation) parts.push(symbol.sourceLocation);
   const memberCount = symbol.memberCount ?? 0;
   const degreeText = `${symbol.outDegree} out / ${symbol.inDegree} in`;
@@ -80,10 +91,10 @@ export function DisclosureCaret({
  * to reveal their member rows indented beneath them, matching file pins.
  */
 export function SymbolList({
+  pin,
   symbols,
   expandedIds,
   hiddenSymbolCount,
-  color,
   inline = false,
   selectedIds,
   activeId,
@@ -111,6 +122,9 @@ export function SymbolList({
         const isFocusSeed = focusMode && Boolean(focusSeedIds?.has(symbol.id));
         const isInspected = focusMode && inspectedSymbolId === symbol.id;
         const size = markerSize(symbol.normalizedSize);
+        const tone = symbolTone(pin, symbol);
+        const diffStatus =
+          symbol.diffStatus ?? (pin.diffStatus !== undefined ? 'unchanged' : undefined);
         const muted = !focusMode && muteInactive && !selected && !connectedIds.has(symbol.id);
         const isMember = Boolean(symbol.parentId);
         const isExpandable = !isMember && (symbol.memberCount ?? 0) > 0;
@@ -134,12 +148,13 @@ export function SymbolList({
             data-bb-symbol={symbol.id}
             data-bb-symbol-parent={symbol.parentId ?? undefined}
             data-bb-node-state={isExpandable ? (isExpanded ? 'expanded' : 'collapsed') : undefined}
+            data-bb-diff={diffStatus}
             data-bb-active={!focusMode && symbol.id === activeId ? 'true' : undefined}
             data-bb-focus-seed={isFocusSeed ? 'true' : undefined}
             data-bb-inspected={isInspected ? 'true' : undefined}
             aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
             aria-expanded={isExpandable ? isExpanded : undefined}
-            title={symbolTitle(symbol, isExpanded, focusMode, collapseProtected)}
+            title={symbolTitle(symbol, diffStatus, isExpanded, focusMode, collapseProtected)}
             ref={(element) => {
               register(symbol.id, element);
             }}
@@ -170,8 +185,12 @@ export function SymbolList({
                 style={{
                   width: size,
                   height: size,
-                  borderColor: color,
-                  backgroundColor: `${color}22`,
+                  borderColor: tone.color,
+                  borderStyle: tone.dashed ? 'dashed' : 'solid',
+                  backgroundColor: tone.filled
+                    ? `${tone.color}${diffStatus !== undefined ? '33' : '22'}`
+                    : 'transparent',
+                  opacity: tone.dimmed ? 0.55 : diffStatus !== undefined ? 1 : undefined,
                 }}
                 aria-hidden="true"
               />

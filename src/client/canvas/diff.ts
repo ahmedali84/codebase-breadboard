@@ -1,4 +1,8 @@
-import type { BreadboardDiffStatus, BreadboardPin } from '../../shared/types.js';
+import type {
+  BreadboardDiffStatus,
+  BreadboardPin,
+  BreadboardSymbol,
+} from '../../shared/types.js';
 
 /**
  * Fixed binary hues for diff pins, matching the A/M/D/unchanged contract:
@@ -139,14 +143,26 @@ export function diffSummarySegments(summary: DiffSummary): readonly DiffSummaryS
 }
 
 /**
- * Symbol-row color for a pin.
+ * Marker styling for a symbol row.
  *
- * Git status is tracked at the file level (no hunk-to-symbol attribution in Diff
- * overlays), so Diff-view symbol rows stay neutral and the file pin carries the
- * status. Map symbols keep their community color.
+ * Map symbols keep their parent file's community color. Diff symbols use their
+ * hunk-attributed Git status (`added` green, `modified` red, `unchanged` muted
+ * grey), matching file pins.
  */
-export function symbolToneColor(pin: BreadboardPin): string {
-  return pin.diffStatus === undefined ? pin.communityColor : DIFF_UNCHANGED_COLOR;
+export function symbolTone(
+  pin: Pick<BreadboardPin, 'communityColor' | 'diffStatus'>,
+  symbol: Pick<BreadboardSymbol, 'diffStatus'>,
+): PinTone {
+  if (pin.diffStatus === undefined && symbol.diffStatus === undefined) {
+    return {
+      color: pin.communityColor,
+      dashed: false,
+      filled: true,
+      dimmed: false,
+      statusLabel: null,
+    };
+  }
+  return diffTone(symbol.diffStatus ?? 'unchanged');
 }
 
 /**

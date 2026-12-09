@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -208,6 +208,109 @@ describe('BreadboardEngine (CBM integration)', () => {
         ['execute', 'AddTrait'],
         ['poll', 'AddTrait'],
         ['register', null],
+      ]);
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  test('attributes per-symbol diff statuses and auto-refreshes CBM when working-tree files drift', async () => {
+    const probeEngine = new BreadboardEngine();
+    const env = await probeEngine.checkEnvironment();
+    probeEngine.dispose();
+    if (!env.cbmAvailable) {
+      return;
+    }
+
+    const { repo, profile } = makeTempGitRepo();
+    process.env.DSH_PROFILE_DIR = profile;
+
+    const initialMath = [
+      'export function add(a: number, b: number): number {',
+      '  return a + b;',
+      '}',
+      '',
+      'export function sub(a: number, b: number): number {',
+      '  return a - b;',
+      '}',
+      '',
+    ].join('\n');
+    writeFileSync(join(repo, 'src', 'math.ts'), initialMath);
+    execFileSync('git', ['add', 'src/math.ts'], { cwd: repo });
+    execFileSync('git', ['commit', '-q', '-m', 'add sub'], { cwd: repo });
+
+    const engine = new BreadboardEngine();
+    try {
+      // Initial Map index on clean HEAD.
+      const mapState = await engine.getWorkspaceState(repo, { wait: true });
+      expect(mapState.status).toBe('ready');
+
+      // Edit `sub`, add `mul`, and create an untracked file without committing or calling Refresh.
+      const editedMath = [
+        'export function add(a: number, b: number): number {',
+        '  return a + b;',
+        '}',
+        '',
+        'export function sub(a: number, b: number): number {',
+        '  const diff = a - b;',
+        '  return diff;',
+        '}',
+        '',
+        'export function mul(a: number, b: number): number {',
+        '  return a * b;',
+        '}',
+        '',
+      ].join('\n');
+      writeFileSync(join(repo, 'src', 'math.ts'), editedMath);
+      writeFileSync(
+        join(repo, 'src', 'extra.ts'),
+        'export function hello(): string {\n  return "hi";\n}\n',
+      );
+
+      // Opening Diff mode detects working-tree drift, refreshes CBM, and tags each symbol.
+      const diffState = await engine.getWorkspaceState(repo, {
+        graphKind: 'diff',
+        wait: true,
+      });
+      expect(diffState.status).toBe('ready');
+      expect(diffState.diff?.status).toBe('ready');
+
+      const pins = diffState.graph!.rails.flatMap((r) => r.sections.flatMap((s) => s.pins));
+      const mathPin = pins.find((p) => p.filePath === 'src/math.ts')!;
+      const extraPin = pins.find((p) => p.filePath === 'src/extra.ts')!;
+      const appPin = pins.find((p) => p.filePath === 'src/app.ts')!;
+
+      expect(mathPin.diffStatus).toBe('modified');
+      expect(Object.fromEntries(mathPin.symbols.map((s) => [s.label, s.diffStatus]))).toEqual({
+        add: 'unchanged',
+        mul: 'added',
+        sub: 'modified',
+      });
+      expect(extraPin.diffStatus).toBe('added');
+      expect(Object.fromEntries(extraPin.symbols.map((s) => [s.label, s.diffStatus]))).toEqual({
+        hello: 'added',
+      });
+      expect(appPin.diffStatus).toBe('unchanged');
+      expect(appPin.symbols.every((s) => s.diffStatus === 'unchanged')).toBe(true);
+
+      // Reverting working-tree edits also triggers drift refresh and removes stale symbols/files.
+      writeFileSync(join(repo, 'src', 'math.ts'), initialMath);
+      unlinkSync(join(repo, 'src', 'extra.ts'));
+
+      const revertedState = await engine.getWorkspaceState(repo, {
+        graphKind: 'diff',
+        wait: true,
+      });
+      expect(revertedState.status).toBe('ready');
+      const revertedPins = revertedState.graph!.rails.flatMap((r) =>
+        r.sections.flatMap((s) => s.pins),
+      );
+      expect(revertedPins.find((p) => p.filePath === 'src/extra.ts')).toBeUndefined();
+      const revertedMath = revertedPins.find((p) => p.filePath === 'src/math.ts')!;
+      expect(revertedMath.diffStatus).toBe('unchanged');
+      expect(revertedMath.symbols.map((s) => [s.label, s.diffStatus])).toEqual([
+        ['add', 'unchanged'],
+        ['sub', 'unchanged'],
       ]);
     } finally {
       engine.dispose();

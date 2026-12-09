@@ -9,7 +9,7 @@ import {
   type WorkspaceIndexStatus,
 } from '../shared/types.js';
 import { BreadboardGlyph } from './BreadboardGlyph.js';
-import { diffStatusLabel, pinTone } from './canvas/diff.js';
+import { diffStatusLabel, pinTone, symbolTone } from './canvas/diff.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
 import type { ConnectedToggleAction } from './canvas/symbol-wires.js';
 import { copyToClipboard } from './clipboard.js';
@@ -297,7 +297,10 @@ export function ActiveNodeBar({
 
   const copyTitle = copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy failed' : 'Copy path';
   const degreeSource = symbol ?? pin;
-  const tone = pinTone(pin);
+  const tone = symbol ? symbolTone(pin, symbol) : pinTone(pin);
+  const activeDiffStatus = symbol
+    ? (symbol.diffStatus ?? (pin.diffStatus !== undefined ? 'unchanged' : undefined))
+    : pin.diffStatus;
 
   return (
     <div
@@ -334,9 +337,9 @@ export function ActiveNodeBar({
         {focusMode && isFocusSeedNode && selectionCount > 1 ? (
           <span className="bb-badge bb-badge-focus">{selectionCount} focused</span>
         ) : null}
-        {pin.diffStatus !== undefined ? (
-          <span className={`bb-badge bb-diff-badge bb-diff-badge-${pin.diffStatus}`}>
-            {diffStatusLabel(pin.diffStatus)}
+        {activeDiffStatus !== undefined ? (
+          <span className={`bb-badge bb-diff-badge bb-diff-badge-${activeDiffStatus}`}>
+            {diffStatusLabel(activeDiffStatus)}
           </span>
         ) : pin.isOrphan ? (
           <span className="bb-badge">orphan</span>
@@ -405,14 +408,6 @@ export function ActiveNodeBar({
           </span>
         ) : null}
       </div>
-      {symbol && pin.diffStatus === 'modified' ? (
-        <div
-          className="bb-diff-note"
-          title="Git status is tracked per file; Breadboard has no per-symbol line map to attribute individual hunks."
-        >
-          File modified; symbol-level changes are not tracked.
-        </div>
-      ) : null}
       <div className="bb-actionrow">
         <button
           type="button"

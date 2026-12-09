@@ -153,8 +153,10 @@ that the tab renders or that CBM indexing works.
     dashed red and unchanged pins muted grey; the status bar shows `+A ~M -D` and
     `HEAD → working tree`. Non-code changes (docs, configs) appear as symbol-less
     pins; renamed files appear as a deleted old path plus an added new path.
-    Symbol rows stay neutral; selecting a symbol in a modified file shows the
-    “symbol-level changes are not tracked” hint. Hide a rail or fold a section
+    Expand a modified or added file and confirm symbol markers reflect their
+    hunk-attributed Git status (green for added, red for modified, muted grey
+    for unchanged) and that selecting a symbol updates the Active Node Bar's
+    status badge and marker. Hide a rail or fold a section
     containing changes: its collapsed `+` carries a status-colored cue (counts
     for a folded section) that clears when it is opened.
 18. Choose **Last commit**, then **Custom range…** and enter `HEAD~1..HEAD`.
@@ -174,7 +176,10 @@ Plugin data, including the isolated CBM SQLite cache and `ui-state.json`, is sto
 package identity.
 
 Diff overlays always use the current AST index: symbols and wires reflect the
-indexed working tree, not the historical `base`/`target` revision. Status is
-tracked per file, so symbol rows stay neutral rather than implying that every
-declaration in a modified file changed. A comparison with more than 2,000
-changed files is truncated and marked in the diff bar.
+indexed working tree, not the historical `base`/`target` revision (and
+working-tree Diff requests automatically re-index when changed code files drift
+from CBM's `file_hashes`). Expanded symbols reflect hunk-attributed `added`,
+`modified`, and `unchanged` status using CBM line spans and zero-context Git
+hunks (deleted symbols are omitted, matching Git and IDE outline conventions). A
+comparison with more than 2,000 changed files is truncated and marked in the
+diff bar.

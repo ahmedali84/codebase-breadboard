@@ -5,7 +5,7 @@ import type {
   BreadboardSymbol,
 } from '../../shared/types.js';
 import type { DropPosition } from './layout.js';
-import { diffStatusLabel, pinTone, symbolToneColor } from './diff.js';
+import { diffStatusLabel, pinTone } from './diff.js';
 import { markerSize } from './model.js';
 import { DisclosureCaret, isCaretClick, SymbolList } from './SymbolList.js';
 
@@ -235,10 +235,10 @@ const PinRow = React.memo(function PinRow({
       </button>
       {nodeState === 'expanded' ? (
         <SymbolList
+          pin={pin}
           symbols={symbols}
           expandedIds={expandedSymbolIds}
           hiddenSymbolCount={hiddenSymbolCount}
-          color={symbolToneColor(pin)}
           inline
           selectedIds={symbolSelection}
           activeId={activeSymbolId}

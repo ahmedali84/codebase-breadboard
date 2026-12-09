@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   computeGitDiff,
+  computeGitDiffHunks,
   diffRangeLabel,
   normalizeDiffRequest,
   parseNameStatusZ,
+  parseUnifiedHunks,
 } from '../src/host/git-diff.js';
 
 const gitAvailable = (() => {
@@ -244,5 +246,116 @@ describe('worktree comparison', () => {
 
     expect(result.status).toBe('ready');
     expect(statusMap(result.entries)).toEqual({ 'a.ts': 'modified' });
+
+    const hunks = await computeGitDiffHunks(join(root, 'src'), result.baseCommit!, null, ['a.ts']);
+    expect(hunks.get('a.ts')).toEqual([
+      { oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, removedLines: ['export const a = 1;'] },
+    ]);
+  });
+});
+
+describe('unified hunk parsing', () => {
+  test('parses insertions, replacements, pure deletions, and ignores diff-like content lines', () => {
+    const diffOutput = [
+      'diff --git a/src/demo.ts b/src/demo.ts',
+      'index 1111111..2222222 100644',
+      '--- a/src/demo.ts',
+      '+++ b/src/demo.ts',
+      '@@ -3,0 +4,3 @@',
+      '+++ b/fake-path.ts',
+      '+@@ -99,9 +99,9 @@',
+      '+export function added() {}',
+      '@@ -10 +13 @@',
+      '-const x = 1;',
+      '+const x = 2;',
+      '@@ -20,2 +22,0 @@',
+      '-removed1();',
+      '-removed2();',
+      'diff --git "a/src/quote \\"file\\".ts" "b/src/quote \\"file\\".ts"',
+      '--- "a/src/quote \\"file\\".ts"',
+      '+++ "b/src/quote \\"file\\".ts"',
+      '@@ -1,0 +1 @@',
+      '+// header',
+      '',
+    ].join('\n');
+
+    const parsed = parseUnifiedHunks(diffOutput);
+    expect(parsed.get('src/demo.ts')).toEqual([
+      { oldStart: 3, oldCount: 0, newStart: 4, newCount: 3, removedLines: [] },
+      { oldStart: 10, oldCount: 1, newStart: 13, newCount: 1, removedLines: ['const x = 1;'] },
+      {
+        oldStart: 20,
+        oldCount: 2,
+        newStart: 22,
+        newCount: 0,
+        removedLines: ['removed1();', 'removed2();'],
+      },
+    ]);
+    expect(parsed.has('fake-path.ts')).toBe(false);
+    expect(parsed.get('src/quote "file".ts')).toEqual([
+      { oldStart: 1, oldCount: 0, newStart: 1, newCount: 1, removedLines: [] },
+    ]);
+  });
+
+  gitTest('computes exact zero-context hunks for working tree and commit ranges', async () => {
+    const root = makeRepo();
+    writeFile(
+      root,
+      'src/a.ts',
+      [
+        'export function one() {',
+        '  return 1;',
+        '}',
+        '',
+        'export function two() {',
+        '  const x = 2;',
+        '  return x;',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    commit(root, 'base');
+
+    writeFile(
+      root,
+      'src/a.ts',
+      [
+        'export function one() {',
+        '  return 10;',
+        '}',
+        '',
+        'export function two() {',
+        '  const x = 2;',
+        '  return x;',
+        '}',
+        '',
+        'export function three() {',
+        '  return 3;',
+        '}',
+        '',
+      ].join('\n'),
+    );
+
+    const worktreeDiff = await computeGitDiff(root, { base: 'HEAD', target: null });
+    const worktreeHunks = await computeGitDiffHunks(
+      root,
+      worktreeDiff.baseCommit!,
+      null,
+      ['src/a.ts'],
+    );
+    expect(worktreeHunks.get('src/a.ts')).toEqual([
+      { oldStart: 2, oldCount: 1, newStart: 2, newCount: 1, removedLines: ['  return 1;'] },
+      { oldStart: 8, oldCount: 0, newStart: 9, newCount: 4, removedLines: [] },
+    ]);
+
+    commit(root, 'second');
+    const rangeDiff = await computeGitDiff(root, { base: 'HEAD~1', target: 'HEAD' });
+    const rangeHunks = await computeGitDiffHunks(
+      root,
+      rangeDiff.baseCommit!,
+      rangeDiff.targetCommit,
+      ['src/a.ts'],
+    );
+    expect(rangeHunks.get('src/a.ts')).toEqual(worktreeHunks.get('src/a.ts'));
   });
 });

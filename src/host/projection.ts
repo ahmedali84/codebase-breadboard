@@ -39,6 +39,16 @@ export interface CbmRawGraph {
   readonly builtAtCommit?: string | null;
 }
 
+export interface CbmFileHash {
+  readonly sha256: string;
+  readonly size: number;
+}
+
+export interface CbmProjectedSnapshot {
+  readonly graph: ProjectedGraph;
+  readonly fileHashes: ReadonlyMap<string, CbmFileHash>;
+}
+
 export interface ProjectCbmOptions {
   /** Louvain modularity resolution (default 1.0). */
   readonly resolution?: number;
@@ -554,11 +564,19 @@ function buildFileSymbols(
       entry.node.start_line > 0
         ? entry.node.start_line
         : null;
+    const rawEndLine =
+      typeof entry.node.end_line === 'number' &&
+      Number.isInteger(entry.node.end_line) &&
+      entry.node.end_line > 0
+        ? entry.node.end_line
+        : null;
+    const endLine = startLine !== null ? Math.max(startLine, rawEndLine ?? startLine) : null;
     const base: BreadboardSymbol = {
       id: entry.id,
       label,
       kind: entry.node.label.trim().toLowerCase(),
       sourceLocation: startLine !== null ? `L${startLine}` : null,
+      ...(startLine !== null && endLine !== null ? { startLine, endLine } : {}),
       community: communityId,
       inDegree,
       outDegree,
@@ -620,18 +638,25 @@ function buildFileSymbols(
   return ordered;
 }
 
+interface CbmFileHashRow {
+  readonly rel_path?: string | null;
+  readonly sha256?: string | null;
+  readonly size?: number | null;
+}
+
 /**
- * Load a workspace's CBM SQLite database and project it into Breadboard's
- * canonical `ProjectedGraph`.
+ * Load a workspace's CBM SQLite database and return both Breadboard's canonical
+ * `ProjectedGraph` and CBM's recorded per-file content hashes (used to detect
+ * working-tree drift without scanning untouched files).
  */
-export async function loadAndProjectCbmGraph(
+export async function loadCbmSnapshot(
   dbPath: string,
   projectName: string,
   builtAtFallback: string,
   workspacePath: string,
   commitFallback: string | null = null,
   options: ProjectCbmOptions = {},
-): Promise<ProjectedGraph> {
+): Promise<CbmProjectedSnapshot> {
   const db = await openReadOnlySqlite(dbPath);
   try {
     const allNodes = db.queryAll<CbmNodeRow>(
@@ -647,6 +672,25 @@ export async function loadAndProjectCbmGraph(
        WHERE project = ?`,
       projectName,
     );
+
+    const fileHashes = new Map<string, CbmFileHash>();
+    try {
+      const hashRows = db.queryAll<CbmFileHashRow>(
+        `SELECT rel_path, sha256, size
+         FROM file_hashes
+         WHERE project = ?`,
+        projectName,
+      );
+      for (const row of hashRows) {
+        const relPath = normalizePosixPath(row.rel_path ?? '');
+        const sha256 = typeof row.sha256 === 'string' ? row.sha256.trim().toLowerCase() : '';
+        if (!relPath || !sha256 || relPath.startsWith('.codebase-memory/')) continue;
+        const size = typeof row.size === 'number' && Number.isFinite(row.size) ? row.size : -1;
+        fileHashes.set(relPath, { sha256, size });
+      }
+    } catch {
+      // Older or minimal test databases may omit the `file_hashes` table.
+    }
 
     let headSha: string | null = null;
     for (const node of allNodes) {
@@ -667,10 +711,36 @@ export async function loadAndProjectCbmGraph(
       },
       workspacePath,
     );
-    return projectCbmGraph(filtered, builtAtFallback, options);
+    return {
+      graph: projectCbmGraph(filtered, builtAtFallback, options),
+      fileHashes,
+    };
   } finally {
     db.close();
   }
+}
+
+/**
+ * Load a workspace's CBM SQLite database and project it into Breadboard's
+ * canonical `ProjectedGraph`.
+ */
+export async function loadAndProjectCbmGraph(
+  dbPath: string,
+  projectName: string,
+  builtAtFallback: string,
+  workspacePath: string,
+  commitFallback: string | null = null,
+  options: ProjectCbmOptions = {},
+): Promise<ProjectedGraph> {
+  const snapshot = await loadCbmSnapshot(
+    dbPath,
+    projectName,
+    builtAtFallback,
+    workspacePath,
+    commitFallback,
+    options,
+  );
+  return snapshot.graph;
 }
 
 export function projectCbmGraph(

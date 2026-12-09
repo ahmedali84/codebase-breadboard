@@ -1,7 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import {
   emptyDiffCounts,
@@ -16,11 +17,12 @@ import {
 import { applyDiffOverlay } from './diff-overlay.js';
 import {
   computeGitDiff,
+  computeGitDiffHunks,
   diffRangeLabel,
   normalizeDiffRequest,
   type GitDiffEntry,
 } from './git-diff.js';
-import { loadAndProjectCbmGraph } from './projection.js';
+import { isCodeFilePath, loadCbmSnapshot, type CbmFileHash } from './projection.js';
 import {
   canonicalWorkspacePath,
   ensureWorkspaceStorageDirs,
@@ -50,6 +52,9 @@ interface WorkspaceRuntime {
   indexedCommit: string | null;
   durationMs: number | null;
   graph: ProjectedGraph | null;
+  indexedFileHashes: ReadonlyMap<string, CbmFileHash>;
+  lastWorktreeDriftKey: string | null;
+  previouslyDirtyPaths: ReadonlySet<string>;
   hydrated: boolean;
   hydrateRun: Promise<void> | null;
   activeRun: Promise<void> | null;
@@ -215,6 +220,79 @@ function extractEnvelopeError(envelope: CbmCliEnvelope | null): string | null {
   return null;
 }
 
+const MAX_HASH_CHECK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Fingerprint changed code files in the working tree that drifted from CBM's
+ * recorded `file_hashes`. Returns null when the cached index already matches
+ * the working tree's changed files, avoiding unnecessary re-indexing.
+ */
+function detectWorktreeDriftKey(
+  workspacePath: string,
+  entries: readonly GitDiffEntry[],
+  indexedFileHashes: ReadonlyMap<string, CbmFileHash>,
+  previouslyDirtyPaths: ReadonlySet<string>,
+): string | null {
+  const drifted: string[] = [];
+  const seen = new Set<string>();
+
+  const checkPath = (path: string, status: GitDiffEntry['status'] | 'reverted'): void => {
+    if (seen.has(path)) return;
+    seen.add(path);
+
+    const recorded = indexedFileHashes.get(path);
+    if (!recorded && (status === 'reverted' || !isCodeFilePath(path))) return;
+
+    if (status === 'deleted') {
+      if (recorded) drifted.push(`D:${path}`);
+      return;
+    }
+
+    const absolute = resolve(workspacePath, path);
+    const rel = relative(workspacePath, absolute);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return;
+
+    let stat;
+    try {
+      stat = statSync(absolute);
+    } catch {
+      if (recorded) drifted.push(`D:${path}`);
+      return;
+    }
+    if (!stat.isFile()) return;
+
+    if (!recorded) {
+      drifted.push(`A:${path}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+      return;
+    }
+
+    if (recorded.size >= 0 && stat.size !== recorded.size) {
+      drifted.push(`M:${path}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+      return;
+    }
+
+    if (stat.size <= MAX_HASH_CHECK_BYTES) {
+      try {
+        const digest = createHash('sha256').update(readFileSync(absolute)).digest('hex');
+        if (digest !== recorded.sha256) {
+          drifted.push(`M:${path}:${digest}`);
+        }
+      } catch {
+        // Ignore transient read failures while the user is saving a file.
+      }
+    }
+  };
+
+  for (const entry of entries) {
+    checkPath(entry.path, entry.status);
+  }
+  for (const path of previouslyDirtyPaths) {
+    checkPath(path, 'reverted');
+  }
+
+  return drifted.length > 0 ? drifted.join('\n') : null;
+}
+
 function cleanProgressLine(rawLine: string): string | null {
   const line = rawLine.trim();
   if (!line) return null;
@@ -266,6 +344,9 @@ export class BreadboardEngine {
         indexedCommit: null,
         durationMs: null,
         graph: null,
+        indexedFileHashes: new Map(),
+        lastWorktreeDriftKey: null,
+        previouslyDirtyPaths: new Set(),
         hydrated: false,
         hydrateRun: null,
         activeRun: null,
@@ -301,20 +382,22 @@ export class BreadboardEngine {
         try {
           const stat = statSync(rt.paths.cbmDbPath);
           const builtAt = meta?.lastIndexedAt ?? stat.mtime.toISOString();
-          const projected = await loadAndProjectCbmGraph(
+          const snapshot = await loadCbmSnapshot(
             rt.paths.cbmDbPath,
             rt.paths.cbmProjectName,
             builtAt,
             rt.paths.workspacePath,
             meta?.indexedCommit ?? null,
           );
-          rt.graph = projected;
-          rt.indexedCommit = projected.builtAtCommit ?? meta?.indexedCommit ?? null;
+          rt.graph = snapshot.graph;
+          rt.indexedFileHashes = snapshot.fileHashes;
+          rt.indexedCommit = snapshot.graph.builtAtCommit ?? meta?.indexedCommit ?? null;
           rt.lastIndexedAt = builtAt;
-          rt.status = projected.stats.fileCount > 0 ? 'ready' : 'empty';
+          rt.status = snapshot.graph.stats.fileCount > 0 ? 'ready' : 'empty';
         } catch {
           // Corrupt or outdated cache; will rebuild cleanly on demand
           rt.graph = null;
+          rt.indexedFileHashes = new Map();
           rt.status = 'idle';
         }
       }
@@ -403,11 +486,29 @@ export class BreadboardEngine {
     }
   }
 
-  private triggerIndex(rt: WorkspaceRuntime, git: GitInfo): Promise<void> {
+  private triggerIndex(
+    rt: WorkspaceRuntime,
+    git: GitInfo,
+    precheckedEnv?: EnvironmentDiagnostics,
+  ): Promise<void> {
     if (rt.activeRun) return rt.activeRun;
 
+    if (precheckedEnv) {
+      if (!precheckedEnv.cbmAvailable || !precheckedEnv.cbmPath) {
+        rt.status = 'missing_cbm';
+        rt.progress = null;
+        rt.error = precheckedEnv.error ?? 'codebase-memory-mcp binary not found.';
+        return Promise.resolve();
+      }
+      // Flip status synchronously so non-waiting callers immediately report
+      // `indexing` and start polling for completion.
+      rt.status = 'indexing';
+      rt.progress = 'Starting CBM code graph indexing...';
+      rt.error = null;
+    }
+
     rt.activeRun = (async () => {
-      const env = await this.checkEnvironment();
+      const env = precheckedEnv ?? (await this.checkEnvironment());
       if (!env.cbmAvailable || !env.cbmPath) {
         rt.status = 'missing_cbm';
         rt.progress = null;
@@ -507,6 +608,7 @@ export class BreadboardEngine {
       if (!existsSync(rt.paths.cbmDbPath)) {
         rt.indexedCommit = git.headCommit;
         rt.graph = null;
+        rt.indexedFileHashes = new Map();
         rt.status = 'empty';
         writeWorkspaceMeta(rt.paths, {
           workspacePath: rt.paths.workspacePath,
@@ -520,18 +622,20 @@ export class BreadboardEngine {
       }
 
       try {
-        const projected = await loadAndProjectCbmGraph(
+        const snapshot = await loadCbmSnapshot(
           rt.paths.cbmDbPath,
           rt.paths.cbmProjectName,
           nowIso,
           rt.paths.workspacePath,
           git.headCommit,
         );
+        const projected = snapshot.graph;
         const isEmpty = projected.stats.fileCount === 0;
         const indexedCommit = projected.builtAtCommit ?? git.headCommit;
 
         rt.indexedCommit = indexedCommit;
         rt.graph = isEmpty ? null : projected;
+        rt.indexedFileHashes = snapshot.fileHashes;
         rt.status = isEmpty ? 'empty' : 'ready';
 
         writeWorkspaceMeta(rt.paths, {
@@ -544,6 +648,7 @@ export class BreadboardEngine {
         });
       } catch (err) {
         rt.graph = null;
+        rt.indexedFileHashes = new Map();
         rt.status = 'error';
         rt.error = err instanceof Error ? err.message : String(err);
       }
@@ -575,7 +680,7 @@ export class BreadboardEngine {
       rt.status = 'missing_cbm';
       rt.error = env.error ?? 'codebase-memory-mcp binary not found.';
     } else if (shouldAutoIndex && !rt.activeRun) {
-      const run = this.triggerIndex(rt, git);
+      const run = this.triggerIndex(rt, git, env);
       if (options.wait) {
         await run;
       }
@@ -598,8 +703,9 @@ export class BreadboardEngine {
       inspectGitRepo(rt.paths.workspacePath),
     ]);
     this.ensureGitWatcher(rt, git.gitDir);
+    rt.lastWorktreeDriftKey = null;
 
-    const run = this.triggerIndex(rt, git);
+    const run = this.triggerIndex(rt, git, env);
     if (options.wait) {
       await run;
     }
@@ -709,6 +815,37 @@ export class BreadboardEngine {
       };
     }
 
+    if (request.target === null) {
+      const hasHashBaseline = rt.graph === null || rt.indexedFileHashes.size > 0;
+      const driftKey = hasHashBaseline
+        ? detectWorktreeDriftKey(
+            rt.paths.workspacePath,
+            result.entries,
+            rt.indexedFileHashes,
+            rt.previouslyDirtyPaths,
+          )
+        : null;
+      if (driftKey === null) {
+        rt.lastWorktreeDriftKey = null;
+        rt.previouslyDirtyPaths = new Set(result.entries.map((entry) => entry.path));
+      } else if (
+        options.autoIndex !== false &&
+        env.cbmAvailable &&
+        !rt.activeRun &&
+        (rt.status === 'ready' || rt.status === 'empty') &&
+        driftKey !== rt.lastWorktreeDriftKey
+      ) {
+        rt.lastWorktreeDriftKey = driftKey;
+        const nextDirty = new Set(rt.previouslyDirtyPaths);
+        for (const entry of result.entries) nextDirty.add(entry.path);
+        rt.previouslyDirtyPaths = nextDirty;
+        const run = this.triggerIndex(rt, git, env);
+        if (options.wait) {
+          await run;
+        }
+      }
+    }
+
     if (!rt.graph) {
       return {
         graphKind: 'diff',
@@ -724,7 +861,33 @@ export class BreadboardEngine {
       };
     }
 
-    const overlay = applyDiffOverlay(rt.graph, result.entries);
+    const modifiedPaths = new Set<string>();
+    for (const entry of result.entries) {
+      if (entry.status === 'modified') modifiedPaths.add(entry.path);
+    }
+    const hunkTargetPaths: string[] = [];
+    if (result.baseCommit && modifiedPaths.size > 0) {
+      for (const rail of rt.graph.rails) {
+        for (const section of rail.sections) {
+          for (const pin of section.pins) {
+            if (pin.symbols.length > 0 && modifiedPaths.has(pin.filePath)) {
+              hunkTargetPaths.push(pin.filePath);
+            }
+          }
+        }
+      }
+    }
+    const hunksByPath =
+      result.baseCommit && hunkTargetPaths.length > 0
+        ? await computeGitDiffHunks(
+            rt.paths.workspacePath,
+            result.baseCommit,
+            result.targetCommit,
+            hunkTargetPaths,
+          )
+        : undefined;
+
+    const overlay = applyDiffOverlay(rt.graph, result.entries, hunksByPath);
     return {
       graphKind: 'diff',
       graphId: 'diff',

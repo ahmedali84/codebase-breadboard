@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   isCodeFilePath,
   loadAndProjectCbmGraph,
+  loadCbmSnapshot,
   projectCbmGraph,
   type CbmEdgeRow,
   type CbmNodeRow,
@@ -428,5 +429,68 @@ describe('CBM SQLite projection', () => {
     expect(files).not.toContain('src/b.ts');
     expect(graph.stats.fileCount).toBe(4);
     expect(graph.stats.edgeCount).toBe(1); // only src/a.ts -> index.ts survives
+  });
+
+  test('preserves symbol startLine/endLine spans and reads CBM file_hashes while ignoring internal entries', async () => {
+    const { root, dbPath } = makeWorkspace();
+    writeCbmDb(
+      dbPath,
+      'demo',
+      [
+        {
+          id: 1,
+          label: 'Function',
+          name: 'alpha',
+          qualified_name: 'src.a.alpha',
+          file_path: 'src/a.ts',
+          start_line: 10,
+          end_line: 25,
+        },
+        {
+          id: 2,
+          label: 'Function',
+          name: 'beta',
+          qualified_name: 'src.a.beta',
+          file_path: 'src/a.ts',
+          start_line: 30,
+          end_line: 0,
+        },
+      ],
+      [],
+    );
+
+    const db = new Database(dbPath);
+    db.exec(`
+      CREATE TABLE file_hashes (
+        project TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        mtime_ns INTEGER NOT NULL DEFAULT 0,
+        size INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (project, rel_path)
+      );
+    `);
+    db.prepare('INSERT INTO file_hashes (project, rel_path, sha256, size) VALUES (?, ?, ?, ?)').run(
+      'demo',
+      'src/a.ts',
+      'deadbeef',
+      42,
+    );
+    db.prepare('INSERT INTO file_hashes (project, rel_path, sha256, size) VALUES (?, ?, ?, ?)').run(
+      'demo',
+      '.codebase-memory/.semantic-input/git-context-v1',
+      'ignored',
+      0,
+    );
+    db.close();
+
+    const snapshot = await loadCbmSnapshot(dbPath, 'demo', '2026-01-01T00:00:00.000Z', root);
+    const aPin = snapshot.graph.rails[0]!.sections[0]!.pins[0]!;
+    expect(aPin.symbols.map((s) => [s.label, s.startLine, s.endLine])).toEqual([
+      ['alpha', 10, 25],
+      ['beta', 30, 30],
+    ]);
+    expect(snapshot.fileHashes.get('src/a.ts')).toEqual({ sha256: 'deadbeef', size: 42 });
+    expect(snapshot.fileHashes.has('.codebase-memory/.semantic-input/git-context-v1')).toBe(false);
   });
 });

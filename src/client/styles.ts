@@ -1200,6 +1200,15 @@ export const BREADBOARD_STYLES = `
   color: var(--dsw-alias-label-secondary);
 }
 
+.bb-symbol[data-bb-diff="added"] .bb-symbol-name,
+.bb-symbol[data-bb-diff="modified"] .bb-symbol-name {
+  color: var(--dsw-alias-label-primary);
+}
+
+.bb-symbol[data-bb-diff="unchanged"] .bb-symbol-name {
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .bb-symbol[data-bb-node-state="expanded"] .bb-symbol-name {
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
@@ -1387,13 +1396,6 @@ export const BREADBOARD_STYLES = `
   font-size: 10.5px;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
-}
-
-/* File-level diff caveat under a selected symbol in a modified file. */
-.bb-diff-note {
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: var(--dsw-alias-label-tertiary);
 }
 
 .bb-community {

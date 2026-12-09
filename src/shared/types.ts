@@ -123,6 +123,10 @@ export interface BreadboardSymbol {
   readonly label: string;
   readonly kind: string;
   readonly sourceLocation: string | null;
+  /** 1-based inclusive start line from CBM, when available. */
+  readonly startLine?: number;
+  /** 1-based inclusive end line from CBM, when available. */
+  readonly endLine?: number;
   readonly community: number | null;
   readonly inDegree: number;
   readonly outDegree: number;
@@ -134,6 +138,8 @@ export interface BreadboardSymbol {
   readonly parentId?: string;
   /** Display label of the owning symbol (e.g. `AddRule` or `Outer.Inner`). */
   readonly parentLabel?: string;
+  /** Set only by a Diff graph overlay; Map symbols leave this undefined. */
+  readonly diffStatus?: BreadboardDiffStatus;
 }
 
 /** Qualified display name for a symbol (`Owner.member` for members, bare `label` otherwise). */
