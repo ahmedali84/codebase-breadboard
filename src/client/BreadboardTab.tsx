@@ -7,7 +7,7 @@ import type {
 } from '../shared/types.js';
 import type { BreadboardRpcClient } from './rpc.js';
 import { BREADBOARD_STYLES } from './styles.js';
-import { ActiveNodeBar, StatusBar, TopBar } from './BreadboardChrome.js';
+import { ActiveNodeBar, FocusBar, StatusBar, TopBar } from './BreadboardChrome.js';
 import { PinContextMenu, SymbolContextMenu } from './BreadboardMenu.js';
 import { DiffBar, type DiffPreset } from './DiffBar.js';
 import { RailCanvas } from './canvas/RailCanvas.js';
@@ -35,6 +35,17 @@ import {
   type DropPosition,
   type NodeAction,
 } from './canvas/layout.js';
+import {
+  createFocusSession,
+  defaultFocusInspect,
+  filterRailsForFocus,
+  focusedVisiblePinIds,
+  focusTargetLabel,
+  isFocusSeed,
+  pruneFocusSession,
+  type FocusInspectTarget,
+  type FocusSession,
+} from './canvas/focus.js';
 import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
 import {
   applyConnectedSymbolsAction,
@@ -100,6 +111,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [loading, setLoading] = React.useState<boolean>(false);
   const [rawSelection, setRawSelection] = React.useState<readonly string[]>([]);
   const [rawSymbolSelection, setRawSymbolSelection] = React.useState<readonly string[]>([]);
+  const [focusSession, setFocusSession] = React.useState<FocusSession | null>(null);
+  const [focusInspect, setFocusInspect] = React.useState<FocusInspectTarget | null>(null);
   const [menu, setMenu] = React.useState<MenuState | null>(null);
   const [symbolMenu, setSymbolMenu] = React.useState<SymbolMenuState | null>(null);
   const [notice, setNotice] = React.useState<Notice | null>(null);
@@ -209,6 +222,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setLoading(false);
     setRawSelection([]);
     setRawSymbolSelection([]);
+    setFocusSession(null);
+    setFocusInspect(null);
     setMenu(null);
     setSymbolMenu(null);
     setNotice(null);
@@ -312,8 +327,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       : activeFileId !== null
         ? pinsById.get(activeFileId) ?? null
         : null;
-  const activeNodeState = activePin ? nodeStateOf(uiState, activePin.id) : 'collapsed';
-  const activeSymbolState = activeSymbol ? symbolStateOf(uiState, activeSymbol.id) : 'collapsed';
 
   // Refresh can remove a file and hiding/folding can make one unreachable;
   // forget stale or hidden ids so they cannot resurrect a stale selection.
@@ -339,6 +352,22 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     });
   }, [graph, symbolsById, visibleSymbolIds]);
 
+  React.useEffect(() => {
+    if (!graph || !focusSession) return;
+    const next = pruneFocusSession(
+      focusSession,
+      (id) => {
+        const pin = pinsById.get(id);
+        return pin !== undefined && isPinVisible(uiState, pin);
+      },
+      (id) => symbolsById.has(id) && visibleSymbolIds.has(id),
+    );
+    if (next !== focusSession) {
+      setFocusSession(next);
+      if (next === null) setFocusInspect(null);
+    }
+  }, [graph, focusSession, pinsById, symbolsById, uiState, visibleSymbolIds]);
+
   // A refresh can remove the pin whose menu is open, and hiding its rail or
   // folding its section makes it unreachable.
   React.useEffect(() => {
@@ -354,41 +383,113 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     }
   }, [symbolMenu, symbolsById, visibleSymbolIds]);
 
+  const exitFocus = React.useCallback(() => {
+    setFocusSession(null);
+    setFocusInspect(null);
+    setMenu(null);
+    setSymbolMenu(null);
+  }, []);
+
+  React.useEffect(() => {
+    if (!focusSession) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (menu || symbolMenu) return;
+      event.preventDefault();
+      exitFocus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [focusSession, menu, symbolMenu, exitFocus]);
+
+  const handleSelectView = React.useCallback((nextView: GraphKind) => {
+    setFocusSession(null);
+    setFocusInspect(null);
+    setMenu(null);
+    setSymbolMenu(null);
+    setView(nextView);
+  }, []);
+
+  const focusMode = focusSession !== null;
+  const effectiveMode: 'files' | 'symbols' = focusSession ? focusSession.mode : selectionMode;
+  const effectiveFileSelection = focusSession
+    ? focusSession.mode === 'files'
+      ? focusSession.seedIds
+      : []
+    : selection;
+  const effectiveActiveFileId = focusSession
+    ? focusSession.mode === 'files'
+      ? focusSession.activeSeedId
+      : null
+    : activeFileId;
+  const effectiveSymbolSelection = focusSession
+    ? focusSession.mode === 'symbols'
+      ? focusSession.seedIds
+      : []
+    : symbolSelection;
+  const effectiveActiveSymbolId = focusSession
+    ? focusSession.mode === 'symbols'
+      ? focusSession.activeSeedId
+      : null
+    : activeSymbolId;
+
+  const resolvedInspect = focusSession ? focusInspect ?? defaultFocusInspect(focusSession) : null;
+  const barSymbolEntry =
+    focusSession && resolvedInspect?.kind === 'symbol'
+      ? symbolsById.get(resolvedInspect.id) ?? null
+      : null;
+  const barSymbol = focusSession ? barSymbolEntry?.symbol ?? null : activeSymbol;
+  const barPin = focusSession
+    ? resolvedInspect?.kind === 'symbol'
+      ? barSymbolEntry?.pin ?? null
+      : resolvedInspect
+        ? pinsById.get(resolvedInspect.id) ?? null
+        : null
+    : activePin;
+  const barNodeState = barPin ? nodeStateOf(uiState, barPin.id) : 'collapsed';
+  const barSymbolState = barSymbol ? symbolStateOf(uiState, barSymbol.id) : 'collapsed';
+  const isBarFocusSeed =
+    focusSession !== null &&
+    resolvedInspect !== null &&
+    isFocusSeed(focusSession, resolvedInspect.kind, resolvedInspect.id);
+
   const communityLabel = React.useMemo(() => {
-    if (!activePin) return 'Unclustered';
-    if (activePin.community === null) return 'Unclustered';
-    const community = graph?.communities.find((entry) => entry.id === activePin.community);
-    return community?.label ?? `Community ${activePin.community}`;
-  }, [activePin, graph]);
+    if (!barPin) return 'Unclustered';
+    if (barPin.community === null) return 'Unclustered';
+    const community = graph?.communities.find((entry) => entry.id === barPin.community);
+    return community?.label ?? `Community ${barPin.community}`;
+  }, [barPin, graph]);
 
   const fileWireSelection = React.useMemo(
     () =>
       graph
-        ? selectWireEdges(graph.edges, selection, activeFileId)
+        ? selectWireEdges(graph.edges, effectiveFileSelection, effectiveActiveFileId)
         : { wires: [], hiddenCount: 0 },
-    [graph, selection, activeFileId],
+    [graph, effectiveFileSelection, effectiveActiveFileId],
   );
   const symbolWireSelection = React.useMemo(
     () =>
       buildSymbolWireSelection(
         graph?.symbolEdges ?? [],
-        symbolSelection,
-        activeSymbolId,
+        effectiveSymbolSelection,
+        effectiveActiveSymbolId,
         pinsById,
         visibleSymbolIds,
         uiState,
       ),
-    [graph, symbolSelection, activeSymbolId, pinsById, visibleSymbolIds, uiState],
+    [graph, effectiveSymbolSelection, effectiveActiveSymbolId, pinsById, visibleSymbolIds, uiState],
   );
 
   const fileConnectedIds = React.useMemo(
-    () => connectedPinIds(graph?.edges ?? [], selection),
-    [graph, selection],
+    () => connectedPinIds(graph?.edges ?? [], effectiveFileSelection),
+    [graph, effectiveFileSelection],
   );
   const connectedIds =
-    selectionMode === 'symbols' ? symbolWireSelection.connectedPinIds : fileConnectedIds;
-  const muteUnrelatedPins = selection.length > 0 || symbolSelection.length > 0;
-  const muteInactiveSymbols = selectionMode === 'symbols' && symbolSelection.length > 0;
+    effectiveMode === 'symbols' ? symbolWireSelection.connectedPinIds : fileConnectedIds;
+  const muteUnrelatedPins =
+    !focusMode && (selection.length > 0 || symbolSelection.length > 0);
+  const muteInactiveSymbols =
+    !focusMode && selectionMode === 'symbols' && symbolSelection.length > 0;
 
   const anchorForPin = React.useCallback(
     (pinId: string) => {
@@ -399,13 +500,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   );
   const canvasWires = React.useMemo(
     () =>
-      selectionMode === 'symbols'
+      effectiveMode === 'symbols'
         ? symbolWireSelection.wires
         : groupCanvasWires(fileWireSelection.wires, anchorForPin, isHiddenAnchorId),
-    [selectionMode, symbolWireSelection.wires, fileWireSelection.wires, anchorForPin],
+    [effectiveMode, symbolWireSelection.wires, fileWireSelection.wires, anchorForPin],
   );
   const hiddenWireCount =
-    selectionMode === 'symbols' ? symbolWireSelection.hiddenCount : fileWireSelection.hiddenCount;
+    effectiveMode === 'symbols' ? symbolWireSelection.hiddenCount : fileWireSelection.hiddenCount;
   const hiddenAnchorCounts = React.useMemo(() => {
     const counts = new Map<string, number>();
     const add = (anchorId: string, count: number) => {
@@ -419,8 +520,47 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     return counts;
   }, [canvasWires]);
 
-  const selectionCount =
-    selectionMode === 'symbols' ? symbolSelection.length : selection.length;
+  const focusedResult = React.useMemo(() => {
+    if (!focusSession) return null;
+    const visiblePins = focusedVisiblePinIds(
+      focusSession.mode,
+      focusSession.seedIds,
+      connectedIds,
+    );
+    return filterRailsForFocus({
+      rails: railViews,
+      mode: focusSession.mode,
+      visiblePinIds: visiblePins,
+      visibleSymbolIds: symbolWireSelection.connectedSymbolIds,
+      hiddenAnchorCounts,
+    });
+  }, [
+    focusSession,
+    connectedIds,
+    railViews,
+    symbolWireSelection.connectedSymbolIds,
+    hiddenAnchorCounts,
+  ]);
+  const displayedRails = focusedResult ? focusedResult.rails : railViews;
+
+  const focusPinSeedIds = React.useMemo(
+    () => new Set(focusSession?.mode === 'files' ? focusSession.seedIds : []),
+    [focusSession],
+  );
+  const focusSymbolSeedIds = React.useMemo(
+    () => new Set(focusSession?.mode === 'symbols' ? focusSession.seedIds : []),
+    [focusSession],
+  );
+  const focusLabel = React.useMemo(
+    () => (focusSession ? focusTargetLabel(focusSession, pinsById, symbolsById) : ''),
+    [focusSession, pinsById, symbolsById],
+  );
+
+  const selectionCount = focusSession
+    ? focusSession.seedIds.length
+    : selectionMode === 'symbols'
+      ? symbolSelection.length
+      : selection.length;
 
   const expandedCount = React.useMemo(() => expandedNodeCount(railViews), [railViews]);
   const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
@@ -448,8 +588,54 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     );
   }, [symbolMenu, activeSymbolId, activeConnectedSummary, graph, pinsById, uiState]);
 
+  const handleEnterFocus = React.useCallback(() => {
+    const next =
+      selectionMode === 'symbols'
+        ? createFocusSession('symbols', symbolSelection, activeSymbolId)
+        : createFocusSession('files', selection, activeFileId);
+    if (!next) return;
+    setMenu(null);
+    setSymbolMenu(null);
+    setFocusSession(next);
+    setFocusInspect(defaultFocusInspect(next));
+  }, [selectionMode, symbolSelection, activeSymbolId, selection, activeFileId]);
+
+  const handleFocusPin = React.useCallback(
+    (pinId: string) => {
+      const seedIds =
+        selectionMode === 'files' && selection.includes(pinId) ? selection : [pinId];
+      const next = createFocusSession('files', seedIds, pinId);
+      if (!next) return;
+      setMenu(null);
+      setSymbolMenu(null);
+      setFocusSession(next);
+      setFocusInspect(defaultFocusInspect(next));
+    },
+    [selectionMode, selection],
+  );
+
+  const handleFocusSymbol = React.useCallback(
+    (symbolId: string) => {
+      const seedIds =
+        selectionMode === 'symbols' && symbolSelection.includes(symbolId)
+          ? symbolSelection
+          : [symbolId];
+      const next = createFocusSession('symbols', seedIds, symbolId);
+      if (!next) return;
+      setMenu(null);
+      setSymbolMenu(null);
+      setFocusSession(next);
+      setFocusInspect(defaultFocusInspect(next));
+    },
+    [selectionMode, symbolSelection],
+  );
+
   const handlePinPress = React.useCallback(
     (id: string, additive: boolean) => {
+      if (focusSession) {
+        setFocusInspect({ kind: 'file', id });
+        return;
+      }
       setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
       setRawSelection((previous) => {
         const current = previous.filter((entry) => pinsById.has(entry));
@@ -458,11 +644,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         return [...current, id];
       });
     },
-    [pinsById],
+    [focusSession, pinsById],
   );
 
   const handleSymbolPress = React.useCallback(
     (id: string, additive: boolean) => {
+      if (focusSession) {
+        setFocusInspect({ kind: 'symbol', id });
+        return;
+      }
       setRawSelection((previous) => (previous.length === 0 ? previous : []));
       setRawSymbolSelection((previous) => {
         const current = previous.filter(
@@ -476,7 +666,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         );
       });
     },
-    [symbolsById, visibleSymbolIds],
+    [focusSession, symbolsById, visibleSymbolIds],
   );
 
   const clearSelection = React.useCallback(() => {
@@ -484,20 +674,27 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
   }, []);
 
-  const handleCanvasClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null;
-    if (target && typeof target.closest === 'function') {
-      if (
-        target.closest(
-          '.bb-pin, .bb-symbols, .bb-menu, .bb-rail-head, .bb-section-head, .bb-hidden-run, .bb-rail-resize',
-        )
-      ) {
+  const handleCanvasClick = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement | null;
+      if (target && typeof target.closest === 'function') {
+        if (
+          target.closest(
+            '.bb-pin, .bb-symbols, .bb-menu, .bb-rail-head, .bb-section-head, .bb-hidden-run, .bb-rail-resize',
+          )
+        ) {
+          return;
+        }
+      }
+      if (focusSession) {
+        setFocusInspect(defaultFocusInspect(focusSession));
         return;
       }
-    }
-    setRawSelection((previous) => (previous.length === 0 ? previous : []));
-    setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
-  }, []);
+      setRawSelection((previous) => (previous.length === 0 ? previous : []));
+      setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
+    },
+    [focusSession],
+  );
 
   const handleNodeAction = React.useCallback(
     (pinId: string, action: NodeAction) => {
@@ -578,12 +775,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     (pinId: string, event: React.MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
       setSymbolMenu(null);
-      setRawSelection((previous) => {
-        const current = previous.filter((entry) => pinsById.has(entry));
-        return current.includes(pinId) ? current : [pinId];
-      });
+      if (focusSession) {
+        setFocusInspect({ kind: 'file', id: pinId });
+      } else {
+        setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
+        setRawSelection((previous) => {
+          const current = previous.filter((entry) => pinsById.has(entry));
+          return current.includes(pinId) ? current : [pinId];
+        });
+      }
       const rect = rootRef.current?.getBoundingClientRect();
       setMenu({
         pinId,
@@ -591,7 +792,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         y: event.clientY - (rect?.top ?? 0),
       });
     },
-    [pinsById],
+    [focusSession, pinsById],
   );
 
   const handleSymbolContextMenu = React.useCallback(
@@ -601,14 +802,18 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       const entry = symbolsById.get(symbolId);
       if (!entry) return;
       setMenu(null);
-      setRawSelection([]);
-      setRawSymbolSelection((previous) => {
-        const current = previous.filter(
-          (id) => symbolsById.has(id) && visibleSymbolIds.has(id),
-        );
-        if (!current.includes(symbolId)) return [symbolId];
-        return [...current.filter((id) => id !== symbolId), symbolId];
-      });
+      if (focusSession) {
+        setFocusInspect({ kind: 'symbol', id: symbolId });
+      } else {
+        setRawSelection([]);
+        setRawSymbolSelection((previous) => {
+          const current = previous.filter(
+            (id) => symbolsById.has(id) && visibleSymbolIds.has(id),
+          );
+          if (!current.includes(symbolId)) return [symbolId];
+          return [...current.filter((id) => id !== symbolId), symbolId];
+        });
+      }
       const rect = rootRef.current?.getBoundingClientRect();
       setSymbolMenu({
         symbolId,
@@ -616,7 +821,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         y: event.clientY - (rect?.top ?? 0),
       });
     },
-    [symbolsById, visibleSymbolIds],
+    [focusSession, symbolsById, visibleSymbolIds],
   );
 
   const handleCollapseAll = React.useCallback(() => {
@@ -781,7 +986,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   );
 
   const previewAvailable = typeof openResource === 'function' && Boolean(sessionId);
-  const canPreview = previewAvailable && activePin?.diffStatus !== 'deleted';
+  const canPreview = previewAvailable && barPin?.diffStatus !== 'deleted';
   const isIndexing = state?.status === 'indexing' || loading;
   const isViewPending = Boolean(state && state.graphKind !== view);
   const diffDisabled = state?.isGitRepo === false;
@@ -868,7 +1073,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           {diffInfo.error ?? 'Diff graphs require a Git repository.'}
         </div>
         <div>
-          <button type="button" className="bb-btn" onClick={() => setView('map')}>
+          <button type="button" className="bb-btn" onClick={() => handleSelectView('map')}>
             Back to Map
           </button>
         </div>
@@ -883,7 +1088,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           <button type="button" className="bb-btn" onClick={handleUseWorktree}>
             Use working tree
           </button>
-          <button type="button" className="bb-btn" onClick={() => setView('map')}>
+          <button type="button" className="bb-btn" onClick={() => handleSelectView('map')}>
             Back to Map
           </button>
         </div>
@@ -927,9 +1132,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         diffDisabled={diffDisabled}
         diffDisabledReason={diffDisabledReason}
         expandedCount={expandedCount}
-        onSelectView={setView}
+        focusMode={focusMode}
+        onSelectView={handleSelectView}
         onRefresh={() => void handleRefresh()}
         onCollapseAll={handleCollapseAll}
+        onExitFocus={exitFocus}
       />
 
       {view === 'diff' ? (
@@ -942,6 +1149,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onBaseDraftChange={setBaseDraft}
           onTargetDraftChange={setTargetDraft}
           onApply={handleApplyCustomRange}
+        />
+      ) : null}
+
+      {focusSession && focusedResult && graph ? (
+        <FocusBar
+          targetLabel={focusLabel}
+          visibleFileCount={focusedResult.visibleFileCount}
+          totalFileCount={graph.stats.fileCount}
+          hiddenAnchorCount={focusedResult.hiddenAnchorCount}
         />
       ) : null}
 
@@ -1002,7 +1218,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
               </div>
             ) : null}
 
-            <div className="bb-canvas-wrap">
+            <div className={`bb-canvas-wrap${focusMode ? ' bb-focus-mode' : ''}`}>
               <div
                 className="bb-canvas"
                 ref={viewport.viewportRef}
@@ -1013,7 +1229,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                 <div className="bb-spacer" style={viewport.spacerStyle}>
                   <div className="bb-content" ref={viewport.contentRef} style={viewport.contentStyle}>
                     <RailCanvas
-                      rails={railViews}
+                      rails={displayedRails}
                       selection={selection}
                       connectedIds={connectedIds}
                       muteUnrelatedPins={muteUnrelatedPins}
@@ -1022,6 +1238,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       connectedSymbolIds={symbolWireSelection.connectedSymbolIds}
                       muteInactiveSymbols={muteInactiveSymbols}
                       activeId={selectionMode === 'files' ? activeFileId : null}
+                      focusMode={focusMode}
+                      focusPinSeedIds={focusPinSeedIds}
+                      focusSymbolSeedIds={focusSymbolSeedIds}
+                      inspectedPinId={resolvedInspect?.kind === 'file' ? resolvedInspect.id : null}
+                      inspectedSymbolId={
+                        resolvedInspect?.kind === 'symbol' ? resolvedInspect.id : null
+                      }
                       wires={canvasWires}
                       hiddenAnchorCounts={hiddenAnchorCounts}
                       contentRef={viewport.contentRef}
@@ -1047,22 +1270,25 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         )}
       </div>
 
-      {activePin ? (
+      {barPin ? (
         <ActiveNodeBar
-          pin={activePin}
-          symbol={activeSymbol}
+          pin={barPin}
+          symbol={barSymbol}
           communityLabel={communityLabel}
-          nodeState={activeNodeState}
-          symbolState={activeSymbolState}
+          nodeState={barNodeState}
+          symbolState={barSymbolState}
           selectionCount={selectionCount}
           wireCount={canvasWires.length}
           hiddenWireCount={hiddenWireCount}
           canPreview={canPreview}
           connectedAction={activeConnectedSummary.action}
+          focusMode={focusMode}
+          isFocusSeedNode={isBarFocusSeed}
           onClear={clearSelection}
           onToggleExpand={handleToggleActive}
           onToggleConnected={() => handleToggleConnectedSymbols(activeConnectedSummary)}
-          onOpenPreview={() => handleOpenPreview(activePin, activeSymbol)}
+          onEnterFocus={handleEnterFocus}
+          onOpenPreview={() => handleOpenPreview(barPin, barSymbol)}
         />
       ) : null}
 
@@ -1082,6 +1308,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           pin={menuPin}
           nodeState={nodeStateOf(uiState, menuPin.id)}
           connectedAction={pinMenuConnectedSummary.action}
+          focusMode={focusMode}
           point={{ x: menu.x, y: menu.y }}
           containerSize={rootSize}
           canPreview={previewAvailable && menuPin.diffStatus !== 'deleted'}
@@ -1090,6 +1317,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
           onSelectChildren={() => handleSelectPinChildren(menuPin.id)}
           onToggleConnected={() => handleToggleConnectedSymbols(pinMenuConnectedSummary)}
+          onFocus={() => handleFocusPin(menuPin.id)}
+          onExitFocus={exitFocus}
           onOpenPreview={() => handleOpenPreview(menuPin)}
           onClose={() => setMenu(null)}
         />
@@ -1099,12 +1328,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           symbol={symbolMenuEntry.symbol}
           nodeState={symbolStateOf(uiState, symbolMenuEntry.symbol.id)}
           connectedAction={symbolMenuConnectedSummary.action}
+          focusMode={focusMode}
           point={{ x: symbolMenu.x, y: symbolMenu.y }}
           containerSize={rootSize}
           onExpand={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'expand')}
           onCollapse={() => handleSymbolAction(symbolMenuEntry.symbol.id, 'collapse')}
           onSelectChildren={() => handleSelectSymbolChildren(symbolMenuEntry.symbol.id)}
           onToggleConnected={() => handleToggleConnectedSymbols(symbolMenuConnectedSummary)}
+          onFocus={() => handleFocusSymbol(symbolMenuEntry.symbol.id)}
+          onExitFocus={exitFocus}
           onPreview={() => handleOpenPreview(symbolMenuEntry.pin, symbolMenuEntry.symbol)}
           onClose={() => setSymbolMenu(null)}
         />

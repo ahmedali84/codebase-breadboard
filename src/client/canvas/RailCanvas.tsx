@@ -36,6 +36,11 @@ export interface RailCanvasProps {
   readonly connectedSymbolIds: ReadonlySet<string>;
   readonly muteInactiveSymbols: boolean;
   readonly activeId: string | null;
+  readonly focusMode: boolean;
+  readonly focusPinSeedIds: ReadonlySet<string>;
+  readonly focusSymbolSeedIds: ReadonlySet<string>;
+  readonly inspectedPinId: string | null;
+  readonly inspectedSymbolId: string | null;
   readonly wires: readonly CanvasWire[];
   readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
   readonly contentRef: React.RefObject<HTMLDivElement>;
@@ -174,6 +179,11 @@ export function RailCanvas({
   connectedSymbolIds,
   muteInactiveSymbols,
   activeId,
+  focusMode,
+  focusPinSeedIds,
+  focusSymbolSeedIds,
+  inspectedPinId,
+  inspectedSymbolId,
   wires,
   hiddenAnchorCounts,
   contentRef,
@@ -315,6 +325,7 @@ export function RailCanvas({
         : null;
 
     const pinMuted =
+      !focusMode &&
       muteUnrelatedPins &&
       !selectionSet.has(pinView.pin.id) &&
       !connectedIds.has(pinView.pin.id);
@@ -330,8 +341,13 @@ export function RailCanvas({
         selected={selectionSet.has(pinView.pin.id)}
         active={pinView.pin.id === activeId}
         muted={pinMuted}
-        dragging={pinDrag?.pinId === pinView.pin.id}
-        dropPosition={pinDropPosition}
+        focusMode={focusMode}
+        isFocusSeed={focusPinSeedIds.has(pinView.pin.id)}
+        isInspected={inspectedPinId === pinView.pin.id}
+        focusSymbolSeedIds={focusSymbolSeedIds}
+        inspectedSymbolId={inspectedSymbolId}
+        dragging={!focusMode && pinDrag?.pinId === pinView.pin.id}
+        dropPosition={focusMode ? null : pinDropPosition}
         railId={rail.id}
         sectionId={sectionId}
         dnd={pinDnd}
@@ -342,7 +358,7 @@ export function RailCanvas({
         symbolSelection={symbolSelectionSet}
         activeSymbolId={activeSymbolId}
         connectedSymbolIds={connectedSymbolIds}
-        muteInactiveSymbols={muteInactiveSymbols && !pinMuted}
+        muteInactiveSymbols={!focusMode && muteInactiveSymbols && !pinMuted}
         onSymbolPress={onSymbolPress}
         onSymbolToggle={onSymbolToggle}
         onSymbolContextMenu={onSymbolContextMenu}
@@ -368,14 +384,15 @@ export function RailCanvas({
                       type="button"
                       className="bb-hidden-rail"
                       key={rail.id}
+                      disabled={focusMode}
                       style={cue ? { borderColor: cue } : undefined}
-                      title={`Show ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
+                      title={`${focusMode ? 'Hidden rail' : 'Show'} ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
                         count > 0 ? ` · ${count} links` : ''
                       }${
                         summary.changed > 0
                           ? ` · ${diffSummaryDescription(summary)} changed`
                           : ''
-                      }`}
+                      }${focusMode ? ' · Exit Focus mode to show' : ''}`}
                       aria-label={`Show ${railLabel(rail.id, rail.label)}${
                         summary.changed > 0
                           ? `, ${diffSummaryDescription(summary)} changed`
@@ -384,7 +401,7 @@ export function RailCanvas({
                       ref={(element) => {
                         registerHiddenAnchor(anchorId, element);
                       }}
-                      onClick={() => onSetRailHidden(rail.id, false)}
+                      onClick={focusMode ? undefined : () => onSetRailHidden(rail.id, false)}
                     >
                       <span aria-hidden="true">+</span>
                       {count > 0 ? <span className="bb-hidden-count">{count}</span> : null}
@@ -418,55 +435,84 @@ export function RailCanvas({
                   foldCount === 1 ? '' : 's'
                 } in ${railLabel(rail.id, rail.label)}`;
 
+          const visibleRailPins = rail.sections.reduce(
+            (total, section) => total + section.pins.length,
+            0,
+          );
+          const railCountLabel =
+            focusMode && visibleRailPins < rail.fileCount
+              ? `${visibleRailPins}/${rail.fileCount}`
+              : String(rail.fileCount);
+
           return (
             <div
               className={railClass}
               key={rail.id}
               data-bb-rail={rail.id}
               style={{ width, flexBasis: width }}
-              onDragOver={(event) => {
-                if (!draggedRailId || draggedRailId === rail.id) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'move';
-                const position = horizontalDropPosition(event);
-                setRailDrop((previous) =>
-                  previous?.railId === rail.id && previous.position === position
-                    ? previous
-                    : { railId: rail.id, position },
-                );
-              }}
-              onDragLeave={(event) => {
-                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                setRailDrop((previous) => (previous?.railId === rail.id ? null : previous));
-              }}
-              onDrop={(event) => {
-                if (!draggedRailId || draggedRailId === rail.id) return;
-                event.preventDefault();
-                onReorderRail(draggedRailId, rail.id, horizontalDropPosition(event));
-                resetDrag();
-              }}
+              onDragOver={
+                focusMode
+                  ? undefined
+                  : (event) => {
+                      if (!draggedRailId || draggedRailId === rail.id) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      const position = horizontalDropPosition(event);
+                      setRailDrop((previous) =>
+                        previous?.railId === rail.id && previous.position === position
+                          ? previous
+                          : { railId: rail.id, position },
+                      );
+                    }
+              }
+              onDragLeave={
+                focusMode
+                  ? undefined
+                  : (event) => {
+                      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                      setRailDrop((previous) => (previous?.railId === rail.id ? null : previous));
+                    }
+              }
+              onDrop={
+                focusMode
+                  ? undefined
+                  : (event) => {
+                      if (!draggedRailId || draggedRailId === rail.id) return;
+                      event.preventDefault();
+                      onReorderRail(draggedRailId, rail.id, horizontalDropPosition(event));
+                      resetDrag();
+                    }
+              }
             >
               <div className="bb-rail-head">
                 <div
-                  className="bb-rail-grip"
-                  draggable
-                  title={`${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans · drag to reorder`}
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData('text/plain', rail.id);
-                    pinDragRef.current = null;
-                    setPinDrag(null);
-                    setPinDrop(null);
-                    setRailDrop(null);
-                    setDraggedRailId(rail.id);
-                  }}
-                  onDragEnd={resetDrag}
+                  className={focusMode ? 'bb-rail-grip bb-rail-grip-static' : 'bb-rail-grip'}
+                  draggable={!focusMode}
+                  title={
+                    focusMode
+                      ? `Showing ${visibleRailPins} of ${rail.fileCount} files in ${railLabel(rail.id, rail.label)}`
+                      : `${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans · drag to reorder`
+                  }
+                  onDragStart={
+                    focusMode
+                      ? undefined
+                      : (event) => {
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData('text/plain', rail.id);
+                          pinDragRef.current = null;
+                          setPinDrag(null);
+                          setPinDrop(null);
+                          setRailDrop(null);
+                          setDraggedRailId(rail.id);
+                        }
+                  }
+                  onDragEnd={focusMode ? undefined : resetDrag}
                 >
                   <span className="bb-rail-name">{railLabel(rail.id, rail.label)}</span>
-                  <span className="bb-rail-count">{rail.fileCount}</span>
+                  <span className="bb-rail-count">{railCountLabel}</span>
                   {rail.columns > 1 ? <span className="bb-badge">{rail.columns}×</span> : null}
                 </div>
-                {foldAction !== null ? (
+                {!focusMode && foldAction !== null ? (
                   <button
                     type="button"
                     className="bb-rail-fold-all"
@@ -479,15 +525,17 @@ export function RailCanvas({
                     {foldAction === 'collapse' ? 'Collapse' : 'Expand'}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="bb-rail-hide"
-                  title={`Hide ${railLabel(rail.id, rail.label)}`}
-                  aria-label={`Hide ${railLabel(rail.id, rail.label)}`}
-                  onClick={() => onSetRailHidden(rail.id, true)}
-                >
-                  Hide
-                </button>
+                {!focusMode ? (
+                  <button
+                    type="button"
+                    className="bb-rail-hide"
+                    title={`Hide ${railLabel(rail.id, rail.label)}`}
+                    aria-label={`Hide ${railLabel(rail.id, rail.label)}`}
+                    onClick={() => onSetRailHidden(rail.id, true)}
+                  >
+                    Hide
+                  </button>
+                ) : null}
               </div>
               <div className="bb-rail-body">
                 {rail.sections.map((section) => {
@@ -513,6 +561,7 @@ export function RailCanvas({
                           <button
                             type="button"
                             className={`bb-section-fold${cue ? ' bb-section-fold-cue' : ''}`}
+                            disabled={focusMode}
                             style={cue ? { borderColor: cue } : undefined}
                             aria-expanded={!section.folded}
                             aria-label={
@@ -524,11 +573,21 @@ export function RailCanvas({
                                   }`
                                 : `Fold ${section.label}`
                             }
-                            title={section.folded ? 'Unfold section' : 'Fold section'}
+                            title={
+                              focusMode
+                                ? 'Exit Focus mode to fold or unfold section'
+                                : section.folded
+                                  ? 'Unfold section'
+                                  : 'Fold section'
+                            }
                             ref={(element) => {
                               if (section.folded) registerHiddenAnchor(sectionHiddenAnchor, element);
                             }}
-                            onClick={() => onSetSectionFolded(rail.id, section.id, !section.folded)}
+                            onClick={
+                              focusMode
+                                ? undefined
+                                : () => onSetSectionFolded(rail.id, section.id, !section.folded)
+                            }
                           >
                             {section.folded ? '+' : '−'}
                           </button>
@@ -557,43 +616,45 @@ export function RailCanvas({
                   );
                 })}
               </div>
-              <div
-                className="bb-rail-resize"
-                title="Drag to add or remove file columns"
-                onPointerDown={(event) => {
-                  if (event.button !== 0) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  setResize({
-                    railId: rail.id,
-                    startX: event.clientX,
-                    startColumns: rail.columns,
-                    targetColumns: rail.columns,
-                  });
-                }}
-                onPointerMove={(event) => {
-                  if (!resize || resize.railId !== rail.id) return;
-                  const step = RAIL_COLUMN_WIDTH + RAIL_COLUMN_GAP;
-                  const target = clampRailColumns(
-                    resize.startColumns + Math.round((event.clientX - resize.startX) / step),
-                  );
-                  if (target !== resize.targetColumns) {
-                    setResize({ ...resize, targetColumns: target });
-                  }
-                }}
-                onPointerUp={(event) => {
-                  if (!resize || resize.railId !== rail.id) return;
-                  const target = resize.targetColumns;
-                  setResize(null);
-                  if (target !== rail.columns) onSetRailColumns(rail.id, target);
-                  if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                    event.currentTarget.releasePointerCapture(event.pointerId);
-                  }
-                }}
-                onPointerCancel={() => setResize(null)}
-              />
-              {resizeTarget ? (
+              {!focusMode ? (
+                <div
+                  className="bb-rail-resize"
+                  title="Drag to add or remove file columns"
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    setResize({
+                      railId: rail.id,
+                      startX: event.clientX,
+                      startColumns: rail.columns,
+                      targetColumns: rail.columns,
+                    });
+                  }}
+                  onPointerMove={(event) => {
+                    if (!resize || resize.railId !== rail.id) return;
+                    const step = RAIL_COLUMN_WIDTH + RAIL_COLUMN_GAP;
+                    const target = clampRailColumns(
+                      resize.startColumns + Math.round((event.clientX - resize.startX) / step),
+                    );
+                    if (target !== resize.targetColumns) {
+                      setResize({ ...resize, targetColumns: target });
+                    }
+                  }}
+                  onPointerUp={(event) => {
+                    if (!resize || resize.railId !== rail.id) return;
+                    const target = resize.targetColumns;
+                    setResize(null);
+                    if (target !== rail.columns) onSetRailColumns(rail.id, target);
+                    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                      event.currentTarget.releasePointerCapture(event.pointerId);
+                    }
+                  }}
+                  onPointerCancel={() => setResize(null)}
+                />
+              ) : null}
+              {!focusMode && resizeTarget ? (
                 <div
                   className="bb-rail-resize-guide"
                   style={{ left: resizeTarget - 2 }}

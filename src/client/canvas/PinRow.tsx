@@ -42,6 +42,11 @@ export interface PinRowProps {
   readonly selected: boolean;
   readonly active: boolean;
   readonly muted: boolean;
+  readonly focusMode: boolean;
+  readonly isFocusSeed: boolean;
+  readonly isInspected: boolean;
+  readonly focusSymbolSeedIds: ReadonlySet<string>;
+  readonly inspectedSymbolId: string | null;
   readonly dragging: boolean;
   readonly dropPosition: DropPosition | null;
   readonly railId: string;
@@ -64,12 +69,16 @@ export interface PinRowProps {
   readonly registerSymbol: (id: string, element: HTMLButtonElement | null) => void;
 }
 
-function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState): string {
+function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState, focusMode: boolean): string {
   const parts = [
     pin.diffStatus ? `${pin.filePath} (${diffStatusLabel(pin.diffStatus)})` : pin.filePath,
     `${pin.symbolCount} symbols · ${pin.outDegree} out / ${pin.inDegree} in`,
   ];
   if (pin.isOrphan) parts.push('orphan (no file-level edges)');
+  if (focusMode) {
+    parts.push('click to inspect');
+    return parts.join('\n');
+  }
   if (pin.symbols.length > 0) {
     parts.push(nodeState === 'collapsed' ? 'double-click to expand' : 'double-click to collapse');
   }
@@ -92,6 +101,11 @@ const PinRow = React.memo(function PinRow({
   selected,
   active,
   muted,
+  focusMode,
+  isFocusSeed,
+  isInspected,
+  focusSymbolSeedIds,
+  inspectedSymbolId,
   dragging,
   dropPosition,
   railId,
@@ -140,48 +154,70 @@ const PinRow = React.memo(function PinRow({
     <div
       className={unitClass}
       data-bb-pin-unit={pin.id}
-      onDragOver={(event) => {
-        dnd.over(railId, sectionId, pin.id, event);
-      }}
-      onDragLeave={(event) => {
-        dnd.leave(pin.id, event);
-      }}
-      onDrop={(event) => {
-        dnd.drop(railId, sectionId, pin.id, event);
-      }}
+      onDragOver={
+        focusMode
+          ? undefined
+          : (event) => {
+              dnd.over(railId, sectionId, pin.id, event);
+            }
+      }
+      onDragLeave={
+        focusMode
+          ? undefined
+          : (event) => {
+              dnd.leave(pin.id, event);
+            }
+      }
+      onDrop={
+        focusMode
+          ? undefined
+          : (event) => {
+              dnd.drop(railId, sectionId, pin.id, event);
+            }
+      }
     >
       <button
         type="button"
         className={`bb-pin${pin.isOrphan ? ' bb-pin-orphan' : ''}`}
-        aria-pressed={selected}
+        aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
         aria-expanded={isExpandable ? nodeState === 'expanded' : undefined}
-        data-bb-active={active ? 'true' : undefined}
+        data-bb-active={!focusMode && active ? 'true' : undefined}
+        data-bb-focus-seed={focusMode && isFocusSeed ? 'true' : undefined}
+        data-bb-inspected={focusMode && isInspected ? 'true' : undefined}
         data-bb-pin={pin.id}
         data-bb-node-state={isExpandable ? nodeState : undefined}
         data-bb-diff={pin.diffStatus ?? undefined}
-        title={pinTitle(pin, nodeState)}
-        draggable
+        title={pinTitle(pin, nodeState, focusMode)}
+        draggable={!focusMode}
         ref={setRef}
-        onDragStart={(event) => {
-          dnd.start(railId, sectionId, pin.id, event);
-        }}
-        onDragEnd={dnd.end}
+        onDragStart={
+          focusMode
+            ? undefined
+            : (event) => {
+                dnd.start(railId, sectionId, pin.id, event);
+              }
+        }
+        onDragEnd={focusMode ? undefined : dnd.end}
         onClick={(event) => {
-          if (isExpandable && isCaretClick(event.target)) {
+          if (!focusMode && isExpandable && isCaretClick(event.target)) {
             onToggle(pin.id);
             return;
           }
           onPress(pin.id, event.ctrlKey || event.metaKey);
         }}
-        onDoubleClick={(event) => {
-          if (!isExpandable || isCaretClick(event.target)) return;
-          onToggle(pin.id);
-        }}
+        onDoubleClick={
+          focusMode
+            ? undefined
+            : (event) => {
+                if (!isExpandable || isCaretClick(event.target)) return;
+                onToggle(pin.id);
+              }
+        }
         onContextMenu={(event) => {
           onContextMenu(pin.id, event);
         }}
       >
-        <DisclosureCaret visible={isExpandable} />
+        <DisclosureCaret visible={isExpandable} interactive={!focusMode} />
         <span className="bb-pin-label">{pin.fileName}</span>
         <span className="bb-pin-slot" data-bb-pin-slot>
           <span className="bb-pin-marker" style={markerStyle} />
@@ -198,6 +234,9 @@ const PinRow = React.memo(function PinRow({
           activeId={activeSymbolId}
           connectedIds={connectedSymbolIds}
           muteInactive={muteInactiveSymbols}
+          focusMode={focusMode}
+          focusSeedIds={focusSymbolSeedIds}
+          inspectedSymbolId={inspectedSymbolId}
           onPress={onSymbolPress}
           onToggle={onSymbolToggle}
           onContextMenu={onSymbolContextMenu}

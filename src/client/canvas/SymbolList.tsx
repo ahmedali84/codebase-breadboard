@@ -13,24 +13,29 @@ export interface SymbolListProps {
   readonly activeId: string | null;
   readonly connectedIds: ReadonlySet<string>;
   readonly muteInactive: boolean;
+  readonly focusMode?: boolean;
+  readonly focusSeedIds?: ReadonlySet<string>;
+  readonly inspectedSymbolId?: string | null;
   readonly onPress: (id: string, additive: boolean) => void;
   readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly register: (id: string, element: HTMLButtonElement | null) => void;
 }
 
-function symbolTitle(symbol: BreadboardSymbol, expanded: boolean): string {
+function symbolTitle(symbol: BreadboardSymbol, expanded: boolean, focusMode: boolean): string {
   const parts = [symbolDisplayName(symbol), symbol.kind];
   if (symbol.sourceLocation) parts.push(symbol.sourceLocation);
   const memberCount = symbol.memberCount ?? 0;
   const degreeText = `${symbol.outDegree} out / ${symbol.inDegree} in`;
   if (memberCount > 0) {
     parts.push(`${memberCount} ${memberCount === 1 ? 'member' : 'members'} · ${degreeText}`);
-    parts.push(expanded ? 'double-click to collapse' : 'double-click to expand');
+    if (!focusMode) {
+      parts.push(expanded ? 'double-click to collapse' : 'double-click to expand');
+    }
   } else {
     parts.push(degreeText);
   }
-  parts.push('click to select · Ctrl+Click to add');
+  parts.push(focusMode ? 'click to inspect' : 'click to select · Ctrl+Click to add');
   return parts.join('\n');
 }
 
@@ -40,9 +45,15 @@ export function isCaretClick(target: EventTarget | null): boolean {
 }
 
 /** Quiet `▸` / `▾` disclosure cue shared by expandable files and owner symbols. */
-export function DisclosureCaret({ visible }: { readonly visible: boolean }) {
+export function DisclosureCaret({
+  visible,
+  interactive = true,
+}: {
+  readonly visible: boolean;
+  readonly interactive?: boolean;
+}) {
   return (
-    <span className={visible ? 'bb-caret bb-caret-toggle' : 'bb-caret'} aria-hidden="true">
+    <span className={visible && interactive ? 'bb-caret bb-caret-toggle' : 'bb-caret'} aria-hidden="true">
       {visible ? (
         <svg viewBox="0 0 8 8" width={8} height={8} focusable="false">
           <path d="M2.25 1.5 L6.25 4 L2.25 6.5 Z" fill="currentColor" />
@@ -70,6 +81,9 @@ export function SymbolList({
   activeId,
   connectedIds,
   muteInactive,
+  focusMode = false,
+  focusSeedIds,
+  inspectedSymbolId = null,
   onPress,
   onToggle,
   onContextMenu,
@@ -85,15 +99,17 @@ export function SymbolList({
     >
       {symbols.map((symbol) => {
         const selected = selectedIds.has(symbol.id);
+        const isFocusSeed = focusMode && Boolean(focusSeedIds?.has(symbol.id));
+        const isInspected = focusMode && inspectedSymbolId === symbol.id;
         const size = markerSize(symbol.normalizedSize);
-        const muted = muteInactive && !selected && !connectedIds.has(symbol.id);
+        const muted = !focusMode && muteInactive && !selected && !connectedIds.has(symbol.id);
         const isMember = Boolean(symbol.parentId);
         const isExpandable = !isMember && (symbol.memberCount ?? 0) > 0;
         const isExpanded = isExpandable && expandedIds.has(symbol.id);
         const className = [
           'bb-symbol',
           isMember ? 'bb-symbol-member' : '',
-          selected ? 'bb-symbol-selected' : '',
+          !focusMode && selected ? 'bb-symbol-selected' : '',
           muted ? 'bb-symbol-muted' : '',
         ]
           .filter(Boolean)
@@ -107,22 +123,24 @@ export function SymbolList({
             data-bb-symbol={symbol.id}
             data-bb-symbol-parent={symbol.parentId ?? undefined}
             data-bb-node-state={isExpandable ? (isExpanded ? 'expanded' : 'collapsed') : undefined}
-            data-bb-active={symbol.id === activeId ? 'true' : undefined}
-            aria-pressed={selected}
+            data-bb-active={!focusMode && symbol.id === activeId ? 'true' : undefined}
+            data-bb-focus-seed={isFocusSeed ? 'true' : undefined}
+            data-bb-inspected={isInspected ? 'true' : undefined}
+            aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
             aria-expanded={isExpandable ? isExpanded : undefined}
-            title={symbolTitle(symbol, isExpanded)}
+            title={symbolTitle(symbol, isExpanded, focusMode)}
             ref={(element) => {
               register(symbol.id, element);
             }}
             onClick={(event) => {
-              if (isExpandable && isCaretClick(event.target)) {
+              if (!focusMode && isExpandable && isCaretClick(event.target)) {
                 onToggle(symbol.id);
                 return;
               }
               onPress(symbol.id, event.ctrlKey || event.metaKey);
             }}
             onDoubleClick={
-              isExpandable
+              !focusMode && isExpandable
                 ? (event) => {
                     if (isCaretClick(event.target)) return;
                     onToggle(symbol.id);
@@ -133,7 +151,7 @@ export function SymbolList({
               onContextMenu(symbol.id, event);
             }}
           >
-            {!isMember ? <DisclosureCaret visible={isExpandable} /> : null}
+            {!isMember ? <DisclosureCaret visible={isExpandable} interactive={!focusMode} /> : null}
             <span className="bb-symbol-name">{symbol.label}</span>
             <span className="bb-symbol-slot" data-bb-symbol-slot>
               <span

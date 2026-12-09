@@ -23,9 +23,11 @@ export interface TopBarProps {
   readonly diffDisabled: boolean;
   readonly diffDisabledReason: string;
   readonly expandedCount: number;
+  readonly focusMode: boolean;
   readonly onSelectView: (view: GraphKind) => void;
   readonly onRefresh: () => void;
   readonly onCollapseAll: () => void;
+  readonly onExitFocus: () => void;
 }
 
 export function TopBar({
@@ -37,9 +39,11 @@ export function TopBar({
   diffDisabled,
   diffDisabledReason,
   expandedCount,
+  focusMode,
   onSelectView,
   onRefresh,
   onCollapseAll,
+  onExitFocus,
 }: TopBarProps) {
   let syncBadge: React.ReactNode = null;
   if (isIndexing) {
@@ -58,7 +62,7 @@ export function TopBar({
   }
 
   return (
-    <div className="bb-topbar">
+    <div className={`bb-topbar${focusMode ? ' bb-topbar-focus' : ''}`}>
       <div className="bb-topbar-left">
         <BreadboardGlyph size={16} />
         <span className="bb-title" title={`${graphName} ${view === 'diff' ? 'Diff' : 'Map'} graph`}>
@@ -87,25 +91,78 @@ export function TopBar({
         {syncBadge}
       </div>
       <div className="bb-topbar-actions">
-        <button
-          type="button"
-          className="bb-btn bb-btn-small"
-          disabled={expandedCount === 0}
-          onClick={onCollapseAll}
-          title="Collapse all expanded pins"
-        >
-          Collapse All
-        </button>
-        <button
-          type="button"
-          className="bb-btn"
-          disabled={refreshDisabled}
-          onClick={onRefresh}
-          title="Re-run CBM code graph indexing"
-        >
-          Refresh
-        </button>
+        {focusMode ? (
+          <button
+            type="button"
+            className="bb-btn bb-btn-focus-exit"
+            onClick={onExitFocus}
+            title="Exit Focus mode and restore all pins (Esc)"
+          >
+            <span className="bb-focus-dot" aria-hidden="true" />
+            Exit Focus
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="bb-btn bb-btn-small"
+              disabled={expandedCount === 0}
+              onClick={onCollapseAll}
+              title="Collapse all expanded pins"
+            >
+              Collapse All
+            </button>
+            <button
+              type="button"
+              className="bb-btn"
+              disabled={refreshDisabled}
+              onClick={onRefresh}
+              title="Re-run CBM code graph indexing"
+            >
+              Refresh
+            </button>
+          </>
+        )}
       </div>
+    </div>
+  );
+}
+
+export interface FocusBarProps {
+  readonly targetLabel: string;
+  readonly visibleFileCount: number;
+  readonly totalFileCount: number;
+  readonly hiddenAnchorCount: number;
+}
+
+export function FocusBar({
+  targetLabel,
+  visibleFileCount,
+  totalFileCount,
+  hiddenAnchorCount,
+}: FocusBarProps) {
+  const countText = `showing ${visibleFileCount} of ${totalFileCount} ${
+    totalFileCount === 1 ? 'file' : 'files'
+  }`;
+  const countTitle =
+    hiddenAnchorCount > 0
+      ? `${countText} · ${hiddenAnchorCount} collapsed rail or section ${
+          hiddenAnchorCount === 1 ? 'anchor' : 'anchors'
+        } also kept for active wires`
+      : countText;
+
+  return (
+    <div className="bb-focusbar" role="status" aria-label="Focus mode active">
+      <span className="bb-focusbar-left">
+        <span className="bb-focusbar-dot" aria-hidden="true" />
+        <span className="bb-focusbar-label">Focus</span>
+        <span className="bb-focusbar-target" title={targetLabel}>
+          {targetLabel}
+        </span>
+      </span>
+      <span className="bb-focusbar-count" title={countTitle}>
+        {countText}
+      </span>
     </div>
   );
 }
@@ -121,9 +178,12 @@ export interface ActiveNodeBarProps {
   readonly hiddenWireCount: number;
   readonly canPreview: boolean;
   readonly connectedAction: ConnectedToggleAction | null;
+  readonly focusMode: boolean;
+  readonly isFocusSeedNode: boolean;
   readonly onClear: () => void;
   readonly onToggleExpand: () => void;
   readonly onToggleConnected: () => void;
+  readonly onEnterFocus: () => void;
   readonly onOpenPreview: () => void;
 }
 
@@ -174,9 +234,12 @@ export function ActiveNodeBar({
   hiddenWireCount,
   canPreview,
   connectedAction,
+  focusMode,
+  isFocusSeedNode,
   onClear,
   onToggleExpand,
   onToggleConnected,
+  onEnterFocus,
   onOpenPreview,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
@@ -237,7 +300,17 @@ export function ActiveNodeBar({
           {symbol ? symbolDisplayName(symbol) : pin.fileName}
         </span>
         {symbol ? <span className="bb-badge">{symbol.kind}</span> : null}
-        {selectionCount > 1 ? <span className="bb-badge">{selectionCount} selected</span> : null}
+        {focusMode ? (
+          <span className={`bb-badge${isFocusSeedNode ? ' bb-badge-focus' : ''}`}>
+            {isFocusSeedNode ? 'Focused' : 'Inspecting'}
+          </span>
+        ) : null}
+        {!focusMode && selectionCount > 1 ? (
+          <span className="bb-badge">{selectionCount} selected</span>
+        ) : null}
+        {focusMode && isFocusSeedNode && selectionCount > 1 ? (
+          <span className="bb-badge bb-badge-focus">{selectionCount} focused</span>
+        ) : null}
         {pin.diffStatus !== undefined ? (
           <span className={`bb-badge bb-diff-badge bb-diff-badge-${pin.diffStatus}`}>
             {diffStatusLabel(pin.diffStatus)}
@@ -260,15 +333,17 @@ export function ActiveNodeBar({
           >
             {copyState === 'copied' ? <CheckIcon /> : <CopyIcon />}
           </button>
-          <button
-            type="button"
-            className="bb-btn bb-btn-small bb-btn-quiet"
-            onClick={onClear}
-            title="Clear selection"
-            aria-label="Clear selection"
-          >
-            ×
-          </button>
+          {!focusMode ? (
+            <button
+              type="button"
+              className="bb-btn bb-btn-small bb-btn-quiet"
+              onClick={onClear}
+              title="Clear selection"
+              aria-label="Clear selection"
+            >
+              ×
+            </button>
+          ) : null}
         </span>
       </div>
       <div className="bb-active-meta">
@@ -319,33 +394,45 @@ export function ActiveNodeBar({
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={!availability.expand && !availability.collapse}
+          disabled={focusMode || (!availability.expand && !availability.collapse)}
           onClick={onToggleExpand}
-          title={expandTitle}
+          title={focusMode ? 'Exit Focus mode to expand or collapse' : expandTitle}
         >
           {expandTargetState === 'expanded' ? 'Collapse' : 'Expand'}
         </button>
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={connectedAction === null}
+          disabled={focusMode || connectedAction === null}
           onClick={onToggleConnected}
           title={
-            symbol
-              ? connectedAction === 'collapse'
-                ? 'Collapse connected files and classes'
-                : connectedAction === 'expand'
-                  ? 'Reveal and expand all connected files and classes to the lowest level'
-                  : 'No connected files or classes to expand'
-              : connectedAction === 'collapse'
-                ? 'Collapse connected files'
-                : connectedAction === 'expand'
-                  ? 'Reveal and expand all connected files one level'
-                  : 'No connected files to expand'
+            focusMode
+              ? 'Exit Focus mode to expand or collapse connected nodes'
+              : symbol
+                ? connectedAction === 'collapse'
+                  ? 'Collapse connected files and classes'
+                  : connectedAction === 'expand'
+                    ? 'Reveal and expand all connected files and classes to the lowest level'
+                    : 'No connected files or classes to expand'
+                : connectedAction === 'collapse'
+                  ? 'Collapse connected files'
+                  : connectedAction === 'expand'
+                    ? 'Reveal and expand all connected files one level'
+                    : 'No connected files to expand'
           }
         >
           {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
         </button>
+        {!focusMode ? (
+          <button
+            type="button"
+            className="bb-btn bb-btn-small"
+            onClick={onEnterFocus}
+            title="Hide dimmed nodes and show only the current focused slice"
+          >
+            Focus
+          </button>
+        ) : null}
         <span className="bb-actionrow-gap" />
         <button
           type="button"

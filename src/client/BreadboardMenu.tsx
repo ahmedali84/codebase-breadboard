@@ -13,6 +13,7 @@ export interface PinContextMenuProps {
   readonly pin: BreadboardPin;
   readonly nodeState: BreadboardNodeState;
   readonly connectedAction: ConnectedToggleAction | null;
+  readonly focusMode: boolean;
   /** Pointer position relative to the Breadboard root. */
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
@@ -22,12 +23,14 @@ export interface PinContextMenuProps {
   readonly onCollapse: () => void;
   readonly onSelectChildren: () => void;
   readonly onToggleConnected: () => void;
+  readonly onFocus: () => void;
+  readonly onExitFocus: () => void;
   readonly onOpenPreview: () => void;
   readonly onClose: () => void;
 }
 
 const MENU_WIDTH = 210;
-const MENU_HEIGHT_ESTIMATE = 250;
+const MENU_HEIGHT_ESTIMATE = 280;
 
 /**
  * Breadboard-specific pin menu.
@@ -40,6 +43,7 @@ export function PinContextMenu({
   pin,
   nodeState,
   connectedAction,
+  focusMode,
   point,
   containerSize,
   canPreview,
@@ -48,6 +52,8 @@ export function PinContextMenu({
   onCollapse,
   onSelectChildren,
   onToggleConnected,
+  onFocus,
+  onExitFocus,
   onOpenPreview,
   onClose,
 }: PinContextMenuProps) {
@@ -129,7 +135,8 @@ export function PinContextMenu({
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        disabled={!availability.expand}
+        disabled={focusMode || !availability.expand}
+        title={focusMode ? 'Exit Focus mode to expand or collapse' : undefined}
         onClick={run(onExpand)}
       >
         Expand
@@ -138,7 +145,8 @@ export function PinContextMenu({
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        disabled={!availability.collapse}
+        disabled={focusMode || !availability.collapse}
+        title={focusMode ? 'Exit Focus mode to expand or collapse' : undefined}
         onClick={run(onCollapse)}
       >
         Collapse
@@ -147,7 +155,8 @@ export function PinContextMenu({
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        disabled={!availability.selectChildren}
+        disabled={focusMode || !availability.selectChildren}
+        title={focusMode ? 'Exit Focus mode to select children' : undefined}
         onClick={run(onSelectChildren)}
       >
         Select children
@@ -156,11 +165,25 @@ export function PinContextMenu({
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        disabled={connectedAction === null}
-        title={connectedAction === null ? 'No connected files to expand' : undefined}
+        disabled={focusMode || connectedAction === null}
+        title={
+          focusMode
+            ? 'Exit Focus mode to expand or collapse connected files'
+            : connectedAction === null
+              ? 'No connected files to expand'
+              : undefined
+        }
         onClick={run(onToggleConnected)}
       >
         {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        onClick={run(focusMode ? onExitFocus : onFocus)}
+      >
+        {focusMode ? 'Exit Focus' : 'Focus'}
       </button>
       <div className="bb-menu-sep" role="separator" />
       <button
@@ -182,19 +205,22 @@ export interface SymbolContextMenuProps {
   readonly symbol: BreadboardSymbol;
   readonly nodeState: BreadboardNodeState;
   readonly connectedAction: ConnectedToggleAction | null;
+  readonly focusMode: boolean;
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
   readonly onExpand: () => void;
   readonly onCollapse: () => void;
   readonly onSelectChildren: () => void;
   readonly onToggleConnected: () => void;
+  readonly onFocus: () => void;
+  readonly onExitFocus: () => void;
   readonly onPreview: () => void;
   readonly onClose: () => void;
 }
 
 const SYMBOL_MENU_WIDTH = 200;
-const SYMBOL_MENU_HEIGHT = 82;
-const OWNER_SYMBOL_MENU_HEIGHT = 176;
+const SYMBOL_MENU_HEIGHT = 112;
+const OWNER_SYMBOL_MENU_HEIGHT = 206;
 
 /**
  * Symbol menu: Expand/Collapse connected and Preview for leaf symbols, plus
@@ -205,12 +231,15 @@ export function SymbolContextMenu({
   symbol,
   nodeState,
   connectedAction,
+  focusMode,
   point,
   containerSize,
   onExpand,
   onCollapse,
   onSelectChildren,
   onToggleConnected,
+  onFocus,
+  onExitFocus,
   onPreview,
   onClose,
 }: SymbolContextMenuProps) {
@@ -292,7 +321,8 @@ export function SymbolContextMenu({
             type="button"
             role="menuitem"
             className="bb-menu-item"
-            disabled={!availability.expand}
+            disabled={focusMode || !availability.expand}
+            title={focusMode ? 'Exit Focus mode to expand or collapse' : undefined}
             onClick={run(onExpand)}
           >
             Expand
@@ -301,7 +331,8 @@ export function SymbolContextMenu({
             type="button"
             role="menuitem"
             className="bb-menu-item"
-            disabled={!availability.collapse}
+            disabled={focusMode || !availability.collapse}
+            title={focusMode ? 'Exit Focus mode to expand or collapse' : undefined}
             onClick={run(onCollapse)}
           >
             Collapse
@@ -310,7 +341,8 @@ export function SymbolContextMenu({
             type="button"
             role="menuitem"
             className="bb-menu-item"
-            disabled={!availability.selectChildren}
+            disabled={focusMode || !availability.selectChildren}
+            title={focusMode ? 'Exit Focus mode to select children' : undefined}
             onClick={run(onSelectChildren)}
           >
             Select children
@@ -321,11 +353,25 @@ export function SymbolContextMenu({
         type="button"
         role="menuitem"
         className="bb-menu-item"
-        disabled={connectedAction === null}
-        title={connectedAction === null ? 'No connected files or classes to expand' : undefined}
+        disabled={focusMode || connectedAction === null}
+        title={
+          focusMode
+            ? 'Exit Focus mode to expand or collapse connected symbols'
+            : connectedAction === null
+              ? 'No connected files or classes to expand'
+              : undefined
+        }
         onClick={run(onToggleConnected)}
       >
         {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="bb-menu-item"
+        onClick={run(focusMode ? onExitFocus : onFocus)}
+      >
+        {focusMode ? 'Exit Focus' : 'Focus'}
       </button>
       <div className="bb-menu-sep" role="separator" />
       <button
