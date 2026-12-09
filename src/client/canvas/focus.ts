@@ -6,10 +6,13 @@ import {
 import {
   hiddenRailAnchorId,
   hiddenSectionAnchorId,
+  renderedSymbolIds,
   type PinView,
   type RailView,
   type SectionView,
 } from './layout.js';
+
+export const MAX_FOCUS_HISTORY = 20;
 
 export type FocusMode = 'files' | 'symbols';
 
@@ -109,6 +112,18 @@ export function focusedVisiblePinIds(
   return ids;
 }
 
+/** Containers that cannot be collapsed while focused because they hold a focus seed. */
+export interface FocusProtectedContainers {
+  readonly pinIds: ReadonlySet<string>;
+  readonly ownerSymbolIds: ReadonlySet<string>;
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_PROTECTED: FocusProtectedContainers = {
+  pinIds: EMPTY_SET,
+  ownerSymbolIds: EMPTY_SET,
+};
+
 /** Whether the given node is one of the frozen focus seeds. */
 export function isFocusSeed(
   session: FocusSession | null,
@@ -119,6 +134,134 @@ export function isFocusSeed(
   if (kind === 'file' && session.mode !== 'files') return false;
   if (kind === 'symbol' && session.mode !== 'symbols') return false;
   return session.seedIds.includes(id);
+}
+
+/** Whether the given node is the sole active focus seed (so Refocus here would be a no-op). */
+export function isSingleFocusSeed(
+  session: FocusSession | null,
+  kind: 'file' | 'symbol',
+  id: string,
+): boolean {
+  return session !== null && session.seedIds.length === 1 && isFocusSeed(session, kind, id);
+}
+
+function focusSessionsEqual(a: FocusSession, b: FocusSession): boolean {
+  return (
+    a.mode === b.mode &&
+    a.activeSeedId === b.activeSeedId &&
+    a.seedIds.length === b.seedIds.length &&
+    a.seedIds.every((id, index) => id === b.seedIds[index])
+  );
+}
+
+/** Push the previous focus session onto the bounded Back history stack. */
+export function pushFocusHistory(
+  history: readonly FocusSession[],
+  previous: FocusSession,
+  maxEntries = MAX_FOCUS_HISTORY,
+): readonly FocusSession[] {
+  const last = history[history.length - 1];
+  if (last && focusSessionsEqual(last, previous)) return history;
+  const next = [...history, previous];
+  return next.length > maxEntries ? next.slice(next.length - maxEntries) : next;
+}
+
+/**
+ * Pop the most recent still-valid session from the focus history stack.
+ * Vanished entries (e.g. removed after a refresh) are skipped cleanly.
+ */
+export function popValidFocusHistory(
+  history: readonly FocusSession[],
+  hasPin: (id: string) => boolean,
+  hasVisibleSymbol: (id: string) => boolean,
+): { readonly session: FocusSession; readonly history: readonly FocusSession[] } | null {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const candidate = pruneFocusSession(history[index]!, hasPin, hasVisibleSymbol);
+    if (candidate) {
+      return {
+        session: candidate,
+        history: history.slice(0, index),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * File pins and ancestor owner symbols that must stay expanded while focused
+ * so collapsing a container inside Focus mode never hides the focus seed(s).
+ *
+ * File focus seeds and owner-symbol focus seeds themselves remain collapsible,
+ * because collapsing a container keeps its own row visible.
+ */
+export function focusProtectedContainers(
+  session: FocusSession | null,
+  symbolsById: ReadonlyMap<string, { readonly pin: BreadboardPin; readonly symbol: BreadboardSymbol }>,
+): FocusProtectedContainers {
+  if (!session || session.mode !== 'symbols') return EMPTY_PROTECTED;
+  const pinIds = new Set<string>();
+  const ownerSymbolIds = new Set<string>();
+
+  for (const seedId of session.seedIds) {
+    const entry = symbolsById.get(seedId);
+    if (!entry) continue;
+    pinIds.add(entry.pin.id);
+
+    let parentId = entry.symbol.parentId;
+    const seen = new Set<string>([seedId]);
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      ownerSymbolIds.add(parentId);
+      parentId = symbolsById.get(parentId)?.symbol.parentId;
+    }
+  }
+
+  return { pinIds, ownerSymbolIds };
+}
+
+/**
+ * Resolve the active inspect target against the currently displayed focused
+ * rails. If collapsing a remote file or class hides the previously inspected
+ * symbol, fall back cleanly to its visible owner symbol, parent file, or the
+ * focus seed.
+ */
+export function resolveVisibleFocusInspect(
+  session: FocusSession,
+  inspect: FocusInspectTarget | null,
+  displayedRails: readonly RailView[],
+  symbolsById: ReadonlyMap<string, { readonly pin: BreadboardPin; readonly symbol: BreadboardSymbol }>,
+): FocusInspectTarget {
+  if (!inspect) return defaultFocusInspect(session);
+
+  const visiblePins = new Set<string>();
+  for (const rail of displayedRails) {
+    if (rail.hidden) continue;
+    for (const section of rail.sections) {
+      if (section.folded) continue;
+      for (const pinView of section.pins) visiblePins.add(pinView.pin.id);
+    }
+  }
+
+  if (inspect.kind === 'file') {
+    return visiblePins.has(inspect.id) ? inspect : defaultFocusInspect(session);
+  }
+
+  const visibleSymbols = renderedSymbolIds(displayedRails);
+  if (visibleSymbols.has(inspect.id)) return inspect;
+
+  const entry = symbolsById.get(inspect.id);
+  if (entry) {
+    let parentId = entry.symbol.parentId;
+    const seen = new Set<string>([inspect.id]);
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      if (visibleSymbols.has(parentId)) return { kind: 'symbol', id: parentId };
+      parentId = symbolsById.get(parentId)?.symbol.parentId;
+    }
+    if (visiblePins.has(entry.pin.id)) return { kind: 'file', id: entry.pin.id };
+  }
+
+  return defaultFocusInspect(session);
 }
 
 /** Compact label for the Focus status strip (e.g. `get_props` or `get_props +2`). */

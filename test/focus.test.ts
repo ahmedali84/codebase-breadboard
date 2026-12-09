@@ -4,9 +4,14 @@ import {
   defaultFocusInspect,
   filterRailsForFocus,
   focusedVisiblePinIds,
+  focusProtectedContainers,
   focusTargetLabel,
   isFocusSeed,
+  isSingleFocusSeed,
+  popValidFocusHistory,
   pruneFocusSession,
+  pushFocusHistory,
+  resolveVisibleFocusInspect,
 } from '../src/client/canvas/focus.js';
 import {
   buildRailViews,
@@ -288,5 +293,149 @@ describe('filterRailsForFocus', () => {
       'fn.get_props',
       'fn.apply_rules',
     ]);
+  });
+});
+
+describe('focus v2 history, container protection, and inspect fallback', () => {
+  test('isSingleFocusSeed distinguishes sole seed from multi-seed and non-seeds', () => {
+    const single = createFocusSession('symbols', ['fn.get_props'], 'fn.get_props');
+    const multi = createFocusSession(
+      'symbols',
+      ['fn.get_props', 'ops.OpenOutputDir.execute'],
+      'fn.get_props',
+    );
+    expect(isSingleFocusSeed(single, 'symbol', 'fn.get_props')).toBe(true);
+    expect(isSingleFocusSeed(single, 'symbol', 'ops.OpenOutputDir.execute')).toBe(false);
+    expect(isSingleFocusSeed(single, 'file', 'fn.get_props')).toBe(false);
+    expect(isSingleFocusSeed(multi, 'symbol', 'fn.get_props')).toBe(false);
+  });
+
+  test('pushFocusHistory deduplicates consecutive entries and bounds history size', () => {
+    const a = createFocusSession('files', ['a.py'], 'a.py')!;
+    const b = createFocusSession('files', ['b.py'], 'b.py')!;
+    const c = createFocusSession('files', ['c.py'], 'c.py')!;
+
+    let history = pushFocusHistory([], a, 2);
+    expect(history).toEqual([a]);
+    // Duplicate push is a no-op
+    expect(pushFocusHistory(history, a, 2)).toBe(history);
+
+    history = pushFocusHistory(history, b, 2);
+    expect(history).toEqual([a, b]);
+    // Cap drops oldest
+    history = pushFocusHistory(history, c, 2);
+    expect(history).toEqual([b, c]);
+  });
+
+  test('popValidFocusHistory skips vanished sessions and restores the most recent valid entry', () => {
+    const a = createFocusSession('symbols', ['fn.get_props'], 'fn.get_props')!;
+    const vanished = createFocusSession('symbols', ['deleted.sym'], 'deleted.sym')!;
+    const history = [a, vanished];
+
+    const popped = popValidFocusHistory(
+      history,
+      () => true,
+      (id) => id === 'fn.get_props',
+    );
+    expect(popped).toEqual({ session: a, history: [] });
+
+    expect(popValidFocusHistory(history, () => false, () => false)).toBeNull();
+  });
+
+  test('focusProtectedContainers protects only seed ancestors, never file seeds or owner seeds themselves', () => {
+    const graph = buildTestGraph();
+    const symbolsById = new Map<string, { pin: BreadboardPin; symbol: BreadboardSymbol }>();
+    for (const rail of graph.rails) {
+      for (const section of rail.sections) {
+        for (const pin of section.pins) {
+          for (const symbol of pin.symbols) symbolsById.set(symbol.id, { pin, symbol });
+        }
+      }
+    }
+
+    // File focus: collapsing the file keeps the file pin visible, so nothing is protected.
+    const fileProtected = focusProtectedContainers(
+      createFocusSession('files', ['nftgen/ops.py'], 'nftgen/ops.py'),
+      symbolsById,
+    );
+    expect(fileProtected.pinIds).toEqual(new Set());
+    expect(fileProtected.ownerSymbolIds).toEqual(new Set());
+
+    // Owner symbol focus: protects its parent file, but NOT the owner symbol itself.
+    const ownerProtected = focusProtectedContainers(
+      createFocusSession('symbols', ['ops.OpenOutputDir'], 'ops.OpenOutputDir'),
+      symbolsById,
+    );
+    expect(ownerProtected.pinIds).toEqual(new Set(['nftgen/ops.py']));
+    expect(ownerProtected.ownerSymbolIds).toEqual(new Set());
+
+    // Member symbol focus: protects both its parent file and its owning class.
+    const memberProtected = focusProtectedContainers(
+      createFocusSession('symbols', ['ops.OpenOutputDir.execute'], 'ops.OpenOutputDir.execute'),
+      symbolsById,
+    );
+    expect(memberProtected.pinIds).toEqual(new Set(['nftgen/ops.py']));
+    expect(memberProtected.ownerSymbolIds).toEqual(new Set(['ops.OpenOutputDir']));
+  });
+
+  test('resolveVisibleFocusInspect falls back to visible owner, parent file, or focus seed after collapse', () => {
+    const graph = buildTestGraph();
+    const symbolsById = new Map<string, { pin: BreadboardPin; symbol: BreadboardSymbol }>();
+    for (const rail of graph.rails) {
+      for (const section of rail.sections) {
+        for (const pin of section.pins) {
+          for (const symbol of pin.symbols) symbolsById.set(symbol.id, { pin, symbol });
+        }
+      }
+    }
+    const seed = createFocusSession('symbols', ['fn.get_props'], 'fn.get_props')!;
+
+    // When OpenOutputDir is collapsed inside expanded ops.py, inspecting execute falls back to OpenOutputDir.
+    const collapsedOwnerRails = buildRailViews(graph, {
+      ...emptyGraphUiState(),
+      nodeStates: {
+        'nftgen/functions.py': 'expanded',
+        'nftgen/ops.py': 'expanded',
+      },
+    });
+    expect(
+      resolveVisibleFocusInspect(
+        seed,
+        { kind: 'symbol', id: 'ops.OpenOutputDir.execute' },
+        collapsedOwnerRails,
+        symbolsById,
+      ),
+    ).toEqual({ kind: 'symbol', id: 'ops.OpenOutputDir' });
+
+    // When ops.py itself is collapsed, inspecting execute falls back to ops.py.
+    const collapsedFileRails = buildRailViews(graph, {
+      ...emptyGraphUiState(),
+      nodeStates: { 'nftgen/functions.py': 'expanded' },
+    });
+    expect(
+      resolveVisibleFocusInspect(
+        seed,
+        { kind: 'symbol', id: 'ops.OpenOutputDir.execute' },
+        collapsedFileRails,
+        symbolsById,
+      ),
+    ).toEqual({ kind: 'file', id: 'nftgen/ops.py' });
+
+    // When even the inspected file is not in displayedRails, falls back to the focus seed.
+    const onlyFunctionsRails = filterRailsForFocus({
+      rails: collapsedFileRails,
+      mode: 'symbols',
+      visiblePinIds: new Set(['nftgen/functions.py']),
+      visibleSymbolIds: new Set(['fn.get_props']),
+      hiddenAnchorCounts: new Map(),
+    }).rails;
+    expect(
+      resolveVisibleFocusInspect(
+        seed,
+        { kind: 'symbol', id: 'ops.OpenOutputDir.execute' },
+        onlyFunctionsRails,
+        symbolsById,
+      ),
+    ).toEqual({ kind: 'symbol', id: 'fn.get_props' });
   });
 });

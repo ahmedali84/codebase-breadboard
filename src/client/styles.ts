@@ -276,6 +276,18 @@ export const BREADBOARD_STYLES = `
   border-color: var(--bb-focus-accent-hover);
 }
 
+.bb-btn-focus-subtle {
+  border-color: var(--bb-focus-border);
+  background: var(--bb-focus-soft);
+  color: var(--bb-focus-accent);
+  font-weight: 600;
+}
+
+.bb-btn-focus-subtle:hover:not(:disabled) {
+  background: var(--bb-focus-soft-strong);
+  border-color: var(--bb-focus-accent);
+}
+
 .bb-focus-dot {
   width: 6px;
   height: 6px;
@@ -304,6 +316,25 @@ export const BREADBOARD_STYLES = `
   gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.bb-focusbar-back {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--bb-focus-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--bb-focus-accent);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.bb-focusbar-back:hover {
+  background: var(--bb-focus-soft-strong);
+  border-color: var(--bb-focus-accent);
 }
 
 .bb-focusbar-dot {

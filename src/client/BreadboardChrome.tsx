@@ -133,6 +133,8 @@ export interface FocusBarProps {
   readonly visibleFileCount: number;
   readonly totalFileCount: number;
   readonly hiddenAnchorCount: number;
+  readonly backLabel: string | null;
+  readonly onBack: () => void;
 }
 
 export function FocusBar({
@@ -140,6 +142,8 @@ export function FocusBar({
   visibleFileCount,
   totalFileCount,
   hiddenAnchorCount,
+  backLabel,
+  onBack,
 }: FocusBarProps) {
   const countText = `showing ${visibleFileCount} of ${totalFileCount} ${
     totalFileCount === 1 ? 'file' : 'files'
@@ -154,6 +158,17 @@ export function FocusBar({
   return (
     <div className="bb-focusbar" role="status" aria-label="Focus mode active">
       <span className="bb-focusbar-left">
+        {backLabel !== null ? (
+          <button
+            type="button"
+            className="bb-focusbar-back"
+            onClick={onBack}
+            title={`Back to ${backLabel}`}
+            aria-label={`Back to ${backLabel}`}
+          >
+            ← Back
+          </button>
+        ) : null}
         <span className="bb-focusbar-dot" aria-hidden="true" />
         <span className="bb-focusbar-label">Focus</span>
         <span className="bb-focusbar-target" title={targetLabel}>
@@ -180,10 +195,14 @@ export interface ActiveNodeBarProps {
   readonly connectedAction: ConnectedToggleAction | null;
   readonly focusMode: boolean;
   readonly isFocusSeedNode: boolean;
+  readonly canRefocus: boolean;
+  readonly expandProtectedReason: string | null;
+  readonly connectedDisabledReason: string | null;
   readonly onClear: () => void;
   readonly onToggleExpand: () => void;
   readonly onToggleConnected: () => void;
   readonly onEnterFocus: () => void;
+  readonly onRefocus: () => void;
   readonly onOpenPreview: () => void;
 }
 
@@ -236,10 +255,14 @@ export function ActiveNodeBar({
   connectedAction,
   focusMode,
   isFocusSeedNode,
+  canRefocus,
+  expandProtectedReason,
+  connectedDisabledReason,
   onClear,
   onToggleExpand,
   onToggleConnected,
   onEnterFocus,
+  onRefocus,
   onOpenPreview,
 }: ActiveNodeBarProps) {
   const [copyState, setCopyState] = React.useState<CopyState>('idle');
@@ -394,31 +417,32 @@ export function ActiveNodeBar({
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={focusMode || (!availability.expand && !availability.collapse)}
+          disabled={
+            expandProtectedReason !== null || (!availability.expand && !availability.collapse)
+          }
           onClick={onToggleExpand}
-          title={focusMode ? 'Exit Focus mode to expand or collapse' : expandTitle}
+          title={expandProtectedReason ?? expandTitle}
         >
           {expandTargetState === 'expanded' ? 'Collapse' : 'Expand'}
         </button>
         <button
           type="button"
           className="bb-btn bb-btn-small"
-          disabled={focusMode || connectedAction === null}
+          disabled={connectedDisabledReason !== null || connectedAction === null}
           onClick={onToggleConnected}
           title={
-            focusMode
-              ? 'Exit Focus mode to expand or collapse connected nodes'
-              : symbol
-                ? connectedAction === 'collapse'
-                  ? 'Collapse connected files and classes'
-                  : connectedAction === 'expand'
-                    ? 'Reveal and expand all connected files and classes to the lowest level'
-                    : 'No connected files or classes to expand'
-                : connectedAction === 'collapse'
-                  ? 'Collapse connected files'
-                  : connectedAction === 'expand'
-                    ? 'Reveal and expand all connected files one level'
-                    : 'No connected files to expand'
+            connectedDisabledReason ??
+            (symbol
+              ? connectedAction === 'collapse'
+                ? 'Collapse connected files and classes'
+                : connectedAction === 'expand'
+                  ? 'Reveal and expand all connected files and classes to the lowest level'
+                  : 'No connected files or classes to expand'
+              : connectedAction === 'collapse'
+                ? 'Collapse connected files'
+                : connectedAction === 'expand'
+                  ? 'Reveal and expand all connected files one level'
+                  : 'No connected files to expand')
           }
         >
           {connectedAction === 'collapse' ? 'Collapse connected' : 'Expand connected'}
@@ -431,6 +455,15 @@ export function ActiveNodeBar({
             title="Hide dimmed nodes and show only the current focused slice"
           >
             Focus
+          </button>
+        ) : canRefocus ? (
+          <button
+            type="button"
+            className="bb-btn bb-btn-small bb-btn-focus-subtle"
+            onClick={onRefocus}
+            title="Shift Focus mode to this node"
+          >
+            Refocus here
           </button>
         ) : null}
         <span className="bb-actionrow-gap" />

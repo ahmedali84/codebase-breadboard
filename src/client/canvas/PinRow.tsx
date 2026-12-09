@@ -45,8 +45,10 @@ export interface PinRowProps {
   readonly focusMode: boolean;
   readonly isFocusSeed: boolean;
   readonly isInspected: boolean;
+  readonly collapseProtected: boolean;
   readonly focusSymbolSeedIds: ReadonlySet<string>;
   readonly inspectedSymbolId: string | null;
+  readonly protectedOwnerSymbolIds: ReadonlySet<string>;
   readonly dragging: boolean;
   readonly dropPosition: DropPosition | null;
   readonly railId: string;
@@ -69,20 +71,25 @@ export interface PinRowProps {
   readonly registerSymbol: (id: string, element: HTMLButtonElement | null) => void;
 }
 
-function pinTitle(pin: BreadboardPin, nodeState: BreadboardNodeState, focusMode: boolean): string {
+function pinTitle(
+  pin: BreadboardPin,
+  nodeState: BreadboardNodeState,
+  focusMode: boolean,
+  collapseProtected: boolean,
+): string {
   const parts = [
     pin.diffStatus ? `${pin.filePath} (${diffStatusLabel(pin.diffStatus)})` : pin.filePath,
     `${pin.symbolCount} symbols · ${pin.outDegree} out / ${pin.inDegree} in`,
   ];
   if (pin.isOrphan) parts.push('orphan (no file-level edges)');
-  if (focusMode) {
-    parts.push('click to inspect');
-    return parts.join('\n');
-  }
   if (pin.symbols.length > 0) {
-    parts.push(nodeState === 'collapsed' ? 'double-click to expand' : 'double-click to collapse');
+    if (nodeState === 'expanded' && collapseProtected) {
+      parts.push('contains focused symbol');
+    } else {
+      parts.push(nodeState === 'collapsed' ? 'double-click to expand' : 'double-click to collapse');
+    }
   }
-  parts.push('drag to reorder');
+  parts.push(focusMode ? 'click to inspect' : 'drag to reorder');
   return parts.join('\n');
 }
 
@@ -104,8 +111,10 @@ const PinRow = React.memo(function PinRow({
   focusMode,
   isFocusSeed,
   isInspected,
+  collapseProtected,
   focusSymbolSeedIds,
   inspectedSymbolId,
+  protectedOwnerSymbolIds,
   dragging,
   dropPosition,
   railId,
@@ -127,6 +136,7 @@ const PinRow = React.memo(function PinRow({
   const size = markerSize(pin.normalizedSize);
   const tone = pinTone(pin);
   const isExpandable = pin.symbols.length > 0;
+  const canTogglePin = isExpandable && (nodeState === 'collapsed' || !collapseProtected);
   const setRef = React.useCallback(
     (element: HTMLButtonElement | null) => {
       register(pin.id, element);
@@ -187,7 +197,7 @@ const PinRow = React.memo(function PinRow({
         data-bb-pin={pin.id}
         data-bb-node-state={isExpandable ? nodeState : undefined}
         data-bb-diff={pin.diffStatus ?? undefined}
-        title={pinTitle(pin, nodeState, focusMode)}
+        title={pinTitle(pin, nodeState, focusMode, collapseProtected)}
         draggable={!focusMode}
         ref={setRef}
         onDragStart={
@@ -199,25 +209,25 @@ const PinRow = React.memo(function PinRow({
         }
         onDragEnd={focusMode ? undefined : dnd.end}
         onClick={(event) => {
-          if (!focusMode && isExpandable && isCaretClick(event.target)) {
+          if (canTogglePin && isCaretClick(event.target)) {
             onToggle(pin.id);
             return;
           }
           onPress(pin.id, event.ctrlKey || event.metaKey);
         }}
         onDoubleClick={
-          focusMode
-            ? undefined
-            : (event) => {
-                if (!isExpandable || isCaretClick(event.target)) return;
+          canTogglePin
+            ? (event) => {
+                if (isCaretClick(event.target)) return;
                 onToggle(pin.id);
               }
+            : undefined
         }
         onContextMenu={(event) => {
           onContextMenu(pin.id, event);
         }}
       >
-        <DisclosureCaret visible={isExpandable} interactive={!focusMode} />
+        <DisclosureCaret visible={isExpandable} interactive={canTogglePin} />
         <span className="bb-pin-label">{pin.fileName}</span>
         <span className="bb-pin-slot" data-bb-pin-slot>
           <span className="bb-pin-marker" style={markerStyle} />
@@ -237,6 +247,7 @@ const PinRow = React.memo(function PinRow({
           focusMode={focusMode}
           focusSeedIds={focusSymbolSeedIds}
           inspectedSymbolId={inspectedSymbolId}
+          protectedOwnerSymbolIds={protectedOwnerSymbolIds}
           onPress={onSymbolPress}
           onToggle={onSymbolToggle}
           onContextMenu={onSymbolContextMenu}

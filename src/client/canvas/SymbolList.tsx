@@ -16,20 +16,28 @@ export interface SymbolListProps {
   readonly focusMode?: boolean;
   readonly focusSeedIds?: ReadonlySet<string>;
   readonly inspectedSymbolId?: string | null;
+  readonly protectedOwnerSymbolIds?: ReadonlySet<string>;
   readonly onPress: (id: string, additive: boolean) => void;
   readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly register: (id: string, element: HTMLButtonElement | null) => void;
 }
 
-function symbolTitle(symbol: BreadboardSymbol, expanded: boolean, focusMode: boolean): string {
+function symbolTitle(
+  symbol: BreadboardSymbol,
+  expanded: boolean,
+  focusMode: boolean,
+  collapseProtected: boolean,
+): string {
   const parts = [symbolDisplayName(symbol), symbol.kind];
   if (symbol.sourceLocation) parts.push(symbol.sourceLocation);
   const memberCount = symbol.memberCount ?? 0;
   const degreeText = `${symbol.outDegree} out / ${symbol.inDegree} in`;
   if (memberCount > 0) {
     parts.push(`${memberCount} ${memberCount === 1 ? 'member' : 'members'} · ${degreeText}`);
-    if (!focusMode) {
+    if (expanded && collapseProtected) {
+      parts.push('contains focused symbol');
+    } else {
       parts.push(expanded ? 'double-click to collapse' : 'double-click to expand');
     }
   } else {
@@ -84,6 +92,7 @@ export function SymbolList({
   focusMode = false,
   focusSeedIds,
   inspectedSymbolId = null,
+  protectedOwnerSymbolIds,
   onPress,
   onToggle,
   onContextMenu,
@@ -106,6 +115,8 @@ export function SymbolList({
         const isMember = Boolean(symbol.parentId);
         const isExpandable = !isMember && (symbol.memberCount ?? 0) > 0;
         const isExpanded = isExpandable && expandedIds.has(symbol.id);
+        const collapseProtected = focusMode && Boolean(protectedOwnerSymbolIds?.has(symbol.id));
+        const canToggle = isExpandable && (!isExpanded || !collapseProtected);
         const className = [
           'bb-symbol',
           isMember ? 'bb-symbol-member' : '',
@@ -128,19 +139,19 @@ export function SymbolList({
             data-bb-inspected={isInspected ? 'true' : undefined}
             aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
             aria-expanded={isExpandable ? isExpanded : undefined}
-            title={symbolTitle(symbol, isExpanded, focusMode)}
+            title={symbolTitle(symbol, isExpanded, focusMode, collapseProtected)}
             ref={(element) => {
               register(symbol.id, element);
             }}
             onClick={(event) => {
-              if (!focusMode && isExpandable && isCaretClick(event.target)) {
+              if (canToggle && isCaretClick(event.target)) {
                 onToggle(symbol.id);
                 return;
               }
               onPress(symbol.id, event.ctrlKey || event.metaKey);
             }}
             onDoubleClick={
-              !focusMode && isExpandable
+              canToggle
                 ? (event) => {
                     if (isCaretClick(event.target)) return;
                     onToggle(symbol.id);
@@ -151,7 +162,7 @@ export function SymbolList({
               onContextMenu(symbol.id, event);
             }}
           >
-            {!isMember ? <DisclosureCaret visible={isExpandable} interactive={!focusMode} /> : null}
+            {!isMember ? <DisclosureCaret visible={isExpandable} interactive={canToggle} /> : null}
             <span className="bb-symbol-name">{symbol.label}</span>
             <span className="bb-symbol-slot" data-bb-symbol-slot>
               <span

@@ -41,6 +41,8 @@ export interface RailCanvasProps {
   readonly focusSymbolSeedIds: ReadonlySet<string>;
   readonly inspectedPinId: string | null;
   readonly inspectedSymbolId: string | null;
+  readonly protectedPinIds: ReadonlySet<string>;
+  readonly protectedOwnerSymbolIds: ReadonlySet<string>;
   readonly wires: readonly CanvasWire[];
   readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
   readonly contentRef: React.RefObject<HTMLDivElement>;
@@ -184,6 +186,8 @@ export function RailCanvas({
   focusSymbolSeedIds,
   inspectedPinId,
   inspectedSymbolId,
+  protectedPinIds,
+  protectedOwnerSymbolIds,
   wires,
   hiddenAnchorCounts,
   contentRef,
@@ -344,8 +348,10 @@ export function RailCanvas({
         focusMode={focusMode}
         isFocusSeed={focusPinSeedIds.has(pinView.pin.id)}
         isInspected={inspectedPinId === pinView.pin.id}
+        collapseProtected={focusMode && protectedPinIds.has(pinView.pin.id)}
         focusSymbolSeedIds={focusSymbolSeedIds}
         inspectedSymbolId={inspectedSymbolId}
+        protectedOwnerSymbolIds={protectedOwnerSymbolIds}
         dragging={!focusMode && pinDrag?.pinId === pinView.pin.id}
         dropPosition={focusMode ? null : pinDropPosition}
         railId={rail.id}
@@ -384,15 +390,14 @@ export function RailCanvas({
                       type="button"
                       className="bb-hidden-rail"
                       key={rail.id}
-                      disabled={focusMode}
                       style={cue ? { borderColor: cue } : undefined}
-                      title={`${focusMode ? 'Hidden rail' : 'Show'} ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
+                      title={`Show ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
                         count > 0 ? ` · ${count} links` : ''
                       }${
                         summary.changed > 0
                           ? ` · ${diffSummaryDescription(summary)} changed`
                           : ''
-                      }${focusMode ? ' · Exit Focus mode to show' : ''}`}
+                      }`}
                       aria-label={`Show ${railLabel(rail.id, rail.label)}${
                         summary.changed > 0
                           ? `, ${diffSummaryDescription(summary)} changed`
@@ -401,7 +406,7 @@ export function RailCanvas({
                       ref={(element) => {
                         registerHiddenAnchor(anchorId, element);
                       }}
-                      onClick={focusMode ? undefined : () => onSetRailHidden(rail.id, false)}
+                      onClick={() => onSetRailHidden(rail.id, false)}
                     >
                       <span aria-hidden="true">+</span>
                       {count > 0 ? <span className="bb-hidden-count">{count}</span> : null}
@@ -561,7 +566,7 @@ export function RailCanvas({
                           <button
                             type="button"
                             className={`bb-section-fold${cue ? ' bb-section-fold-cue' : ''}`}
-                            disabled={focusMode}
+                            disabled={focusMode && !section.folded}
                             style={cue ? { borderColor: cue } : undefined}
                             aria-expanded={!section.folded}
                             aria-label={
@@ -574,17 +579,17 @@ export function RailCanvas({
                                 : `Fold ${section.label}`
                             }
                             title={
-                              focusMode
-                                ? 'Exit Focus mode to fold or unfold section'
-                                : section.folded
-                                  ? 'Unfold section'
+                              section.folded
+                                ? 'Unfold section'
+                                : focusMode
+                                  ? 'Exit Focus mode to fold section'
                                   : 'Fold section'
                             }
                             ref={(element) => {
                               if (section.folded) registerHiddenAnchor(sectionHiddenAnchor, element);
                             }}
                             onClick={
-                              focusMode
+                              focusMode && !section.folded
                                 ? undefined
                                 : () => onSetSectionFolded(rail.id, section.id, !section.folded)
                             }
