@@ -6,7 +6,8 @@ import {
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 import { BreadboardEngine } from './cbm-runner.js';
-import { resolveWorkspaceStorage } from './storage.js';
+import { DEFAULT_GIT_LOG_LIMIT, listGitCommits } from './git-diff.js';
+import { canonicalWorkspacePath, resolveWorkspaceStorage } from './storage.js';
 import { readGraphUiState, writeGraphUiState } from './ui-state.js';
 
 export const name = BREADBOARD_PACKAGE_NAME;
@@ -25,6 +26,7 @@ interface RpcPayload {
   readonly graphKind?: string;
   readonly diffBase?: string | null;
   readonly diffTarget?: string | null;
+  readonly limit?: unknown;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -189,6 +191,34 @@ export function apply(ctx: any): void {
                   ...viewOptions,
                 });
 
+          return Response.json({ ok: true, value });
+        }
+
+        if (endpoint === 'getGitLog') {
+          const workspacePath = workspacePathOf(payload);
+          if (!workspacePath || !existsSync(workspacePath)) {
+            return invalidWorkspaceResponse(workspacePath);
+          }
+
+          let limit = DEFAULT_GIT_LOG_LIMIT;
+          if (payload.limit !== undefined && payload.limit !== null) {
+            if (
+              typeof payload.limit !== 'number' ||
+              !Number.isInteger(payload.limit) ||
+              payload.limit < 1
+            ) {
+              return Response.json(
+                {
+                  ok: false,
+                  error: { code: 'invalid_limit', message: 'limit must be a positive integer' },
+                },
+                { status: 400 },
+              );
+            }
+            limit = payload.limit;
+          }
+
+          const value = await listGitCommits(canonicalWorkspacePath(workspacePath), { limit });
           return Response.json({ ok: true, value });
         }
 

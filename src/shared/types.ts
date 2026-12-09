@@ -38,6 +38,24 @@ export interface BreadboardDiffInfo {
   readonly error: string | null;
 }
 
+/** One commit entry from the workspace's first-parent Git history. */
+export interface GitCommitSummary {
+  readonly sha: string;
+  readonly shortSha: string;
+  readonly subject: string;
+  readonly isHead: boolean;
+}
+
+/** RPC payload for recent first-parent Git commits in a workspace. */
+export interface WorkspaceGitLogResponse {
+  readonly workspacePath: string;
+  readonly isGitRepo: boolean;
+  readonly headCommit: string | null;
+  readonly commits: readonly GitCommitSummary[];
+  readonly truncated: boolean;
+  readonly error: string | null;
+}
+
 export function emptyDiffCounts(): BreadboardDiffCounts {
   return { added: 0, modified: 0, deleted: 0, unchanged: 0 };
 }

@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { BreadboardDiffStatus } from '../shared/types.js';
+import type {
+  BreadboardDiffStatus,
+  GitCommitSummary,
+  WorkspaceGitLogResponse,
+} from '../shared/types.js';
 import { normalizePosixPath } from './projection.js';
 
 const execFileAsync = promisify(execFile);
@@ -42,10 +46,15 @@ export interface GitDiffResult {
 
 /** Upper bound on changed files kept per comparison. */
 export const MAX_DIFF_FILES = 2000;
+/** Default number of first-parent commits returned for the Diff range picker. */
+export const DEFAULT_GIT_LOG_LIMIT = 200;
+/** Hard upper bound for `listGitCommits` callers. */
+export const MAX_GIT_LOG_LIMIT = 500;
 
 const GIT_TIMEOUT_MS = 15_000;
 const GIT_MAX_BUFFER = 8 * 1024 * 1024;
 const MAX_REVISION_LENGTH = 256;
+const FULL_SHA_RE = /^[0-9a-f]{40,64}$/i;
 const HUNK_PATH_BATCH_SIZE = 100;
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
@@ -156,9 +165,14 @@ export function normalizeDiffRequest(
   };
 }
 
+function formatRevisionForLabel(revision: string): string {
+  return FULL_SHA_RE.test(revision) ? revision.slice(0, 7) : revision;
+}
+
 /** Human-facing label for one comparison range. */
 export function diffRangeLabel(base: string, target: string | null): string {
-  return target ? `${base}..${target}` : `${base} → working tree`;
+  const baseLabel = formatRevisionForLabel(base);
+  return target ? `${baseLabel}..${formatRevisionForLabel(target)}` : `${baseLabel} → working tree`;
 }
 
 function normalizeDiffPath(raw: string): string | null {
@@ -586,4 +600,114 @@ export async function computeGitDiffHunks(
   }
 
   return hunks;
+}
+
+/**
+ * Parse NUL-separated `git log -z --format=%H%x1f%h%x1f%s` output into commit
+ * summaries.
+ */
+export function parseGitLogZ(
+  stdout: string,
+  headCommit: string | null = null,
+): GitCommitSummary[] {
+  if (!stdout) return [];
+  const records = stdout.split('\0');
+  const commits: GitCommitSummary[] = [];
+
+  for (const rawRecord of records) {
+    if (!rawRecord) continue;
+    const sep1 = rawRecord.indexOf('\x1f');
+    if (sep1 < 0) continue;
+    const sep2 = rawRecord.indexOf('\x1f', sep1 + 1);
+    if (sep2 < 0) continue;
+
+    const sha = rawRecord.slice(0, sep1).trim();
+    if (!/^[0-9a-f]{7,64}$/i.test(sha)) continue;
+    const rawShort = rawRecord.slice(sep1 + 1, sep2).trim();
+    const shortSha = rawShort || sha.slice(0, 7);
+    const subject = rawRecord
+      .slice(sep2 + 1)
+      .replace(/[\r\n]+/g, ' ')
+      .trim();
+
+    commits.push({
+      sha,
+      shortSha,
+      subject,
+      isHead: commits.length === 0 && (headCommit === null || sha === headCommit),
+    });
+  }
+
+  return commits;
+}
+
+/**
+ * Read recent first-parent commits from `HEAD` for the Diff custom-range picker.
+ *
+ * Uses `--first-parent` so commit order is strictly linear along the current
+ * branch's mainline, guaranteeing that any earlier index is strictly newer than
+ * any later index.
+ */
+export async function listGitCommits(
+  workspacePath: string,
+  options: { readonly limit?: number } = {},
+): Promise<WorkspaceGitLogResponse> {
+  const requested = options.limit ?? DEFAULT_GIT_LOG_LIMIT;
+  const limit = Math.min(MAX_GIT_LOG_LIMIT, Math.max(1, Math.trunc(requested)));
+
+  const top = await runGit(workspacePath, ['rev-parse', '--show-toplevel']);
+  if (!top.ok || !top.stdout.trim()) {
+    return {
+      workspacePath,
+      isGitRepo: false,
+      headCommit: null,
+      commits: [],
+      truncated: false,
+      error: null,
+    };
+  }
+
+  const headCommit = await resolveCommit(workspacePath, 'HEAD');
+  if (!headCommit) {
+    // Valid repository with an unborn HEAD (no commits yet).
+    return {
+      workspacePath,
+      isGitRepo: true,
+      headCommit: null,
+      commits: [],
+      truncated: false,
+      error: null,
+    };
+  }
+
+  const log = await runGit(workspacePath, [
+    'log',
+    '-z',
+    '--first-parent',
+    '-n',
+    String(limit + 1),
+    '--format=%H%x1f%h%x1f%s',
+    headCommit,
+  ]);
+  if (!log.ok) {
+    return {
+      workspacePath,
+      isGitRepo: true,
+      headCommit,
+      commits: [],
+      truncated: false,
+      error: cleanGitError(log.stderr, 'Git could not read commit history.'),
+    };
+  }
+
+  const parsed = parseGitLogZ(log.stdout, headCommit);
+  const truncated = parsed.length > limit;
+  return {
+    workspacePath,
+    isGitRepo: true,
+    headCommit,
+    commits: truncated ? parsed.slice(0, limit) : parsed,
+    truncated,
+    error: null,
+  };
 }

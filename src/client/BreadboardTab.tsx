@@ -2,7 +2,9 @@ import React from 'react';
 import type {
   BreadboardPin,
   BreadboardSymbol,
+  GitCommitSummary,
   GraphKind,
+  WorkspaceGitLogResponse,
   WorkspaceGraphResponse,
 } from '../shared/types.js';
 import type { BreadboardRpcClient } from './rpc.js';
@@ -10,6 +12,12 @@ import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, FocusBar, StatusBar, TopBar } from './BreadboardChrome.js';
 import { PinContextMenu, SymbolContextMenu } from './BreadboardMenu.js';
 import { DiffBar, type DiffPreset } from './DiffBar.js';
+import {
+  reconcileCustomRange,
+  resolveCommitSha,
+  selectCustomBase,
+  selectCustomTarget,
+} from './diff-range.js';
 import { RailCanvas } from './canvas/RailCanvas.js';
 import {
   buildRailViews,
@@ -103,6 +111,8 @@ interface SymbolMenuState {
   readonly y: number;
 }
 
+const EMPTY_COMMITS: readonly GitCommitSummary[] = [];
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -127,8 +137,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [diffPreset, setDiffPreset] = React.useState<DiffPreset>('worktree');
   const [diffBase, setDiffBase] = React.useState('HEAD');
   const [diffTarget, setDiffTarget] = React.useState<string | null>(null);
-  const [baseDraft, setBaseDraft] = React.useState('HEAD');
-  const [targetDraft, setTargetDraft] = React.useState('');
+  const [gitLog, setGitLog] = React.useState<WorkspaceGitLogResponse | null>(null);
+  const [gitLogLoading, setGitLogLoading] = React.useState<boolean>(false);
+  const [gitLogError, setGitLogError] = React.useState<string | null>(null);
+  const [gitLogNonce, setGitLogNonce] = React.useState<number>(0);
 
   // A response that belongs to the previous view stays out of the canvas while
   // the new request is in flight; it still supplies workspace/Git facts for the
@@ -200,6 +212,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     if (!cwd) return;
     setLoading(true);
     setRpcError(null);
+    if (view === 'diff') setGitLogNonce((value) => value + 1);
     try {
       const next = await rpc.refreshWorkspace(cwd, {
         wait: false,
@@ -238,8 +251,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setDiffPreset('worktree');
     setDiffBase('HEAD');
     setDiffTarget(null);
-    setBaseDraft('HEAD');
-    setTargetDraft('');
+    setGitLog(null);
+    setGitLogLoading(false);
+    setGitLogError(null);
+    setGitLogNonce(0);
     resetViewport();
   }, [cwd, resetViewport]);
 
@@ -251,6 +266,58 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     void fetchState(true, controller.signal);
     return () => controller.abort();
   }, [cwd, tab.visible, fetchState]);
+
+  // Load first-parent commit history whenever Diff view is active, refreshing
+  // automatically if HEAD advances or the user triggers a manual refresh.
+  const headCommit = state?.headCommit ?? null;
+  const isNonGitRepo = state?.isGitRepo === false;
+  React.useEffect(() => {
+    if (!cwd || !tab.visible || view !== 'diff' || isNonGitRepo) return;
+    const controller = new AbortController();
+    setGitLogLoading(true);
+    setGitLogError(null);
+    void rpc
+      .getGitLog(cwd, {}, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted || cwdRef.current !== cwd) return;
+        setGitLog(response);
+        setGitLogError(response.error);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || cwdRef.current !== cwd) return;
+        setGitLogError(errorMessage(err));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && cwdRef.current === cwd) {
+          setGitLogLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [cwd, tab.visible, view, isNonGitRepo, headCommit, gitLogNonce, rpc]);
+
+  const commits = gitLog?.commits ?? EMPTY_COMMITS;
+  const matchingBaseCommit = diffInfo?.base === diffBase ? diffInfo.baseCommit : null;
+  const matchingTargetCommit = diffInfo?.target === diffTarget ? diffInfo.targetCommit : null;
+
+  // Keep custom-range selections pinned to valid commits in `older → newer`
+  // order once commit history loads or after a branch switch / rebase.
+  React.useEffect(() => {
+    if (diffPreset !== 'custom' || commits.length === 0) return;
+    const reconciled = reconcileCustomRange(
+      commits,
+      diffBase,
+      diffTarget,
+      matchingBaseCommit,
+      matchingTargetCommit,
+    );
+    if (
+      reconciled.base &&
+      (reconciled.base !== diffBase || reconciled.target !== diffTarget)
+    ) {
+      setDiffBase(reconciled.base);
+      setDiffTarget(reconciled.target);
+    }
+  }, [diffPreset, commits, diffBase, diffTarget, matchingBaseCommit, matchingTargetCommit]);
 
   // Poll while indexing; selection, node expansion and viewport survive the graph
   // replacement.
@@ -405,7 +472,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     if (!focusSession) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (menu || symbolMenu) return;
+      if (event.defaultPrevented || menu || symbolMenu) return;
       event.preventDefault();
       exitFocus();
     };
@@ -1090,34 +1157,62 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       if (preset === 'worktree') {
         setDiffBase('HEAD');
         setDiffTarget(null);
-        setBaseDraft('HEAD');
-        setTargetDraft('');
         return;
       }
       if (preset === 'lastCommit') {
         setDiffBase('HEAD~1');
         setDiffTarget('HEAD');
-        setBaseDraft('HEAD~1');
-        setTargetDraft('HEAD');
         return;
       }
-      setBaseDraft(diffBase);
-      setTargetDraft(diffTarget ?? '');
+      if (commits.length > 0) {
+        const next = reconcileCustomRange(
+          commits,
+          diffBase,
+          diffTarget,
+          matchingBaseCommit,
+          matchingTargetCommit,
+        );
+        if (next.base) {
+          setDiffBase(next.base);
+          setDiffTarget(next.target);
+        }
+      }
     },
-    [diffBase, diffTarget],
+    [commits, diffBase, diffTarget, matchingBaseCommit, matchingTargetCommit],
   );
 
-  const handleApplyCustomRange = React.useCallback(() => {
-    setDiffBase(baseDraft.trim() || 'HEAD');
-    setDiffTarget(targetDraft.trim() || null);
-  }, [baseDraft, targetDraft]);
+  const handleBaseCommitChange = React.useCallback(
+    (nextBaseSha: string) => {
+      const currentTargetSha =
+        diffTarget === null
+          ? null
+          : resolveCommitSha(commits, diffTarget, matchingTargetCommit);
+      const next = selectCustomBase(commits, nextBaseSha, currentTargetSha);
+      if (!next.base) return;
+      setDiffBase(next.base);
+      setDiffTarget(next.target);
+    },
+    [commits, diffTarget, matchingTargetCommit],
+  );
+
+  const handleTargetCommitChange = React.useCallback(
+    (nextTargetSha: string | null) => {
+      const currentBaseSha = resolveCommitSha(commits, diffBase, matchingBaseCommit);
+      const next = selectCustomTarget(commits, currentBaseSha, nextTargetSha);
+      if (!next.valid) return;
+      setDiffTarget(next.target);
+    },
+    [commits, diffBase, matchingBaseCommit],
+  );
+
+  const handleRetryCommits = React.useCallback(() => {
+    setGitLogNonce((value) => value + 1);
+  }, []);
 
   const handleUseWorktree = React.useCallback(() => {
     setDiffPreset('worktree');
     setDiffBase('HEAD');
     setDiffTarget(null);
-    setBaseDraft('HEAD');
-    setTargetDraft('');
   }, []);
 
   const handleCopyPath = React.useCallback(
@@ -1312,12 +1407,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         <DiffBar
           diff={diffInfo}
           preset={diffPreset}
-          baseDraft={baseDraft}
-          targetDraft={targetDraft}
+          diffBase={diffBase}
+          diffTarget={diffTarget}
+          commits={commits}
+          commitsTruncated={gitLog?.truncated ?? false}
+          commitsLoading={gitLogLoading}
+          commitsError={gitLogError}
           onPresetChange={handlePresetChange}
-          onBaseDraftChange={setBaseDraft}
-          onTargetDraftChange={setTargetDraft}
-          onApply={handleApplyCustomRange}
+          onBaseCommitChange={handleBaseCommitChange}
+          onTargetCommitChange={handleTargetCommitChange}
+          onRetryCommits={handleRetryCommits}
         />
       ) : null}
 
@@ -1473,6 +1572,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
       <StatusBar
         state={viewState}
+        commits={commits}
         zoom={viewport.zoom}
         canZoomIn={viewport.canZoomIn}
         canZoomOut={viewport.canZoomOut}

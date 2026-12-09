@@ -4,6 +4,7 @@ import {
   type EnvironmentDiagnostics,
   type GraphKind,
   type GraphUiStateResponse,
+  type WorkspaceGitLogResponse,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 
@@ -93,6 +94,18 @@ export class BreadboardRpcClient {
 
   checkEnvironment(force = false, signal?: AbortSignal): Promise<EnvironmentDiagnostics> {
     return this.invoke<EnvironmentDiagnostics>('checkEnvironment', { force }, signal);
+  }
+
+  getGitLog(
+    workspacePath: string,
+    options: { limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<WorkspaceGitLogResponse> {
+    return this.invoke<WorkspaceGitLogResponse>(
+      'getGitLog',
+      { workspacePath, limit: options.limit },
+      signal,
+    );
   }
 
   getUiState(

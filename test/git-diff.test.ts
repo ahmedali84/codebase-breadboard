@@ -7,7 +7,9 @@ import {
   computeGitDiff,
   computeGitDiffHunks,
   diffRangeLabel,
+  listGitCommits,
   normalizeDiffRequest,
+  parseGitLogZ,
   parseNameStatusZ,
   parseUnifiedHunks,
 } from '../src/host/git-diff.js';
@@ -92,9 +94,14 @@ describe('diff request normalization', () => {
     });
   });
 
-  test('labels ranges consistently', () => {
+  test('labels ranges consistently and shortens full commit hashes', () => {
+    const baseSha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+    const targetSha = 'f9e8d7c6b5a4f9e8d7c6b5a4f9e8d7c6b5a4f9e8';
     expect(diffRangeLabel('HEAD', null)).toBe('HEAD → working tree');
     expect(diffRangeLabel('main', 'feature')).toBe('main..feature');
+    expect(diffRangeLabel('HEAD~1', 'HEAD')).toBe('HEAD~1..HEAD');
+    expect(diffRangeLabel(baseSha, null)).toBe('a1b2c3d → working tree');
+    expect(diffRangeLabel(baseSha, targetSha)).toBe('a1b2c3d..f9e8d7c');
   });
 });
 
@@ -357,5 +364,98 @@ describe('unified hunk parsing', () => {
       ['src/a.ts'],
     );
     expect(rangeHunks.get('src/a.ts')).toEqual(worktreeHunks.get('src/a.ts'));
+  });
+});
+
+describe('first-parent commit log', () => {
+  test('parses NUL-separated commit records and sanitizes subjects', () => {
+    const head = '1111111111111111111111111111111111111111';
+    const prev = '2222222222222222222222222222222222222222';
+    const parsed = parseGitLogZ(
+      `${head}\x1f1111111\x1fAdd range picker\0${prev}\x1f\x1f  \n\0invalid-record\0`,
+      head,
+    );
+
+    expect(parsed).toEqual([
+      { sha: head, shortSha: '1111111', subject: 'Add range picker', isHead: true },
+      { sha: prev, shortSha: '2222222', subject: '', isHead: false },
+    ]);
+  });
+
+  gitTest('lists first-parent commits newest-first and reports truncation', async () => {
+    const root = makeRepo();
+    writeFile(root, 'src/a.ts', 'export const a = 1;\n');
+    commit(root, 'Initial commit');
+    writeFile(root, 'src/a.ts', 'export const a = 2;\n');
+    commit(root, 'Second commit');
+    writeFile(root, 'src/a.ts', 'export const a = 3;\n');
+    commit(root, 'Third commit');
+
+    const full = await listGitCommits(root);
+    expect(full.isGitRepo).toBe(true);
+    expect(full.error).toBeNull();
+    expect(full.truncated).toBe(false);
+    expect(full.commits.map((entry) => entry.subject)).toEqual([
+      'Third commit',
+      'Second commit',
+      'Initial commit',
+    ]);
+    expect(full.commits[0]?.isHead).toBe(true);
+    expect(full.commits[1]?.isHead).toBe(false);
+    expect(full.headCommit).toBe(full.commits[0]?.sha);
+
+    const capped = await listGitCommits(root, { limit: 2 });
+    expect(capped.truncated).toBe(true);
+    expect(capped.commits.map((entry) => entry.subject)).toEqual([
+      'Third commit',
+      'Second commit',
+    ]);
+  });
+
+  gitTest('follows --first-parent across merge commits', async () => {
+    const root = makeRepo();
+    writeFile(root, 'src/main.ts', 'export const m = 1;\n');
+    commit(root, 'Main base');
+
+    runGit(root, ['checkout', '-q', '-b', 'side']);
+    writeFile(root, 'src/side.ts', 'export const s = 1;\n');
+    commit(root, 'Side commit');
+
+    runGit(root, ['checkout', '-q', '-']);
+    writeFile(root, 'src/main.ts', 'export const m = 2;\n');
+    commit(root, 'Main advance');
+
+    runGit(root, ['merge', '-q', '--no-ff', 'side', '-m', 'Merge side']);
+
+    const log = await listGitCommits(root);
+    expect(log.commits.map((entry) => entry.subject)).toEqual([
+      'Merge side',
+      'Main advance',
+      'Main base',
+    ]);
+  });
+
+  gitTest('handles unborn HEAD and non-git directories cleanly', async () => {
+    const emptyRepo = makeRepo();
+    const unborn = await listGitCommits(emptyRepo);
+    expect(unborn).toEqual({
+      workspacePath: emptyRepo,
+      isGitRepo: true,
+      headCommit: null,
+      commits: [],
+      truncated: false,
+      error: null,
+    });
+
+    const plainDir = makeDirectory('breadboard-nongit-');
+    const nonGit = await listGitCommits(plainDir);
+    expect(nonGit).toEqual({
+      workspacePath: plainDir,
+      isGitRepo: false,
+      headCommit: null,
+      commits: [],
+      truncated: false,
+      error: null,
+    });
   });
 });

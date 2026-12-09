@@ -4,6 +4,7 @@ import {
   type BreadboardNodeState,
   type BreadboardPin,
   type BreadboardSymbol,
+  type GitCommitSummary,
   type GraphKind,
   type WorkspaceGraphResponse,
   type WorkspaceIndexStatus,
@@ -13,6 +14,7 @@ import { diffStatusLabel, pinTone, symbolTone } from './canvas/diff.js';
 import { nodeActionAvailability } from './canvas/node-actions.js';
 import type { ConnectedToggleAction } from './canvas/symbol-wires.js';
 import { copyToClipboard } from './clipboard.js';
+import { commitDisplayTitle, findCommitBySha } from './diff-range.js';
 
 export interface TopBarProps {
   readonly graphName: string;
@@ -484,6 +486,7 @@ export function ActiveNodeBar({
 
 export interface StatusBarProps {
   readonly state: WorkspaceGraphResponse | null;
+  readonly commits?: readonly GitCommitSummary[];
   readonly zoom: number;
   readonly canZoomIn: boolean;
   readonly canZoomOut: boolean;
@@ -527,7 +530,18 @@ function fallbackStatus(state: WorkspaceGraphResponse | null): string {
   }
 }
 
-function statsTitle(state: WorkspaceGraphResponse | null): string {
+function describeCommitForTooltip(
+  commits: readonly GitCommitSummary[] | undefined,
+  sha: string,
+): string {
+  const match = findCommitBySha(commits, sha);
+  return match ? `${match.shortSha} · ${commitDisplayTitle(match.subject)}` : sha;
+}
+
+function statsTitle(
+  state: WorkspaceGraphResponse | null,
+  commits?: readonly GitCommitSummary[],
+): string {
   if (!state) return 'No workspace graph yet';
   const lines = [`Workspace: ${state.workspacePath}`];
   if (state.graph) {
@@ -544,8 +558,12 @@ function statsTitle(state: WorkspaceGraphResponse | null): string {
         `+${state.diff.counts.added} ~${state.diff.counts.modified} -${state.diff.counts.deleted} · ${state.diff.counts.unchanged} unchanged`,
       );
       if (state.diff.truncated) lines.push(`Truncated to the first changed files (large diff).`);
-      if (state.diff.baseCommit) lines.push(`Base commit: ${state.diff.baseCommit}`);
-      if (state.diff.targetCommit) lines.push(`Target commit: ${state.diff.targetCommit}`);
+      if (state.diff.baseCommit) {
+        lines.push(`Base commit: ${describeCommitForTooltip(commits, state.diff.baseCommit)}`);
+      }
+      if (state.diff.targetCommit) {
+        lines.push(`Target commit: ${describeCommitForTooltip(commits, state.diff.targetCommit)}`);
+      }
     } else if (state.diff.status === 'error') {
       lines.push(`Diff error: ${state.diff.error ?? 'unknown error'}`);
     } else {
@@ -561,6 +579,7 @@ function statsTitle(state: WorkspaceGraphResponse | null): string {
 
 export function StatusBar({
   state,
+  commits,
   zoom,
   canZoomIn,
   canZoomOut,
@@ -575,10 +594,26 @@ export function StatusBar({
   const tone = syncTone(status);
   const diff = state?.graphKind === 'diff' ? state.diff : null;
   const diffReady = diff?.status === 'ready';
+  const baseCommitSummary = findCommitBySha(commits, diff?.baseCommit);
+  const targetCommitSummary = findCommitBySha(commits, diff?.targetCommit);
+  const rangeTitle =
+    diff && (baseCommitSummary || targetCommitSummary)
+      ? `${
+          baseCommitSummary
+            ? `${baseCommitSummary.shortSha} · ${commitDisplayTitle(baseCommitSummary.subject)}`
+            : diff.base
+        } → ${
+          diff.target === null
+            ? 'working tree'
+            : targetCommitSummary
+              ? `${targetCommitSummary.shortSha} · ${commitDisplayTitle(targetCommitSummary.subject)}`
+              : diff.target
+        }`
+      : diff?.rangeLabel;
 
   return (
     <div className="bb-statusbar">
-      <div className="bb-status-group" title={statsTitle(state)}>
+      <div className="bb-status-group" title={statsTitle(state, commits)}>
         <span className={`bb-sync bb-sync-${tone}`}>
           <span className="bb-sync-dot" />
           {syncLabel(status)}
@@ -593,7 +628,7 @@ export function StatusBar({
               <span className="bb-diffstat bb-diffstat-modified">~{diff.counts.modified}</span>
               <span className="bb-diffstat bb-diffstat-deleted">-{diff.counts.deleted}</span>
             </span>
-            <span className="bb-diffrange" title={diff.rangeLabel}>
+            <span className="bb-diffrange" title={rangeTitle}>
               {diff.rangeLabel}
             </span>
           </>

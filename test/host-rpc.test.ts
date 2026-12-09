@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,5 +180,65 @@ describe('breadboard RPC route', () => {
       if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR;
       else process.env.DSH_PROFILE_DIR = previousProfile;
     }
+  });
+
+  test('validates and serves getGitLog requests', async () => {
+    const route = registerRoute();
+    const root = makeWorkspace();
+
+    const missing = await post(route, {
+      endpoint: 'getGitLog',
+      payload: { workspacePath: join(root, 'does-not-exist') },
+    });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_workspace' },
+    });
+
+    const badLimit = await post(route, {
+      endpoint: 'getGitLog',
+      payload: { workspacePath: root, limit: 0 },
+    });
+    expect(badLimit.status).toBe(400);
+    expect(await badLimit.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_limit' },
+    });
+
+    const nonGit = await post(route, {
+      endpoint: 'getGitLog',
+      payload: { workspacePath: root },
+    });
+    expect(nonGit.status).toBe(200);
+    expect(await nonGit.json()).toMatchObject({
+      ok: true,
+      value: { isGitRepo: false, headCommit: null, commits: [], truncated: false, error: null },
+    });
+
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['config', 'user.email', 'breadboard@example.com'], { cwd: root });
+    execFileSync('git', ['config', 'user.name', 'Breadboard Test'], { cwd: root });
+    execFileSync('git', ['config', 'commit.gpgsign', 'false'], { cwd: root });
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-q', '-m', 'First commit'], { cwd: root });
+    writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 2;\n');
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-q', '-m', 'Second commit'], { cwd: root });
+
+    const gitLog = await post(route, {
+      endpoint: 'getGitLog',
+      payload: { workspacePath: root, limit: 1 },
+    });
+    expect(gitLog.status).toBe(200);
+    expect(await gitLog.json()).toMatchObject({
+      ok: true,
+      value: {
+        isGitRepo: true,
+        truncated: true,
+        error: null,
+        commits: [{ subject: 'Second commit', isHead: true }],
+      },
+    });
   });
 });
