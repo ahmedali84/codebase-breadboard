@@ -15,6 +15,7 @@ export interface WorkspaceStoragePaths {
   readonly cbmDbPath: string;
   readonly metaJsonPath: string;
   readonly uiStateJsonPath: string;
+  readonly communitiesJsonPath: string;
 }
 
 export interface PersistedWorkspaceMeta {
@@ -69,6 +70,7 @@ export function resolveWorkspaceStorage(inputPath: string): WorkspaceStoragePath
     cbmDbPath: join(cbmCacheDir, `${cbmProjectName}.db`),
     metaJsonPath: join(rootDir, 'meta.json'),
     uiStateJsonPath: join(rootDir, 'ui-state.json'),
+    communitiesJsonPath: join(rootDir, 'communities.json'),
   };
 }
 

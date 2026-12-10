@@ -1,9 +1,11 @@
 import {
   BREADBOARD_API_PATH,
   type BreadboardGraphUiState,
+  type DeleteCommunitySchemeResponse,
   type EnvironmentDiagnostics,
   type GraphKind,
   type GraphUiStateResponse,
+  type WorkspaceCommunitySchemesResponse,
   type WorkspaceGitLogResponse,
   type WorkspaceGitRecencyResponse,
   type WorkspaceGraphResponse,
@@ -138,6 +140,30 @@ export class BreadboardRpcClient {
     return this.invoke<GraphUiStateResponse>(
       'saveUiState',
       { workspacePath, graphId, state },
+      signal,
+    );
+  }
+
+  getCommunitySchemes(
+    workspacePath: string,
+    options: { sinceRevision?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<WorkspaceCommunitySchemesResponse> {
+    return this.invoke<WorkspaceCommunitySchemesResponse>(
+      'getCommunitySchemes',
+      { workspacePath, sinceRevision: options.sinceRevision },
+      signal,
+    );
+  }
+
+  deleteCommunityScheme(
+    workspacePath: string,
+    schemeId: string,
+    signal?: AbortSignal,
+  ): Promise<DeleteCommunitySchemeResponse> {
+    return this.invoke<DeleteCommunitySchemeResponse>(
+      'deleteCommunityScheme',
+      { workspacePath, schemeId },
       signal,
     );
   }

@@ -1,9 +1,12 @@
 import React from 'react';
 import {
   normalizeLensPreference,
+  parseCustomLensId,
   type BreadboardPin,
   type BreadboardSymbol,
   type CommunityLensId,
+  type CustomCommunityScheme,
+  type CustomSchemeStaleness,
   type GitCommitSummary,
   type GraphKind,
   type WorkspaceGitLogResponse,
@@ -13,6 +16,8 @@ import {
 import {
   applyCommunityLensToGraph,
   buildLegendItems,
+  buildRefreshSchemePrompt,
+  computeCustomSchemeStaleness,
   evaluateCommunityLens,
   listCommunityLenses,
   resolvePinCommunityLabel,
@@ -114,6 +119,9 @@ export interface BreadboardTabProps {
   readonly rpc: BreadboardRpcClient;
   readonly sessionId: string;
   readonly useSessions: <T>(selector: (state: any) => T) => T;
+  readonly onSendPrompt?: (
+    text: string,
+  ) => Promise<{ readonly sent: boolean; readonly error?: string }>;
   readonly useTabInfo: () => {
     readonly tab: {
       readonly visible: boolean;
@@ -171,9 +179,16 @@ function isInteractiveControl(target: EventTarget | null): boolean {
   );
 }
 
-export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: BreadboardTabProps) {
+export function BreadboardTab({
+  rpc,
+  sessionId,
+  useSessions,
+  onSendPrompt,
+  useTabInfo,
+}: BreadboardTabProps) {
   const { tab } = useTabInfo();
   const cwd = useSessions((sessions: any) => sessions?.byId?.[sessionId]?.cwd as string | undefined);
+  const sessionRunning = useSessions((sessions: any) => Boolean(sessions?.byId?.[sessionId]?.running));
 
   const [state, setState] = React.useState<WorkspaceGraphResponse | null>(null);
   const [rpcError, setRpcError] = React.useState<string | null>(null);
@@ -203,6 +218,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [gitRecencyLoading, setGitRecencyLoading] = React.useState<boolean>(false);
   const [gitRecencyError, setGitRecencyError] = React.useState<string | null>(null);
   const [gitRecencyNonce, setGitRecencyNonce] = React.useState<number>(0);
+  const [customSchemes, setCustomSchemes] = React.useState<readonly CustomCommunityScheme[]>([]);
+  const [schemesNonce, setSchemesNonce] = React.useState<number>(0);
+  const [refreshingSchemeId, setRefreshingSchemeId] = React.useState<string | null>(null);
+  const schemeRevisionRef = React.useRef<number | null>(null);
+  const schemeActivationRef = React.useRef<number | null>(null);
   const [searchOpen, setSearchOpen] = React.useState<boolean>(false);
   const [searchDropdownOpen, setSearchDropdownOpen] = React.useState<boolean>(false);
   const [searchQuery, setSearchQuery] = React.useState<string>('');
@@ -255,7 +275,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }, []);
 
   const graphId = viewState?.graphId ?? null;
-  const { state: uiState, update: updateUiState } = useGraphUiState({
+  const {
+    state: uiState,
+    update: updateUiState,
+    adoptLocal: adoptLocalUiState,
+  } = useGraphUiState({
     rpc,
     workspacePath: cwd,
     graphId,
@@ -265,23 +289,47 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const headCommit = state?.headCommit ?? null;
   const isNonGitRepo = state?.isGitRepo === false;
   const lensPreference = React.useMemo(() => normalizeLensPreference(uiState.lens), [uiState.lens]);
-  const effectiveLensPreference = React.useMemo(
-    () =>
-      isNonGitRepo && lensPreference.lensId === 'recency'
-        ? { ...lensPreference, lensId: 'coupling' as const }
-        : lensPreference,
-    [isNonGitRepo, lensPreference],
+  const activeCustomId = React.useMemo(
+    () => parseCustomLensId(lensPreference.lensId),
+    [lensPreference.lensId],
   );
+  const activeCustomScheme = React.useMemo(
+    () =>
+      activeCustomId !== null
+        ? customSchemes.find((entry) => entry.id === activeCustomId) ?? null
+        : null,
+    [activeCustomId, customSchemes],
+  );
+  const effectiveLensPreference = React.useMemo(() => {
+    if (isNonGitRepo && lensPreference.lensId === 'recency') {
+      return { ...lensPreference, lensId: 'coupling' as const };
+    }
+    if (activeCustomId !== null && !activeCustomScheme) {
+      return { ...lensPreference, lensId: 'coupling' as const };
+    }
+    return lensPreference;
+  }, [isNonGitRepo, lensPreference, activeCustomId, activeCustomScheme]);
   const availableLenses = React.useMemo(
     () => listCommunityLenses({ isGitRepo: !isNonGitRepo }),
     [isNonGitRepo],
   );
+  const stalenessBySchemeId = React.useMemo(() => {
+    const map = new Map<string, CustomSchemeStaleness>();
+    if (!rawGraph) return map;
+    for (const scheme of customSchemes) {
+      map.set(scheme.id, computeCustomSchemeStaleness(scheme, rawGraph, headCommit));
+    }
+    return map;
+  }, [customSchemes, rawGraph, headCommit]);
+  const activeCustomStaleness = activeCustomScheme
+    ? stalenessBySchemeId.get(activeCustomScheme.id) ?? null
+    : null;
   const evaluatedLens = React.useMemo(
     () =>
       rawGraph && view === 'map'
-        ? evaluateCommunityLens(rawGraph, effectiveLensPreference, gitRecency)
+        ? evaluateCommunityLens(rawGraph, effectiveLensPreference, gitRecency, customSchemes)
         : null,
-    [rawGraph, view, effectiveLensPreference, gitRecency],
+    [rawGraph, view, effectiveLensPreference, gitRecency, customSchemes],
   );
   const graph = React.useMemo(
     () =>
@@ -336,6 +384,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     if (view === 'map' && effectiveLensPreference.lensId === 'recency') {
       setGitRecencyNonce((value) => value + 1);
     }
+    if (view === 'map') {
+      schemeRevisionRef.current = null;
+      setSchemesNonce((value) => value + 1);
+    }
     try {
       const next = await rpc.refreshWorkspace(cwd, {
         wait: false,
@@ -384,6 +436,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setGitRecencyLoading(false);
     setGitRecencyError(null);
     setGitRecencyNonce(0);
+    setCustomSchemes([]);
+    setSchemesNonce(0);
+    setRefreshingSchemeId(null);
+    schemeRevisionRef.current = null;
+    schemeActivationRef.current = null;
     setSearchOpen(false);
     setSearchDropdownOpen(false);
     setSearchQuery('');
@@ -493,6 +550,72 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       return changed ? next : previous;
     });
   }, [evaluatedLens]);
+
+  // Clear the Refresh button's brief "Sent..." cue after a short cooldown.
+  React.useEffect(() => {
+    if (!refreshingSchemeId) return;
+    const timer = window.setTimeout(() => setRefreshingSchemeId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [refreshingSchemeId]);
+
+  // Load saved custom community schemes and stay live-synced with Host Agent
+  // Tool calls while the Breadboard tab is visible in Map mode.
+  React.useEffect(() => {
+    if (!cwd || !tab.visible || view !== 'map') return;
+    let disposed = false;
+
+    const syncSchemes = async (forceFull: boolean) => {
+      try {
+        const sinceRevision =
+          forceFull || schemeRevisionRef.current === null ? undefined : schemeRevisionRef.current;
+        const response = await rpc.getCommunitySchemes(cwd, { sinceRevision });
+        if (disposed || cwdRef.current !== cwd) return;
+
+        const isInitialSync = schemeRevisionRef.current === null;
+        schemeRevisionRef.current = response.revision;
+
+        if (response.changed && response.schemes) {
+          setCustomSchemes(response.schemes);
+          setRefreshingSchemeId(null);
+        }
+
+        const prevActivation = schemeActivationRef.current;
+        schemeActivationRef.current = response.activationRevision;
+        if (
+          !isInitialSync &&
+          prevActivation !== null &&
+          response.activationRevision > prevActivation &&
+          response.activatedLensId
+        ) {
+          const nextLensId = response.activatedLensId;
+          setIsolatedCommunities(new Set());
+          adoptLocalUiState((previous) =>
+            withLensPreference(previous, {
+              ...normalizeLensPreference(previous.lens),
+              lensId: nextLensId,
+            }),
+          );
+        }
+      } catch {
+        // Silent background sync: do not spam banners on transient transport blips.
+      }
+    };
+
+    void syncSchemes(true);
+    const timer = window.setInterval(() => {
+      void syncSchemes(false);
+    }, 2000);
+    const onFocus = () => {
+      void syncSchemes(false);
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [cwd, tab.visible, view, schemesNonce, rpc, adoptLocalUiState]);
 
   const commits = gitLog?.commits ?? EMPTY_COMMITS;
   const matchingBaseCommit = diffInfo?.base === diffBase ? diffInfo.baseCommit : null;
@@ -842,6 +965,61 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const handleRetryRecency = React.useCallback(() => {
     setGitRecencyNonce((value) => value + 1);
   }, []);
+
+  const handleRefreshCustomScheme = React.useCallback(
+    async (scheme: CustomCommunityScheme) => {
+      const staleness = stalenessBySchemeId.get(scheme.id) ?? null;
+      const promptText = buildRefreshSchemePrompt(scheme, staleness);
+      setRefreshingSchemeId(scheme.id);
+
+      if (onSendPrompt) {
+        const result = await onSendPrompt(promptText);
+        if (result.sent) {
+          showNotice(
+            sessionRunning
+              ? `Queued refresh prompt for "${scheme.name}" in chat`
+              : `Sent refresh prompt for "${scheme.name}" to chat`,
+          );
+          return;
+        }
+      }
+
+      setRefreshingSchemeId(null);
+      const copied = await copyToClipboard(promptText);
+      showNotice(
+        copied
+          ? `Refresh prompt for "${scheme.name}" copied — paste into chat`
+          : `Could not send refresh prompt for "${scheme.name}"`,
+        copied ? 'info' : 'error',
+      );
+    },
+    [onSendPrompt, sessionRunning, stalenessBySchemeId, showNotice],
+  );
+
+  const handleDeleteCustomScheme = React.useCallback(
+    async (schemeId: string) => {
+      if (!cwd) return;
+      try {
+        const response = await rpc.deleteCommunityScheme(cwd, schemeId);
+        if (cwdRef.current !== cwd) return;
+        schemeRevisionRef.current = response.revision;
+        schemeActivationRef.current = response.activationRevision;
+        setCustomSchemes(response.schemes);
+        if (parseCustomLensId(lensPreference.lensId) === schemeId) {
+          setIsolatedCommunities(new Set());
+          adoptLocalUiState((previous) =>
+            withLensPreference(previous, {
+              ...normalizeLensPreference(previous.lens),
+              lensId: 'coupling',
+            }),
+          );
+        }
+      } catch (err) {
+        showNotice(`Could not delete custom scheme: ${errorMessage(err)}`, 'error');
+      }
+    },
+    [cwd, rpc, lensPreference.lensId, adoptLocalUiState, showNotice],
+  );
 
   const handleToggleIsolateCommunity = React.useCallback((key: CommunityFilterKey) => {
     setIsolatedCommunities((previous) => {
@@ -2361,6 +2539,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                 <CommunityLegend
                   open={legendOpen}
                   lenses={availableLenses}
+                  customSchemes={customSchemes}
+                  stalenessBySchemeId={stalenessBySchemeId}
+                  activeCustomScheme={activeCustomScheme}
+                  activeCustomStaleness={activeCustomStaleness}
+                  refreshingSchemeId={refreshingSchemeId}
                   preference={effectiveLensPreference}
                   evaluated={evaluatedLens}
                   items={legendItems}
@@ -2376,6 +2559,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                   onResolutionChange={handleResolutionChange}
                   onRecencyBandsChange={handleRecencyBandsChange}
                   onRetryRecency={handleRetryRecency}
+                  onRefreshCustomScheme={(scheme) => void handleRefreshCustomScheme(scheme)}
+                  onDeleteCustomScheme={(schemeId) => void handleDeleteCustomScheme(schemeId)}
                   onToggleIsolate={handleToggleIsolateCommunity}
                   onClearIsolation={handleClearIsolation}
                 />

@@ -1,8 +1,10 @@
 import {
   clampCouplingResolution,
   clampRecencyBands,
+  customLensId,
   isDefaultLensPreference,
   normalizeLensPreference,
+  parseCustomLensId,
   type BreadboardCommunity,
   type BreadboardGraphUiState,
   type BreadboardLensPreference,
@@ -11,6 +13,8 @@ import {
   type CommunityLensDescriptor,
   type CommunityLensId,
   type CommunityLensScale,
+  type CustomCommunityScheme,
+  type CustomSchemeStaleness,
   type ProjectedGraph,
   type WorkspaceGitRecencyResponse,
 } from './types.js';
@@ -712,8 +716,177 @@ function evaluateOffLens(pins: readonly BreadboardPin[]): EvaluatedCommunityLens
   };
 }
 
+function evaluateCustomSchemeLens(
+  pins: readonly BreadboardPin[],
+  scheme: CustomCommunityScheme,
+): EvaluatedCommunityLens {
+  const indexByKey = new Map<string, number>();
+  scheme.communities.forEach((def, idx) => indexByKey.set(def.key, idx));
+
+  const fallbackIdx =
+    scheme.fallbackCommunity && indexByKey.has(scheme.fallbackCommunity)
+      ? indexByKey.get(scheme.fallbackCommunity)!
+      : null;
+
+  const fileCounts = new Map<number, number>();
+  const symbolCounts = new Map<number, number>();
+  const pinCommunity = new Map<string, number | null>();
+  const pinColor = new Map<string, string>();
+  let unassignedCount = 0;
+
+  for (const pin of pins) {
+    const assignedKey = scheme.assignments[pin.filePath];
+    let cid: number | null =
+      assignedKey !== undefined && indexByKey.has(assignedKey)
+        ? indexByKey.get(assignedKey)!
+        : fallbackIdx;
+
+    if (cid === null) {
+      unassignedCount += 1;
+      pinCommunity.set(pin.id, null);
+      pinColor.set(pin.id, UNCLUSTERED_COLOR);
+    } else {
+      const def = scheme.communities[cid]!;
+      pinCommunity.set(pin.id, cid);
+      pinColor.set(pin.id, def.color);
+      fileCounts.set(cid, (fileCounts.get(cid) ?? 0) + 1);
+      symbolCounts.set(cid, (symbolCounts.get(cid) ?? 0) + pin.symbolCount);
+    }
+  }
+
+  const communities: BreadboardCommunity[] = scheme.communities.map((def, idx) => ({
+    id: idx,
+    label: def.label,
+    color: def.color,
+    fileCount: fileCounts.get(idx) ?? 0,
+    symbolCount: symbolCounts.get(idx) ?? 0,
+    ...(def.description ? { description: def.description } : {}),
+  }));
+
+  const count = scheme.communities.length;
+  return {
+    lensId: customLensId(scheme.id),
+    label: scheme.name,
+    scale: 'categorical',
+    communities,
+    pinCommunity,
+    pinColor,
+    unclusteredCount: unassignedCount,
+    unclusteredLabel: 'Unassigned',
+    showUnclusteredInLegend: unassignedCount > 0,
+    meta: `Custom · ${count} ${count === 1 ? 'group' : 'groups'}`,
+  };
+}
+
 /**
- * Evaluate the active built-in community lens over a Map `ProjectedGraph`.
+ * Compute drift between a saved custom scheme's snapshot and the current
+ * workspace graph + Git HEAD so the Legend can flag stale schemes honestly.
+ */
+export function computeCustomSchemeStaleness(
+  scheme: CustomCommunityScheme,
+  graph: ProjectedGraph,
+  headCommit: string | null = null,
+): CustomSchemeStaleness {
+  const pins = collectAllPins(graph);
+  const currentFiles = pins.map((pin) => pin.filePath).sort((a, b) => a.localeCompare(b));
+  const currentSet = new Set(currentFiles);
+
+  const baselineFiles =
+    scheme.sourceFiles.length > 0 ? scheme.sourceFiles : Object.keys(scheme.assignments);
+  const baselineSet = new Set(baselineFiles);
+
+  const newFiles = currentFiles.filter((filePath) => !baselineSet.has(filePath));
+  const removedFiles = [...baselineSet]
+    .filter((filePath) => !currentSet.has(filePath))
+    .sort((a, b) => a.localeCompare(b));
+
+  const validKeys = new Set(scheme.communities.map((def) => def.key));
+  const hasValidFallback = Boolean(scheme.fallbackCommunity && validKeys.has(scheme.fallbackCommunity));
+  const unassignedFiles = hasValidFallback
+    ? []
+    : currentFiles.filter((filePath) => {
+        const key = scheme.assignments[filePath];
+        return key === undefined || !validKeys.has(key);
+      });
+
+  const commitChanged = Boolean(
+    headCommit && scheme.sourceCommit && headCommit !== scheme.sourceCommit,
+  );
+  const indexChanged = Boolean(
+    graph.builtAt && scheme.sourceIndexedAt && graph.builtAt !== scheme.sourceIndexedAt,
+  );
+
+  const isStale =
+    newFiles.length > 0 || removedFiles.length > 0 || commitChanged || indexChanged;
+
+  const parts: string[] = [];
+  if (newFiles.length > 0) {
+    parts.push(`${newFiles.length} new ${newFiles.length === 1 ? 'file' : 'files'}`);
+  }
+  if (removedFiles.length > 0) {
+    parts.push(`${removedFiles.length} removed`);
+  }
+  if (commitChanged) {
+    parts.push('new commits');
+  } else if (indexChanged && parts.length === 0) {
+    parts.push('index updated');
+  }
+
+  return {
+    isStale,
+    newFiles,
+    removedFiles,
+    unassignedFiles,
+    commitChanged,
+    indexChanged,
+    reason: parts.length > 0 ? parts.slice(0, 2).join(' · ') : null,
+  };
+}
+
+const REFRESH_PROMPT_FILE_CAP = 15;
+
+function formatFileSnippet(files: readonly string[]): string {
+  if (files.length <= REFRESH_PROMPT_FILE_CAP) return files.join(', ');
+  const head = files.slice(0, REFRESH_PROMPT_FILE_CAP).join(', ');
+  return `${head} (+${files.length - REFRESH_PROMPT_FILE_CAP} more)`;
+}
+
+/**
+ * Build a concise, self-contained prompt that tells the session AI agent to
+ * refresh an existing custom community scheme in place without retyping it.
+ */
+export function buildRefreshSchemePrompt(
+  scheme: CustomCommunityScheme,
+  staleness: CustomSchemeStaleness | null,
+): string {
+  const lines: string[] = [
+    `Refresh the Breadboard custom community scheme "${scheme.name}" (id: "${scheme.id}").`,
+    '',
+    'Original instructions:',
+    scheme.prompt.trim(),
+  ];
+
+  if (staleness?.isStale) {
+    lines.push('', `Changes detected since last save: ${staleness.reason ?? 'graph updated'}.`);
+    if (staleness.newFiles.length > 0) {
+      lines.push(`New files: ${formatFileSnippet(staleness.newFiles)}`);
+    }
+    if (staleness.removedFiles.length > 0) {
+      lines.push(`Removed files: ${formatFileSnippet(staleness.removedFiles)}`);
+    }
+  }
+
+  lines.push(
+    '',
+    `Please inspect the current codebase using \`breadboard_graph_summary\` (plus any git or file tools needed) and update this scheme in place by calling \`breadboard_save_community_scheme\` with id "${scheme.id}".`,
+  );
+
+  return lines.join('\n');
+}
+
+/**
+ * Evaluate the active community lens (built-in or saved custom scheme) over a
+ * Map `ProjectedGraph`.
  *
  * Pure and fast (< 2ms on typical workspaces), so resolution / band-count
  * adjustments and lens switching update live without re-indexing CBM.
@@ -722,9 +895,18 @@ export function evaluateCommunityLens(
   graph: ProjectedGraph,
   preference: Partial<BreadboardLensPreference> | null | undefined,
   recency?: WorkspaceGitRecencyResponse | null,
+  customSchemes?: readonly CustomCommunityScheme[] | null,
 ): EvaluatedCommunityLens {
   const normalized = normalizeLensPreference(preference);
   const pins = collectAllPins(graph);
+
+  const customId = parseCustomLensId(normalized.lensId);
+  if (customId !== null) {
+    const scheme = customSchemes?.find((entry) => entry.id === customId);
+    if (scheme) return evaluateCustomSchemeLens(pins, scheme);
+    // Custom scheme vanished or has not loaded yet -> fall back cleanly to Coupling.
+    return evaluateCouplingLens(graph, pins, normalized.couplingResolution);
+  }
 
   switch (normalized.lensId) {
     case 'role':
@@ -838,7 +1020,9 @@ export function buildLegendItems(
         description:
           evaluated.lensId === 'coupling'
             ? 'Orphan files with no file-level wires'
-            : 'Files without matching Git commit history',
+            : evaluated.lensId === 'recency'
+              ? 'Files without matching Git commit history'
+              : 'Files not assigned to a community in this scheme',
       });
     }
   }

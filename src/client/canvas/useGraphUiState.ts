@@ -24,6 +24,11 @@ export interface GraphUiStateController {
    * never land out of order.
    */
   readonly update: (updater: (previous: BreadboardGraphUiState) => BreadboardGraphUiState) => void;
+  /**
+   * Apply a local state reconciliation (e.g. when the Host already persisted an
+   * agent-triggered lens switch to `ui-state.json`) without re-saving.
+   */
+  readonly adoptLocal: (updater: (previous: BreadboardGraphUiState) => BreadboardGraphUiState) => void;
 }
 
 type UiStateUpdater = (previous: BreadboardGraphUiState) => BreadboardGraphUiState;
@@ -131,5 +136,12 @@ export function useGraphUiState({
     [graphId, persist, workspacePath],
   );
 
-  return { state, loaded, update };
+  const adoptLocal = React.useCallback((updater: UiStateUpdater) => {
+    const next = updater(stateRef.current);
+    if (next === stateRef.current) return;
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  return { state, loaded, update, adoptLocal };
 }

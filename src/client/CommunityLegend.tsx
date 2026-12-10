@@ -9,16 +9,24 @@ import {
 } from '../shared/lenses.js';
 import {
   clampCouplingResolution,
+  customLensId,
   MAX_COUPLING_RESOLUTION,
   MIN_COUPLING_RESOLUTION,
   type BreadboardLensPreference,
   type CommunityLensDescriptor,
   type CommunityLensId,
+  type CustomCommunityScheme,
+  type CustomSchemeStaleness,
 } from '../shared/types.js';
 
 export interface CommunityLegendProps {
   readonly open: boolean;
   readonly lenses: readonly CommunityLensDescriptor[];
+  readonly customSchemes: readonly CustomCommunityScheme[];
+  readonly stalenessBySchemeId: ReadonlyMap<string, CustomSchemeStaleness>;
+  readonly activeCustomScheme: CustomCommunityScheme | null;
+  readonly activeCustomStaleness: CustomSchemeStaleness | null;
+  readonly refreshingSchemeId: string | null;
   readonly preference: BreadboardLensPreference;
   readonly evaluated: EvaluatedCommunityLens;
   readonly items: readonly LegendCommunityItem[];
@@ -34,6 +42,8 @@ export interface CommunityLegendProps {
   readonly onResolutionChange: (resolution: number) => void;
   readonly onRecencyBandsChange: (bands: number) => void;
   readonly onRetryRecency: () => void;
+  readonly onRefreshCustomScheme: (scheme: CustomCommunityScheme) => void;
+  readonly onDeleteCustomScheme: (schemeId: string) => void;
   readonly onToggleIsolate: (key: CommunityFilterKey) => void;
   readonly onClearIsolation: () => void;
 }
@@ -62,23 +72,60 @@ function ChevronIcon({ open }: { readonly open: boolean }) {
   );
 }
 
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 14 14" width={11} height={11} fill="none" aria-hidden="true" focusable="false">
+      <path
+        d="M11.75 7a4.75 4.75 0 1 1-1.22-3.18M11.75 2.5v2.25H9.5"
+        stroke="currentColor"
+        strokeWidth={1.35}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function heatmapGradientCss(bandCount: number): string {
   const stops = recencyBandColors(bandCount);
   if (stops.length <= 1) return stops[0] ?? '#F97316';
   return `linear-gradient(90deg, ${stops.join(', ')})`;
 }
 
+function stalenessTooltip(staleness: CustomSchemeStaleness | null): string {
+  if (!staleness || !staleness.isStale) return 'Matches the current workspace index';
+  const lines = [`Stale: ${staleness.reason ?? 'graph changed since saved'}`];
+  if (staleness.newFiles.length > 0) {
+    const sample = staleness.newFiles.slice(0, 6).join(', ');
+    lines.push(
+      `New: ${sample}${staleness.newFiles.length > 6 ? ` (+${staleness.newFiles.length - 6} more)` : ''}`,
+    );
+  }
+  if (staleness.removedFiles.length > 0) {
+    const sample = staleness.removedFiles.slice(0, 6).join(', ');
+    lines.push(
+      `Removed: ${sample}${staleness.removedFiles.length > 6 ? ` (+${staleness.removedFiles.length - 6} more)` : ''}`,
+    );
+  }
+  return lines.join('\n');
+}
+
 /**
  * Floating bottom-right community legend & lens control.
  *
  * Explicitly toggled (never auto-opened on hover) so the portrait canvas stays
- * uncluttered until needed. Clicking community rows isolates their colors on
- * the canvas while turning all other markers quiet grey without interfering
- * with selection, wires, or Focus mode.
+ * uncluttered until needed. Supports built-in lenses, AI-saved custom schemes
+ * with stale detection and 1-click prompt refresh, and non-invasive color
+ * isolation without interfering with selection, wires, or Focus mode.
  */
 export function CommunityLegend({
   open,
   lenses,
+  customSchemes,
+  stalenessBySchemeId,
+  activeCustomScheme,
+  activeCustomStaleness,
+  refreshingSchemeId,
   preference,
   evaluated,
   items,
@@ -94,10 +141,13 @@ export function CommunityLegend({
   onResolutionChange,
   onRecencyBandsChange,
   onRetryRecency,
+  onRefreshCustomScheme,
+  onDeleteCustomScheme,
   onToggleIsolate,
   onClearIsolation,
 }: CommunityLegendProps) {
   const hasIsolation = isolatedKeys.size > 0;
+  const activeIsStale = Boolean(activeCustomScheme && activeCustomStaleness?.isStale);
   const isolatedItems = React.useMemo(
     () => items.filter((item) => isolatedKeys.has(item.key)),
     [items, isolatedKeys],
@@ -134,6 +184,9 @@ export function CommunityLegend({
   const canStepDown = preference.couplingResolution > MIN_COUPLING_RESOLUTION + 0.001;
   const canStepUp = preference.couplingResolution < MAX_COUPLING_RESOLUTION - 0.001;
   const thermalGradient = heatmapGradientCss(preference.recencyBands);
+  const isRefreshingActive = Boolean(
+    activeCustomScheme && refreshingSchemeId === activeCustomScheme.id,
+  );
 
   return (
     <div
@@ -164,7 +217,7 @@ export function CommunityLegend({
             </button>
           </div>
 
-          <div className="bb-legend-lenses" role="group" aria-label="Community lens">
+          <div className="bb-legend-lenses" role="group" aria-label="Built-in community lenses">
             {lenses.map((lens) => {
               const active = preference.lensId === lens.id;
               return (
@@ -182,6 +235,100 @@ export function CommunityLegend({
               );
             })}
           </div>
+
+          {customSchemes.length > 0 ? (
+            <div className="bb-legend-custom-section" aria-label="Saved custom community schemes">
+              <span className="bb-legend-custom-heading">Custom</span>
+              <div className="bb-legend-custom-list" role="group" aria-label="Custom schemes">
+                {customSchemes.map((scheme) => {
+                  const lensId = customLensId(scheme.id);
+                  const active = preference.lensId === lensId;
+                  const staleness = stalenessBySchemeId.get(scheme.id) ?? null;
+                  const isStale = Boolean(staleness?.isStale);
+                  const chipTitle = [
+                    scheme.name,
+                    scheme.description || scheme.prompt,
+                    isStale ? `Stale: ${staleness?.reason ?? 'updated'}` : 'Up to date',
+                  ]
+                    .filter(Boolean)
+                    .join('\n');
+                  return (
+                    <div
+                      key={scheme.id}
+                      className={`bb-legend-custom-chip${active ? ' bb-legend-custom-chip-active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="bb-legend-custom-select"
+                        aria-pressed={active}
+                        title={chipTitle}
+                        onClick={() => onSelectLens(lensId)}
+                      >
+                        {isStale ? (
+                          <span className="bb-legend-stale-dot" aria-label="Stale" />
+                        ) : null}
+                        <span className="bb-legend-custom-name">{scheme.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="bb-legend-custom-del"
+                        title={`Delete "${scheme.name}"`}
+                        aria-label={`Delete custom scheme ${scheme.name}`}
+                        onClick={() => onDeleteCustomScheme(scheme.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {activeCustomScheme ? (
+            <div className="bb-legend-custom-bar">
+              <div className="bb-legend-custom-status-row">
+                <span
+                  className={`bb-legend-custom-status${activeIsStale ? ' bb-legend-custom-status-stale' : ''}`}
+                  title={stalenessTooltip(activeCustomStaleness)}
+                >
+                  {activeIsStale ? (
+                    <>
+                      <span className="bb-legend-stale-dot" aria-hidden="true" />
+                      <span>Stale · {activeCustomStaleness?.reason ?? 'updated'}</span>
+                    </>
+                  ) : (
+                    <span>Up to date</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className={`bb-legend-refresh-btn${activeIsStale ? ' bb-legend-refresh-btn-stale' : ''}`}
+                  disabled={isRefreshingActive}
+                  onClick={() => onRefreshCustomScheme(activeCustomScheme)}
+                  title={`Re-send saved prompt to the AI agent:\n${activeCustomScheme.prompt}`}
+                >
+                  {isRefreshingActive ? (
+                    <>
+                      <span className="bb-spinner" />
+                      <span>Sent…</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshIcon />
+                      <span>Refresh</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <div
+                className="bb-legend-custom-prompt"
+                title={`Saved prompt:\n${activeCustomScheme.prompt}`}
+              >
+                {activeCustomScheme.description || activeCustomScheme.prompt}
+              </div>
+            </div>
+          ) : null}
 
           {preference.lensId === 'coupling' ? (
             <div className="bb-legend-controls" aria-label="Clustering resolution">
@@ -370,7 +517,11 @@ export function CommunityLegend({
         </div>
       ) : null}
 
-      <div className={`bb-legend-pill${hasIsolation ? ' bb-legend-pill-isolated' : ''}`}>
+      <div
+        className={`bb-legend-pill${hasIsolation ? ' bb-legend-pill-isolated' : ''}${
+          activeIsStale && !hasIsolation ? ' bb-legend-pill-stale' : ''
+        }`}
+      >
         <button
           type="button"
           className="bb-legend-trigger"
@@ -379,7 +530,9 @@ export function CommunityLegend({
           title={
             hasIsolation
               ? `${evaluated.label} · isolating ${triggerLabel} (click to open legend)`
-              : `${evaluated.label} lens (click to open legend)`
+              : activeIsStale
+                ? `${evaluated.label} is stale (${activeCustomStaleness?.reason ?? 'updated'}) — click to open legend and refresh`
+                : `${evaluated.label} lens (click to open legend)`
           }
           onClick={onToggleOpen}
         >
@@ -412,6 +565,9 @@ export function CommunityLegend({
             </span>
           ) : null}
           <span className="bb-legend-trigger-label">{triggerLabel}</span>
+          {activeIsStale ? (
+            <span className="bb-legend-stale-dot" aria-label="Stale" />
+          ) : null}
           <ChevronIcon open={open} />
         </button>
         {hasIsolation ? (

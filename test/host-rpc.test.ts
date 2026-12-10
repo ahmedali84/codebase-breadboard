@@ -12,6 +12,11 @@ interface RegisteredRoute {
   readonly fetch: (request: Request) => Promise<Response>;
 }
 
+interface RegisteredTool {
+  readonly name: string;
+  readonly execute: (args: any, exec: any) => Promise<any>;
+}
+
 const temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -28,9 +33,13 @@ function makeWorkspace(): string {
   return root;
 }
 
-function registerRoute(): RegisteredRoute {
+function registerHost(): {
+  readonly route: RegisteredRoute;
+  readonly tools: ReadonlyMap<string, RegisteredTool>;
+} {
   const routes: RegisteredRoute[] = [];
-  const ctx = {
+  const tools = new Map<string, RegisteredTool>();
+  const ctx: any = {
     effect: (fn: () => unknown) => fn(),
     connection: {
       fetch: {
@@ -39,12 +48,29 @@ function registerRoute(): RegisteredRoute {
         },
       },
     },
-    inject: () => undefined,
+    inject: (services: readonly string[], callback: (subCtx: any) => void) => {
+      if (services.includes('tools')) {
+        callback({
+          effect: (fn: () => unknown) => fn(),
+          get: () => undefined,
+          tools: {
+            register: (tool: RegisteredTool) => {
+              tools.set(tool.name, tool);
+              return () => tools.delete(tool.name);
+            },
+          },
+        });
+      }
+    },
   };
   apply(ctx);
   const route = routes.find((entry) => entry.path === BREADBOARD_API_PATH);
   if (!route) throw new Error('breadboard route was not registered');
-  return route;
+  return { route, tools };
+}
+
+function registerRoute(): RegisteredRoute {
+  return registerHost().route;
 }
 
 function post(route: RegisteredRoute, body: unknown): Promise<Response> {
@@ -356,5 +382,154 @@ describe('breadboard RPC route', () => {
       'src/shared.ts': 1700500000,
       'src/old.ts': 1700000000,
     });
+  });
+
+  test('manages custom community schemes via Agent Tools and live-sync RPC', async () => {
+    const { route, tools } = registerHost();
+    expect(tools.has('breadboard_index')).toBe(true);
+    expect(tools.has('breadboard_graph_summary')).toBe(true);
+    expect(tools.has('breadboard_save_community_scheme')).toBe(true);
+    expect(tools.has('breadboard_manage_community_schemes')).toBe(true);
+
+    const root = makeWorkspace();
+    const profile = mkdtempSync(join(tmpdir(), 'breadboard-profile-'));
+    temporaryDirectories.push(profile);
+    const previousProfile = process.env.DSH_PROFILE_DIR;
+    const previousCbmBin = process.env.CBM_BIN;
+    process.env.DSH_PROFILE_DIR = profile;
+    // Avoid spawning external CBM in this pure host-RPC / tool lifecycle test.
+    process.env.CBM_BIN = join(root, 'missing-cbm-binary');
+
+    try {
+      // Invalid revision & schemeId validation
+      const badRev = await post(route, {
+        endpoint: 'getCommunitySchemes',
+        payload: { workspacePath: root, sinceRevision: -1 },
+      });
+      expect(badRev.status).toBe(400);
+      expect(await badRev.json()).toMatchObject({
+        ok: false,
+        error: { code: 'invalid_revision' },
+      });
+
+      const badDelete = await post(route, {
+        endpoint: 'deleteCommunityScheme',
+        payload: { workspacePath: root, schemeId: '__proto__' },
+      });
+      expect(badDelete.status).toBe(400);
+      expect(await badDelete.json()).toMatchObject({
+        ok: false,
+        error: { code: 'invalid_scheme_id' },
+      });
+
+      // Initial poll returns empty schemes at revision 0
+      const initialRes = await post(route, {
+        endpoint: 'getCommunitySchemes',
+        payload: { workspacePath: root },
+      });
+      expect(initialRes.status).toBe(200);
+      expect(await initialRes.json()).toMatchObject({
+        ok: true,
+        value: {
+          changed: true,
+          revision: 0,
+          activationRevision: 0,
+          activatedLensId: null,
+          schemes: [],
+        },
+      });
+
+      // Unchanged sinceRevision fast-path omits schemes
+      const unchangedRes = await post(route, {
+        endpoint: 'getCommunitySchemes',
+        payload: { workspacePath: root, sinceRevision: 0 },
+      });
+      expect(await unchangedRes.json()).toMatchObject({
+        ok: true,
+        value: { changed: false, revision: 0 },
+      });
+
+      // Agent saves a custom scheme -> auto-activates & bumps revision + activationRevision
+      const saveTool = tools.get('breadboard_save_community_scheme')!;
+      const saved = await saveTool.execute(
+        {
+          workspacePath: root,
+          name: 'MVC',
+          prompt: 'Group files into Model, View, Controller.',
+          communities: [
+            { key: 'model', label: 'Model', color: '#4E79A7' },
+            { key: 'view', label: 'View', color: '#59A14F' },
+          ],
+          assignments: { 'src/a.ts': 'model' },
+        },
+        { agent: null },
+      );
+      expect(saved).toMatchObject({
+        id: 'mvc',
+        lensId: 'custom:mvc',
+        created: true,
+        activated: true,
+      });
+
+      // Poll with old sinceRevision=0 sees the live update and new active lens
+      const syncedRes = await post(route, {
+        endpoint: 'getCommunitySchemes',
+        payload: { workspacePath: root, sinceRevision: 0 },
+      });
+      const synced = (await syncedRes.json()) as { ok: boolean; value: any };
+      expect(synced.ok).toBe(true);
+      expect(synced.value.changed).toBe(true);
+      expect(synced.value.revision).toBe(1);
+      expect(synced.value.activationRevision).toBe(1);
+      expect(synced.value.activatedLensId).toBe('custom:mvc');
+      expect(synced.value.schemes).toHaveLength(1);
+      expect(synced.value.schemes[0].prompt).toBe('Group files into Model, View, Controller.');
+
+      // Persisted ui-state.json now holds lensId: 'custom:mvc'
+      const uiRes = await post(route, {
+        endpoint: 'getUiState',
+        payload: { workspacePath: root, graphId: 'standard' },
+      });
+      expect(await uiRes.json()).toMatchObject({
+        ok: true,
+        value: { state: { lens: { lensId: 'custom:mvc' } } },
+      });
+
+      // Graph summary tool lists the saved scheme
+      const summaryTool = tools.get('breadboard_graph_summary')!;
+      const summary = await summaryTool.execute({ workspacePath: root }, { agent: null });
+      expect(summary.activeLensId).toBe('custom:mvc');
+      expect(summary.schemes).toHaveLength(1);
+      expect(summary.schemes[0].id).toBe('mvc');
+
+      // Manage tool lists & activates built-in lens
+      const manageTool = tools.get('breadboard_manage_community_schemes')!;
+      const switched = await manageTool.execute(
+        { workspacePath: root, action: 'activate', id: 'role' },
+        { agent: null },
+      );
+      expect(switched.activeLensId).toBe('role');
+
+      // Re-activate custom scheme by bare id, then delete via RPC -> resets active lens to coupling
+      await manageTool.execute({ workspacePath: root, action: 'activate', id: 'mvc' }, { agent: null });
+      const deletedRes = await post(route, {
+        endpoint: 'deleteCommunityScheme',
+        payload: { workspacePath: root, schemeId: 'mvc' },
+      });
+      expect(deletedRes.status).toBe(200);
+      expect(await deletedRes.json()).toMatchObject({
+        ok: true,
+        value: {
+          deleted: true,
+          activatedLensId: 'coupling',
+          schemes: [],
+        },
+      });
+    } finally {
+      if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR;
+      else process.env.DSH_PROFILE_DIR = previousProfile;
+      if (previousCbmBin === undefined) delete process.env.CBM_BIN;
+      else process.env.CBM_BIN = previousCbmBin;
+    }
   });
 });

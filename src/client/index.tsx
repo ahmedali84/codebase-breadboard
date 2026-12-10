@@ -42,6 +42,34 @@ export function apply(ctx: any): void {
     }),
   );
 
+  const sendSessionPrompt = async (
+    sessionId: string,
+    text: string,
+  ): Promise<{ readonly sent: boolean; readonly error?: string }> => {
+    try {
+      const sessions = ctx.get?.('sessions') ?? ctx.sessions;
+      const binding = sessions?.binding?.(sessionId);
+      const session = binding?.session;
+      if (!session || typeof session.prompt !== 'function') {
+        return { sent: false, error: 'Active DSH session is not available for direct prompts.' };
+      }
+      const result = await session.prompt([{ type: 'text', text }], 'queue');
+      if (result && result.ok === false) {
+        const message =
+          typeof result.error?.message === 'string' && result.error.message.trim()
+            ? result.error.message.trim()
+            : 'Session rejected the prompt.';
+        return { sent: false, error: message };
+      }
+      return { sent: true };
+    } catch (err) {
+      return {
+        sent: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  };
+
   // 2. Register tab body into sidebar.right.pane.tab
   function BreadboardBodySlot(props: any) {
     return (
@@ -50,6 +78,7 @@ export function apply(ctx: any): void {
         sessionId={props.sessionId}
         useSessions={props.useSessions}
         useTabInfo={props.useTabInfo}
+        onSendPrompt={(text) => sendSessionPrompt(props.sessionId, text)}
       />
     );
   }

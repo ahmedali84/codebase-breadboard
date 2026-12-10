@@ -107,12 +107,97 @@ export const DEFAULT_RECENCY_BANDS = 4;
 export const MIN_RECENCY_BANDS = 2;
 export const MAX_RECENCY_BANDS = 6;
 
+export const CUSTOM_LENS_PREFIX = 'custom:';
+export const CUSTOM_SCHEME_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
 const BUILTIN_LENS_IDS: ReadonlySet<string> = new Set(['coupling', 'role', 'recency', 'off']);
 const CUSTOM_LENS_ID_RE = /^custom:[A-Za-z0-9._-]{1,64}$/;
+
+export function customLensId(schemeId: string): CommunityLensId {
+  return `${CUSTOM_LENS_PREFIX}${schemeId}`;
+}
+
+export function parseCustomLensId(lensId: string): string | null {
+  if (!lensId.startsWith(CUSTOM_LENS_PREFIX)) return null;
+  const schemeId = lensId.slice(CUSTOM_LENS_PREFIX.length);
+  return CUSTOM_SCHEME_ID_RE.test(schemeId) ? schemeId : null;
+}
 
 export function isValidCommunityLensId(value: unknown): value is CommunityLensId {
   if (typeof value !== 'string') return false;
   return BUILTIN_LENS_IDS.has(value) || CUSTOM_LENS_ID_RE.test(value);
+}
+
+/** One community bucket inside a user- or AI-created custom community scheme. */
+export interface CustomCommunityDefinition {
+  /** Stable slug key referenced by `assignments` and `fallbackCommunity`. */
+  readonly key: string;
+  /** Human-readable display label shown in the Legend and Active Node Bar. */
+  readonly label: string;
+  /** Hex color (`#RRGGBB`) for pins and symbols in this community. */
+  readonly color: string;
+  /** Optional short explanation shown on hover in the Legend. */
+  readonly description?: string;
+}
+
+/**
+ * One persisted custom community scheme stored in workspace plugin data
+ * (`communities.json`). Snapshot metadata (`sourceCommit`, `sourceIndexedAt`,
+ * `sourceFiles`) enables honest staleness detection and one-click Refresh back
+ * to the session AI agent with the original `prompt`.
+ */
+export interface CustomCommunityScheme {
+  readonly id: string;
+  readonly name: string;
+  /** Original user prompt / sorting instructions reused by 1-click Refresh. */
+  readonly prompt: string;
+  readonly description?: string;
+  readonly communities: readonly CustomCommunityDefinition[];
+  /** Workspace-relative POSIX file path -> community `key`. */
+  readonly assignments: Readonly<Record<string, string>>;
+  /** Optional default community `key` for files not listed in `assignments`. */
+  readonly fallbackCommunity?: string | null;
+  /** Git HEAD SHA when this scheme was last saved, if available. */
+  readonly sourceCommit: string | null;
+  /** `ProjectedGraph.builtAt` timestamp when this scheme was last saved. */
+  readonly sourceIndexedAt: string | null;
+  /** Sorted workspace-relative code file paths indexed when this scheme was saved. */
+  readonly sourceFiles: readonly string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** Computed drift between a saved custom scheme and the current workspace graph. */
+export interface CustomSchemeStaleness {
+  readonly isStale: boolean;
+  readonly newFiles: readonly string[];
+  readonly removedFiles: readonly string[];
+  readonly unassignedFiles: readonly string[];
+  readonly commitChanged: boolean;
+  readonly indexChanged: boolean;
+  /** Compact human summary such as `"2 new files"` or `"new commits"`, or null when fresh. */
+  readonly reason: string | null;
+}
+
+/** RPC payload for listing and live-syncing saved custom community schemes. */
+export interface WorkspaceCommunitySchemesResponse {
+  readonly workspacePath: string;
+  readonly changed: boolean;
+  readonly revision: number;
+  readonly activationRevision: number;
+  readonly activatedLensId: CommunityLensId | null;
+  /** Present when `changed` is true (omitted on unchanged fast-path polls). */
+  readonly schemes?: readonly CustomCommunityScheme[];
+}
+
+/** RPC payload returned after deleting a saved custom community scheme. */
+export interface DeleteCommunitySchemeResponse {
+  readonly workspacePath: string;
+  readonly deleted: boolean;
+  readonly revision: number;
+  readonly activationRevision: number;
+  readonly activatedLensId: CommunityLensId | null;
+  readonly schemes: readonly CustomCommunityScheme[];
 }
 
 export function clampCouplingResolution(value: unknown): number {
