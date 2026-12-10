@@ -11,8 +11,15 @@ import type {
   BreadboardSymbolEdge,
   ProjectedGraph,
 } from '../shared/types.js';
+import {
+  COMMUNITY_PALETTE,
+  communityColor,
+  deriveCommunityLabels,
+} from '../shared/lenses.js';
 import { detectCommunities } from './louvain.js';
 import { openReadOnlySqlite } from './sqlite.js';
+
+export { COMMUNITY_PALETTE, communityColor };
 
 export interface CbmNodeRow {
   readonly id: number;
@@ -50,26 +57,9 @@ export interface CbmProjectedSnapshot {
 }
 
 export interface ProjectCbmOptions {
-  /** Louvain modularity resolution (default 1.0). */
+  /** Leiden modularity resolution (default 1.0). */
   readonly resolution?: number;
 }
-
-export const COMMUNITY_PALETTE = [
-  '#4E79A7',
-  '#F28E2B',
-  '#E15759',
-  '#76B7B2',
-  '#59A14F',
-  '#EDC948',
-  '#B07AA1',
-  '#FF9DA7',
-  '#9C755F',
-  '#5B8FF9',
-  '#36CFC9',
-  '#9254DE',
-] as const;
-
-const UNCLUSTERED_COLOR = '#94A3B8';
 
 /**
  * CBM node labels that represent expandable code declarations.
@@ -354,61 +344,6 @@ export function compareStableNames(a: string, b: string): number {
   if (a === '(root)' && b !== '(root)') return -1;
   if (b === '(root)' && a !== '(root)') return 1;
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-}
-
-export function communityColor(communityId: number | null): string {
-  if (communityId === null || communityId < 0) return UNCLUSTERED_COLOR;
-  return COMMUNITY_PALETTE[communityId % COMMUNITY_PALETTE.length] ?? UNCLUSTERED_COLOR;
-}
-
-function deriveCommunityLabels(
-  communityFiles: ReadonlyMap<number, readonly string[]>,
-): Map<number, string> {
-  const candidates = new Map<number, string>();
-  const labelCounts = new Map<string, number>();
-
-  for (const [cid, files] of communityFiles.entries()) {
-    const dirCounts = new Map<string, number>();
-    for (const filePath of files) {
-      const slash = filePath.lastIndexOf('/');
-      const dir = slash >= 0 ? filePath.slice(0, slash) : '(root)';
-      dirCounts.set(dir, (dirCounts.get(dir) ?? 0) + 1);
-    }
-    let bestDir: string | null = null;
-    let bestCount = 0;
-    for (const [dir, count] of dirCounts.entries()) {
-      if (count > bestCount || (count === bestCount && bestDir !== null && dir.localeCompare(bestDir) < 0)) {
-        bestDir = dir;
-        bestCount = count;
-      }
-    }
-    if (bestDir && bestCount / files.length >= 0.6) {
-      candidates.set(cid, bestDir);
-      labelCounts.set(bestDir, (labelCounts.get(bestDir) ?? 0) + 1);
-    }
-  }
-
-  const seenLabel = new Map<string, number>();
-  const labels = new Map<number, string>();
-  const sortedIds = [...communityFiles.keys()].sort((a, b) => a - b);
-
-  for (const cid of sortedIds) {
-    const base = candidates.get(cid);
-    if (!base) {
-      labels.set(cid, `Community ${cid}`);
-      continue;
-    }
-    const total = labelCounts.get(base) ?? 0;
-    if (total <= 1) {
-      labels.set(cid, base);
-    } else {
-      const idx = (seenLabel.get(base) ?? 0) + 1;
-      seenLabel.set(base, idx);
-      labels.set(cid, `${base} #${idx}`);
-    }
-  }
-
-  return labels;
 }
 
 function compareSymbols(a: BreadboardSymbol, b: BreadboardSymbol): number {

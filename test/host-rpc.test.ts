@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BREADBOARD_API_PATH } from '../src/shared/types.js';
+import { parseGitRecencyLogZ } from '../src/host/git-diff.js';
 import { apply } from '../src/host/index.js';
 
 interface RegisteredRoute {
@@ -239,6 +240,121 @@ describe('breadboard RPC route', () => {
         error: null,
         commits: [{ subject: 'Second commit', isHead: true }],
       },
+    });
+  });
+
+  test('validates and serves getGitRecency requests', async () => {
+    const route = registerRoute();
+    const root = makeWorkspace();
+
+    const badLimit = await post(route, {
+      endpoint: 'getGitRecency',
+      payload: { workspacePath: root, limit: -1 },
+    });
+    expect(badLimit.status).toBe(400);
+    expect(await badLimit.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_limit' },
+    });
+
+    const nonGit = await post(route, {
+      endpoint: 'getGitRecency',
+      payload: { workspacePath: root },
+    });
+    expect(nonGit.status).toBe(200);
+    expect(await nonGit.json()).toMatchObject({
+      ok: true,
+      value: {
+        isGitRepo: false,
+        headCommit: null,
+        lastModifiedByPath: {},
+        dirtyPaths: [],
+        truncated: false,
+        error: null,
+      },
+    });
+
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['config', 'user.email', 'breadboard@example.com'], { cwd: root });
+    execFileSync('git', ['config', 'user.name', 'Breadboard Test'], { cwd: root });
+    execFileSync('git', ['config', 'commit.gpgsign', 'false'], { cwd: root });
+
+    writeFileSync(join(root, 'src', 'old.ts'), 'export const old = 1;\n');
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-q', '-m', 'Initial commit'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: '1700000000 +0000',
+        GIT_COMMITTER_DATE: '1700000000 +0000',
+      },
+    });
+
+    writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 2;\n');
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-q', '-m', 'Update a'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_DATE: '1700500000 +0000',
+        GIT_COMMITTER_DATE: '1700500000 +0000',
+      },
+    });
+
+    // Add one dirty tracked file and one untracked file in the working tree.
+    writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 3;\n');
+    writeFileSync(join(root, 'src', 'untracked.ts'), 'export const u = 1;\n');
+
+    const res = await post(route, {
+      endpoint: 'getGitRecency',
+      payload: { workspacePath: root },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      value: {
+        isGitRepo: boolean;
+        lastModifiedByPath: Record<string, number>;
+        dirtyPaths: string[];
+        truncated: boolean;
+        error: string | null;
+      };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.value.isGitRepo).toBe(true);
+    expect(body.value.error).toBeNull();
+    expect(body.value.truncated).toBe(false);
+    expect(body.value.lastModifiedByPath['src/old.ts']).toBe(1700000000);
+    expect(body.value.lastModifiedByPath['src/a.ts']).toBe(1700500000);
+    expect(body.value.dirtyPaths).toEqual(['src/a.ts', 'src/untracked.ts']);
+
+    // Verify commit scan truncation cap.
+    const capped = await post(route, {
+      endpoint: 'getGitRecency',
+      payload: { workspacePath: root, limit: 1 },
+    });
+    const cappedBody = (await capped.json()) as { ok: boolean; value: { truncated: boolean } };
+    expect(cappedBody.ok).toBe(true);
+    expect(cappedBody.value.truncated).toBe(true);
+  });
+
+  test('parseGitRecencyLogZ handles leading newlines, empty commits, and newest timestamps', () => {
+    const sample = [
+      '\x1e1700500000',
+      '\nsrc/new file.ts',
+      'src/shared.ts',
+      '\x1e1700200000', // empty commit with no paths
+      '\n\x1e1700000000',
+      '\nsrc/shared.ts',
+      'src/old.ts',
+    ].join('\0');
+
+    const parsed = parseGitRecencyLogZ(sample, 10);
+    expect(parsed.truncated).toBe(false);
+    expect(parsed.lastModifiedByPath).toEqual({
+      'src/new file.ts': 1700500000,
+      'src/shared.ts': 1700500000,
+      'src/old.ts': 1700000000,
     });
   });
 });

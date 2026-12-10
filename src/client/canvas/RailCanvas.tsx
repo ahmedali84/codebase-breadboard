@@ -1,4 +1,5 @@
 import React from 'react';
+import type { CommunityFilterKey } from '../../shared/lenses.js';
 import {
   clampRailColumns,
   groupRailRuns,
@@ -58,6 +59,8 @@ export interface RailCanvasProps {
   readonly connectedSymbolIds: ReadonlySet<string>;
   readonly muteInactiveSymbols: boolean;
   readonly activeId: string | null;
+  /** Non-empty when one or more communities are isolated in the Legend (other pins turn grey). */
+  readonly isolatedCommunities?: ReadonlySet<CommunityFilterKey>;
   readonly focusMode: boolean;
   readonly focusPinSeedIds: ReadonlySet<string>;
   readonly focusSymbolSeedIds: ReadonlySet<string>;
@@ -208,6 +211,7 @@ export function RailCanvas({
   connectedSymbolIds,
   muteInactiveSymbols,
   activeId,
+  isolatedCommunities,
   focusMode,
   focusPinSeedIds,
   focusSymbolSeedIds,
@@ -418,6 +422,14 @@ export function RailCanvas({
       !connectedIds.has(pinView.pin.id) &&
       !liftMuteForSearch;
 
+    const hasCommunityIsolation =
+      pinView.pin.diffStatus === undefined &&
+      isolatedCommunities !== undefined &&
+      isolatedCommunities.size > 0;
+    const communityIsolated =
+      hasCommunityIsolation && isolatedCommunities.has(pinView.pin.community);
+    const communityDimmed = hasCommunityIsolation && !communityIsolated;
+
     const centerPulsePhase =
       centerPulse && centerPulse.key === fileMatchId(pinView.pin.id) ? centerPulse.phase : null;
     const centerPulseSymbol =
@@ -439,6 +451,8 @@ export function RailCanvas({
         selected={selectionSet.has(pinView.pin.id)}
         active={pinView.pin.id === activeId}
         muted={pinMuted}
+        communityDimmed={communityDimmed}
+        communityIsolated={communityIsolated}
         focusMode={focusMode}
         isFocusSeed={focusPinSeedIds.has(pinView.pin.id)}
         isInspected={inspectedPinId === pinView.pin.id}

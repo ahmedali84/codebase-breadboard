@@ -51,6 +51,8 @@ export interface PinRowProps {
   readonly selected: boolean;
   readonly active: boolean;
   readonly muted: boolean;
+  readonly communityDimmed?: boolean;
+  readonly communityIsolated?: boolean;
   readonly focusMode: boolean;
   readonly isFocusSeed: boolean;
   readonly isInspected: boolean;
@@ -121,6 +123,8 @@ const PinRow = React.memo(function PinRow({
   selected,
   active,
   muted,
+  communityDimmed = false,
+  communityIsolated = false,
   focusMode,
   isFocusSeed,
   isInspected,
@@ -151,7 +155,7 @@ const PinRow = React.memo(function PinRow({
   registerSymbol,
 }: PinRowProps) {
   const size = markerSize(pin.normalizedSize);
-  const tone = pinTone(pin);
+  const tone = pinTone(pin, communityDimmed);
   const isExpandable = pin.symbols.length > 0;
   const canTogglePin = isExpandable && (nodeState === 'collapsed' || !collapseProtected);
   const isSearchMatch = searchHighlights.matchedPinIds.has(pin.id);
@@ -174,7 +178,13 @@ const PinRow = React.memo(function PinRow({
     borderColor: tone.color,
     borderStyle: tone.dashed ? 'dashed' : 'solid',
     backgroundColor: tone.filled ? `${tone.color}33` : 'transparent',
-    opacity: tone.dimmed ? 0.55 : pin.diffStatus !== undefined ? 1 : undefined,
+    opacity: tone.dimmed
+      ? communityDimmed
+        ? 0.42
+        : 0.55
+      : communityIsolated || pin.diffStatus !== undefined
+        ? 1
+        : undefined,
   };
   const unitClass = [
     'bb-pin-unit',
@@ -290,6 +300,7 @@ const PinRow = React.memo(function PinRow({
           activeId={activeSymbolId}
           connectedIds={connectedSymbolIds}
           muteInactive={muteInactiveSymbols}
+          communityDimmed={communityDimmed}
           focusMode={focusMode}
           focusSeedIds={focusSymbolSeedIds}
           inspectedSymbolId={inspectedSymbolId}

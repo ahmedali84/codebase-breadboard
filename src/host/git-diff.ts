@@ -4,6 +4,7 @@ import type {
   BreadboardDiffStatus,
   GitCommitSummary,
   WorkspaceGitLogResponse,
+  WorkspaceGitRecencyResponse,
 } from '../shared/types.js';
 import { normalizePosixPath } from './projection.js';
 
@@ -50,9 +51,13 @@ export const MAX_DIFF_FILES = 2000;
 export const DEFAULT_GIT_LOG_LIMIT = 200;
 /** Hard upper bound for `listGitCommits` callers. */
 export const MAX_GIT_LOG_LIMIT = 500;
+/** Default commit scan cap for `computeGitRecency`. */
+export const DEFAULT_GIT_RECENCY_LIMIT = 4000;
+/** Hard upper bound for `computeGitRecency` commit scan. */
+export const MAX_GIT_RECENCY_LIMIT = 10_000;
 
 const GIT_TIMEOUT_MS = 15_000;
-const GIT_MAX_BUFFER = 8 * 1024 * 1024;
+const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 const MAX_REVISION_LENGTH = 256;
 const FULL_SHA_RE = /^[0-9a-f]{40,64}$/i;
 const HUNK_PATH_BATCH_SIZE = 100;
@@ -708,6 +713,143 @@ export async function listGitCommits(
     headCommit,
     commits: truncated ? parsed.slice(0, limit) : parsed,
     truncated,
+    error: null,
+  };
+}
+
+/**
+ * Parse `git log --format=%x1e%ct --name-only -z --relative` output into the
+ * latest commit timestamp (Unix seconds) per workspace-relative file path.
+ */
+export function parseGitRecencyLogZ(
+  stdout: string,
+  maxCommits = DEFAULT_GIT_RECENCY_LIMIT,
+): { readonly lastModifiedByPath: Record<string, number>; readonly truncated: boolean } {
+  const lastModifiedByPath: Record<string, number> = {};
+  if (!stdout) return { lastModifiedByPath, truncated: false };
+
+  const tokens = stdout.split('\0');
+  let currentTs: number | null = null;
+  let commitCount = 0;
+  let truncated = false;
+  let expectFirstPathAfterHeader = false;
+
+  for (const token of tokens) {
+    if (!token) continue;
+    const stripped = token.startsWith('\n') ? token.slice(1) : token;
+    if (stripped.startsWith('\x1e')) {
+      commitCount += 1;
+      if (commitCount > maxCommits) {
+        truncated = true;
+        break;
+      }
+      const parsedTs = Number.parseInt(stripped.slice(1).trim(), 10);
+      currentTs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : null;
+      expectFirstPathAfterHeader = true;
+      continue;
+    }
+
+    if (currentTs === null) continue;
+    const rawPath = expectFirstPathAfterHeader && token.startsWith('\n') ? token.slice(1) : token;
+    expectFirstPathAfterHeader = false;
+    const normalized = normalizeDiffPath(rawPath);
+    if (!normalized) continue;
+    const prev = lastModifiedByPath[normalized];
+    if (prev === undefined || currentTs > prev) {
+      lastModifiedByPath[normalized] = currentTs;
+    }
+  }
+
+  return { lastModifiedByPath, truncated };
+}
+
+/**
+ * Sample per-file last Git modification timestamps and dirty/untracked working
+ * tree paths for the `Recency` heatmap lens.
+ *
+ * Uses a single bounded `git log` pass (`--relative`, `-z`, `--no-renames`)
+ * paired with `computeGitDiff` for uncommitted changes, never mutating the repo.
+ */
+export async function computeGitRecency(
+  workspacePath: string,
+  options: { readonly maxCommits?: number } = {},
+): Promise<WorkspaceGitRecencyResponse> {
+  const requested = options.maxCommits ?? DEFAULT_GIT_RECENCY_LIMIT;
+  const maxCommits = Math.min(MAX_GIT_RECENCY_LIMIT, Math.max(1, Math.trunc(requested)));
+  const fetchedAt = Math.floor(Date.now() / 1000);
+
+  const top = await runGit(workspacePath, ['rev-parse', '--show-toplevel']);
+  if (!top.ok || !top.stdout.trim()) {
+    return {
+      workspacePath,
+      isGitRepo: false,
+      headCommit: null,
+      fetchedAt,
+      lastModifiedByPath: {},
+      dirtyPaths: [],
+      truncated: false,
+      error: null,
+    };
+  }
+
+  const headCommit = await resolveCommit(workspacePath, 'HEAD');
+  const diffResult = await computeGitDiff(workspacePath, { base: 'HEAD', target: null });
+  const dirtySet = new Set<string>();
+  if (diffResult.status === 'ready') {
+    for (const entry of diffResult.entries) {
+      if (entry.status === 'added' || entry.status === 'modified') {
+        dirtySet.add(entry.path);
+      }
+    }
+  }
+  const dirtyPaths = [...dirtySet].sort((a, b) => a.localeCompare(b));
+
+  if (!headCommit) {
+    return {
+      workspacePath,
+      isGitRepo: true,
+      headCommit: null,
+      fetchedAt,
+      lastModifiedByPath: {},
+      dirtyPaths,
+      truncated: false,
+      error: null,
+    };
+  }
+
+  const log = await runGit(workspacePath, [
+    'log',
+    '-z',
+    '--no-renames',
+    '--relative',
+    '-n',
+    String(maxCommits + 1),
+    '--format=%x1e%ct',
+    '--name-only',
+    headCommit,
+  ]);
+  if (!log.ok) {
+    return {
+      workspacePath,
+      isGitRepo: true,
+      headCommit,
+      fetchedAt,
+      lastModifiedByPath: {},
+      dirtyPaths,
+      truncated: false,
+      error: cleanGitError(log.stderr, 'Git could not read file modification history.'),
+    };
+  }
+
+  const parsed = parseGitRecencyLogZ(log.stdout, maxCommits);
+  return {
+    workspacePath,
+    isGitRepo: true,
+    headCommit,
+    fetchedAt,
+    lastModifiedByPath: parsed.lastModifiedByPath,
+    dirtyPaths,
+    truncated: parsed.truncated,
     error: null,
   };
 }

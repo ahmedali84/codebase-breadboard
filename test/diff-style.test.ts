@@ -36,7 +36,7 @@ function pin(diffStatus?: BreadboardDiffStatus, isOrphan = false): BreadboardPin
 }
 
 describe('pin tones', () => {
-  test('Map pins keep their community color and orphan cue', () => {
+  test('Map pins keep their community color and orphan cue, and turn quiet grey when dimmed by community isolation', () => {
     expect(pinTone(pin())).toEqual({
       color: '#4E79A7',
       dashed: false,
@@ -48,6 +48,27 @@ describe('pin tones', () => {
       color: '#4E79A7',
       dashed: true,
       filled: false,
+    });
+    expect(pinTone(pin(), true)).toEqual({
+      color: DIFF_UNCHANGED_COLOR,
+      dashed: false,
+      filled: false,
+      dimmed: true,
+      statusLabel: null,
+    });
+    // Non-isolated orphans turn quiet grey while preserving their dashed outline.
+    expect(pinTone(pin(undefined, true), true)).toEqual({
+      color: DIFF_UNCHANGED_COLOR,
+      dashed: true,
+      filled: false,
+      dimmed: true,
+      statusLabel: null,
+    });
+    // Diff pins are never overridden by Map community isolation.
+    expect(pinTone(pin('added'), true)).toMatchObject({
+      color: DIFF_ADDED_COLOR,
+      filled: true,
+      dimmed: false,
     });
   });
 
@@ -86,6 +107,13 @@ describe('pin tones', () => {
       dashed: false,
       filled: true,
       dimmed: false,
+      statusLabel: null,
+    });
+    expect(symbolTone(pin(), sym(), true)).toEqual({
+      color: DIFF_UNCHANGED_COLOR,
+      dashed: false,
+      filled: false,
+      dimmed: true,
       statusLabel: null,
     });
     expect(symbolTone(pin('modified'), sym('added'))).toMatchObject({

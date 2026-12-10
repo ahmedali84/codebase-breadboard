@@ -26,6 +26,8 @@ export interface SymbolListProps {
   readonly activeId: string | null;
   readonly connectedIds: ReadonlySet<string>;
   readonly muteInactive: boolean;
+  /** True when another community is isolated in Map mode (desaturates markers to grey). */
+  readonly communityDimmed?: boolean;
   readonly focusMode?: boolean;
   readonly focusSeedIds?: ReadonlySet<string>;
   readonly inspectedSymbolId?: string | null;
@@ -110,6 +112,7 @@ export function SymbolList({
   activeId,
   connectedIds,
   muteInactive,
+  communityDimmed = false,
   focusMode = false,
   focusSeedIds,
   inspectedSymbolId = null,
@@ -135,7 +138,7 @@ export function SymbolList({
         const isFocusSeed = focusMode && Boolean(focusSeedIds?.has(symbol.id));
         const isInspected = focusMode && inspectedSymbolId === symbol.id;
         const size = markerSize(symbol.normalizedSize);
-        const tone = symbolTone(pin, symbol);
+        const tone = symbolTone(pin, symbol, communityDimmed);
         const diffStatus =
           symbol.diffStatus ?? (pin.diffStatus !== undefined ? 'unchanged' : undefined);
         const isSearchMatch = searchHighlights.matchedSymbolIds.has(symbol.id);
@@ -235,7 +238,13 @@ export function SymbolList({
                   backgroundColor: tone.filled
                     ? `${tone.color}${diffStatus !== undefined ? '33' : '22'}`
                     : 'transparent',
-                  opacity: tone.dimmed ? 0.55 : diffStatus !== undefined ? 1 : undefined,
+                  opacity: tone.dimmed
+                    ? communityDimmed
+                      ? 0.42
+                      : 0.55
+                    : diffStatus !== undefined
+                      ? 1
+                      : undefined,
                 }}
                 aria-hidden="true"
               />

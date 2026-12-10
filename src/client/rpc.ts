@@ -5,6 +5,7 @@ import {
   type GraphKind,
   type GraphUiStateResponse,
   type WorkspaceGitLogResponse,
+  type WorkspaceGitRecencyResponse,
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 
@@ -103,6 +104,18 @@ export class BreadboardRpcClient {
   ): Promise<WorkspaceGitLogResponse> {
     return this.invoke<WorkspaceGitLogResponse>(
       'getGitLog',
+      { workspacePath, limit: options.limit },
+      signal,
+    );
+  }
+
+  getGitRecency(
+    workspacePath: string,
+    options: { limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<WorkspaceGitRecencyResponse> {
+    return this.invoke<WorkspaceGitRecencyResponse>(
+      'getGitRecency',
       { workspacePath, limit: options.limit },
       signal,
     );

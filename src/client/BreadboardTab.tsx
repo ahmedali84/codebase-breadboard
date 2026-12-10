@@ -1,15 +1,28 @@
 import React from 'react';
-import type {
-  BreadboardPin,
-  BreadboardSymbol,
-  GitCommitSummary,
-  GraphKind,
-  WorkspaceGitLogResponse,
-  WorkspaceGraphResponse,
+import {
+  normalizeLensPreference,
+  type BreadboardPin,
+  type BreadboardSymbol,
+  type CommunityLensId,
+  type GitCommitSummary,
+  type GraphKind,
+  type WorkspaceGitLogResponse,
+  type WorkspaceGitRecencyResponse,
+  type WorkspaceGraphResponse,
 } from '../shared/types.js';
+import {
+  applyCommunityLensToGraph,
+  buildLegendItems,
+  evaluateCommunityLens,
+  listCommunityLenses,
+  resolvePinCommunityLabel,
+  withLensPreference,
+  type CommunityFilterKey,
+} from '../shared/lenses.js';
 import type { BreadboardRpcClient } from './rpc.js';
 import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, FocusBar, StatusBar, TopBar } from './BreadboardChrome.js';
+import { CommunityLegend } from './CommunityLegend.js';
 import { PinContextMenu, SymbolContextMenu } from './BreadboardMenu.js';
 import { DiffBar, type DiffPreset } from './DiffBar.js';
 import { SearchBar } from './SearchBar.js';
@@ -182,6 +195,14 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [gitLogLoading, setGitLogLoading] = React.useState<boolean>(false);
   const [gitLogError, setGitLogError] = React.useState<string | null>(null);
   const [gitLogNonce, setGitLogNonce] = React.useState<number>(0);
+  const [legendOpen, setLegendOpen] = React.useState<boolean>(false);
+  const [isolatedCommunities, setIsolatedCommunities] = React.useState<
+    ReadonlySet<CommunityFilterKey>
+  >(() => new Set());
+  const [gitRecency, setGitRecency] = React.useState<WorkspaceGitRecencyResponse | null>(null);
+  const [gitRecencyLoading, setGitRecencyLoading] = React.useState<boolean>(false);
+  const [gitRecencyError, setGitRecencyError] = React.useState<string | null>(null);
+  const [gitRecencyNonce, setGitRecencyNonce] = React.useState<number>(0);
   const [searchOpen, setSearchOpen] = React.useState<boolean>(false);
   const [searchDropdownOpen, setSearchDropdownOpen] = React.useState<boolean>(false);
   const [searchQuery, setSearchQuery] = React.useState<string>('');
@@ -209,8 +230,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   // chrome so the Map/Diff switch does not flicker.
   const viewState = state && state.graphKind === view ? state : null;
   const diffInfo = viewState?.diff ?? null;
-  const graph = viewState?.graph ?? null;
-  const viewport = useCanvasViewport(Boolean(graph));
+  const rawGraph = viewState?.graph ?? null;
+  const viewport = useCanvasViewport(Boolean(rawGraph));
   const resetViewport = viewport.reset;
   const cwdRef = React.useRef<string | undefined>(cwd);
   cwdRef.current = cwd;
@@ -241,6 +262,33 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     onError: (message) => showNotice(message, 'error'),
   });
 
+  const headCommit = state?.headCommit ?? null;
+  const isNonGitRepo = state?.isGitRepo === false;
+  const lensPreference = React.useMemo(() => normalizeLensPreference(uiState.lens), [uiState.lens]);
+  const effectiveLensPreference = React.useMemo(
+    () =>
+      isNonGitRepo && lensPreference.lensId === 'recency'
+        ? { ...lensPreference, lensId: 'coupling' as const }
+        : lensPreference,
+    [isNonGitRepo, lensPreference],
+  );
+  const availableLenses = React.useMemo(
+    () => listCommunityLenses({ isGitRepo: !isNonGitRepo }),
+    [isNonGitRepo],
+  );
+  const evaluatedLens = React.useMemo(
+    () =>
+      rawGraph && view === 'map'
+        ? evaluateCommunityLens(rawGraph, effectiveLensPreference, gitRecency)
+        : null,
+    [rawGraph, view, effectiveLensPreference, gitRecency],
+  );
+  const graph = React.useMemo(
+    () =>
+      rawGraph && evaluatedLens ? applyCommunityLensToGraph(rawGraph, evaluatedLens) : rawGraph,
+    [rawGraph, evaluatedLens],
+  );
+
   React.useEffect(() => {
     if (!notice || notice.tone !== 'info') return;
     const timer = window.setTimeout(() => setNotice(null), 1800);
@@ -254,7 +302,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }, [centerPulse]);
 
   React.useEffect(() => {
-    if (!tab.visible) setMenu(null);
+    if (!tab.visible) {
+      setMenu(null);
+      setLegendOpen(false);
+    }
   }, [tab.visible]);
 
   const fetchState = React.useCallback(
@@ -282,6 +333,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setLoading(true);
     setRpcError(null);
     if (view === 'diff') setGitLogNonce((value) => value + 1);
+    if (view === 'map' && effectiveLensPreference.lensId === 'recency') {
+      setGitRecencyNonce((value) => value + 1);
+    }
     try {
       const next = await rpc.refreshWorkspace(cwd, {
         wait: false,
@@ -295,7 +349,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     } finally {
       setLoading(false);
     }
-  }, [cwd, rpc, view, diffBase, diffTarget]);
+  }, [cwd, rpc, view, diffBase, diffTarget, effectiveLensPreference.lensId]);
 
   // DSH right-sidebar refresh shortcut
   React.useEffect(() => {
@@ -324,6 +378,12 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setGitLogLoading(false);
     setGitLogError(null);
     setGitLogNonce(0);
+    setLegendOpen(false);
+    setIsolatedCommunities(new Set());
+    setGitRecency(null);
+    setGitRecencyLoading(false);
+    setGitRecencyError(null);
+    setGitRecencyNonce(0);
     setSearchOpen(false);
     setSearchDropdownOpen(false);
     setSearchQuery('');
@@ -347,8 +407,6 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
   // Load first-parent commit history whenever Diff view is active, refreshing
   // automatically if HEAD advances or the user triggers a manual refresh.
-  const headCommit = state?.headCommit ?? null;
-  const isNonGitRepo = state?.isGitRepo === false;
   React.useEffect(() => {
     if (!cwd || !tab.visible || view !== 'diff' || isNonGitRepo) return;
     const controller = new AbortController();
@@ -372,6 +430,69 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       });
     return () => controller.abort();
   }, [cwd, tab.visible, view, isNonGitRepo, headCommit, gitLogNonce, rpc]);
+
+  // Sample per-file Git modification timestamps on demand only when the
+  // Recency lens is active in Map mode.
+  React.useEffect(() => {
+    if (
+      !cwd ||
+      !tab.visible ||
+      view !== 'map' ||
+      effectiveLensPreference.lensId !== 'recency' ||
+      isNonGitRepo
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    setGitRecencyLoading(true);
+    setGitRecencyError(null);
+    void rpc
+      .getGitRecency(cwd, {}, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted || cwdRef.current !== cwd) return;
+        setGitRecency(response);
+        setGitRecencyError(response.error);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || cwdRef.current !== cwd) return;
+        setGitRecencyError(errorMessage(err));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && cwdRef.current === cwd) {
+          setGitRecencyLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [
+    cwd,
+    tab.visible,
+    view,
+    effectiveLensPreference.lensId,
+    isNonGitRepo,
+    headCommit,
+    gitRecencyNonce,
+    rpc,
+  ]);
+
+  // Drop vanished community ids from ephemeral isolation after a refresh or
+  // lens update so stale filters never leave the canvas unexpectedly grey.
+  React.useEffect(() => {
+    setIsolatedCommunities((previous) => {
+      if (previous.size === 0) return previous;
+      if (!evaluatedLens || evaluatedLens.lensId === 'off') return new Set();
+      const valid = new Set<CommunityFilterKey>(
+        evaluatedLens.communities.map((community) => community.id),
+      );
+      if (evaluatedLens.showUnclusteredInLegend) valid.add(null);
+      let changed = false;
+      const next = new Set<CommunityFilterKey>();
+      for (const key of previous) {
+        if (valid.has(key)) next.add(key);
+        else changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, [evaluatedLens]);
 
   const commits = gitLog?.commits ?? EMPTY_COMMITS;
   const matchingBaseCommit = diffInfo?.base === diffBase ? diffInfo.baseCommit : null;
@@ -645,7 +766,19 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }, []);
 
   React.useEffect(() => {
-    if (!focusSession || searchOpen) return;
+    if (!legendOpen || searchOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || menu || symbolMenu) return;
+      event.preventDefault();
+      setLegendOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [legendOpen, searchOpen, menu, symbolMenu]);
+
+  React.useEffect(() => {
+    if (!focusSession || searchOpen || legendOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (event.defaultPrevented || menu || symbolMenu) return;
@@ -654,7 +787,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [focusSession, searchOpen, menu, symbolMenu, exitFocus]);
+  }, [focusSession, searchOpen, legendOpen, menu, symbolMenu, exitFocus]);
 
   const handleSelectView = React.useCallback((nextView: GraphKind) => {
     setFocusSession(null);
@@ -662,9 +795,69 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setFocusInspect(null);
     setMenu(null);
     setSymbolMenu(null);
+    setLegendOpen(false);
     setCenterScrollRequest(null);
     setCenterPulse(null);
     setView(nextView);
+  }, []);
+
+  const handleSelectLens = React.useCallback(
+    (lensId: CommunityLensId) => {
+      setIsolatedCommunities(new Set());
+      updateUiState((previous) =>
+        withLensPreference(previous, { ...normalizeLensPreference(previous.lens), lensId }),
+      );
+    },
+    [updateUiState],
+  );
+
+  const handleResolutionChange = React.useCallback(
+    (couplingResolution: number) => {
+      setIsolatedCommunities(new Set());
+      updateUiState((previous) =>
+        withLensPreference(previous, {
+          ...normalizeLensPreference(previous.lens),
+          lensId: 'coupling',
+          couplingResolution,
+        }),
+      );
+    },
+    [updateUiState],
+  );
+
+  const handleRecencyBandsChange = React.useCallback(
+    (recencyBands: number) => {
+      setIsolatedCommunities(new Set());
+      updateUiState((previous) =>
+        withLensPreference(previous, {
+          ...normalizeLensPreference(previous.lens),
+          lensId: 'recency',
+          recencyBands,
+        }),
+      );
+    },
+    [updateUiState],
+  );
+
+  const handleRetryRecency = React.useCallback(() => {
+    setGitRecencyNonce((value) => value + 1);
+  }, []);
+
+  const handleToggleIsolateCommunity = React.useCallback((key: CommunityFilterKey) => {
+    setIsolatedCommunities((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const handleIsolateSingleCommunity = React.useCallback((key: CommunityFilterKey) => {
+    setIsolatedCommunities(new Set([key]));
+  }, []);
+
+  const handleClearIsolation = React.useCallback(() => {
+    setIsolatedCommunities(new Set());
   }, []);
 
   const focusMode = focusSession !== null;
@@ -838,12 +1031,38 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const barConnectedDisabledReason =
     focusMode && !isBarFocusSeed ? 'Refocus on this node to expand its connections' : null;
 
+  const focusedLegendPinIds = React.useMemo<ReadonlySet<string> | null>(() => {
+    if (!focusedResult) return null;
+    const ids = new Set<string>();
+    for (const rail of focusedResult.rails) {
+      if (rail.hidden) continue;
+      for (const section of rail.sections) {
+        if (section.folded) continue;
+        for (const pinView of section.pins) ids.add(pinView.pin.id);
+      }
+    }
+    return ids;
+  }, [focusedResult]);
+
+  const legendItems = React.useMemo(
+    () =>
+      evaluatedLens
+        ? buildLegendItems(evaluatedLens, {
+            visiblePinIds: focusedLegendPinIds,
+            isolatedKeys: isolatedCommunities,
+          })
+        : [],
+    [evaluatedLens, focusedLegendPinIds, isolatedCommunities],
+  );
+
   const communityLabel = React.useMemo(() => {
     if (!barPin) return 'Unclustered';
-    if (barPin.community === null) return 'Unclustered';
-    const community = graph?.communities.find((entry) => entry.id === barPin.community);
-    return community?.label ?? `Community ${barPin.community}`;
-  }, [barPin, graph]);
+    return resolvePinCommunityLabel(
+      barPin,
+      graph?.communities ?? [],
+      evaluatedLens?.unclusteredLabel ?? 'Unclustered',
+    );
+  }, [barPin, graph, evaluatedLens]);
 
   const focusPinSeedIds = React.useMemo(
     () => new Set(focusSession?.mode === 'files' ? focusSession.seedIds : []),
@@ -2103,6 +2322,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       connectedSymbolIds={symbolWireSelection.connectedSymbolIds}
                       muteInactiveSymbols={muteInactiveSymbols}
                       activeId={selectionMode === 'files' ? activeFileId : null}
+                      isolatedCommunities={view === 'map' ? isolatedCommunities : undefined}
                       focusMode={focusMode}
                       focusPinSeedIds={focusPinSeedIds}
                       focusSymbolSeedIds={focusSymbolSeedIds}
@@ -2137,6 +2357,29 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                   </div>
                 </div>
               </div>
+              {view === 'map' && evaluatedLens ? (
+                <CommunityLegend
+                  open={legendOpen}
+                  lenses={availableLenses}
+                  preference={effectiveLensPreference}
+                  evaluated={evaluatedLens}
+                  items={legendItems}
+                  isolatedKeys={isolatedCommunities}
+                  focusMode={focusMode}
+                  totalFileCount={graph.stats.fileCount}
+                  visibleFileCount={focusedResult?.visibleFileCount ?? graph.stats.fileCount}
+                  recencyLoading={gitRecencyLoading}
+                  recencyError={gitRecencyError}
+                  onToggleOpen={() => setLegendOpen((previous) => !previous)}
+                  onClose={() => setLegendOpen(false)}
+                  onSelectLens={handleSelectLens}
+                  onResolutionChange={handleResolutionChange}
+                  onRecencyBandsChange={handleRecencyBandsChange}
+                  onRetryRecency={handleRetryRecency}
+                  onToggleIsolate={handleToggleIsolateCommunity}
+                  onClearIsolation={handleClearIsolation}
+                />
+              ) : null}
             </div>
           </>
         )}
@@ -2147,6 +2390,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           pin={barPin}
           symbol={barSymbol}
           communityLabel={communityLabel}
+          showCommunity={view === 'map' && effectiveLensPreference.lensId !== 'off'}
+          communityIsolated={view === 'map' && isolatedCommunities.has(barPin.community)}
+          onToggleCommunityIsolate={
+            view === 'map' &&
+            evaluatedLens !== null &&
+            evaluatedLens.lensId !== 'off' &&
+            (barPin.community !== null || evaluatedLens.showUnclusteredInLegend)
+              ? () => handleToggleIsolateCommunity(barPin.community)
+              : undefined
+          }
           nodeState={barNodeState}
           symbolState={barSymbolState}
           selectionCount={selectionCount}
@@ -2198,6 +2451,25 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           connectedDisabledReason={
             focusMode && !isFocusSeed(focusSession, 'file', menuPin.id)
               ? 'Refocus on this file to expand its connections'
+              : null
+          }
+          communityAction={
+            view === 'map' &&
+            evaluatedLens !== null &&
+            evaluatedLens.lensId !== 'off' &&
+            (menuPin.community !== null || evaluatedLens.showUnclusteredInLegend)
+              ? {
+                  label: resolvePinCommunityLabel(
+                    menuPin,
+                    graph?.communities ?? [],
+                    evaluatedLens.unclusteredLabel,
+                  ),
+                  isSoleIsolated:
+                    isolatedCommunities.size === 1 && isolatedCommunities.has(menuPin.community),
+                  hasAnyIsolation: isolatedCommunities.size > 0,
+                  onIsolate: () => handleIsolateSingleCommunity(menuPin.community),
+                  onClearIsolation: handleClearIsolation,
+                }
               : null
           }
           point={{ x: menu.x, y: menu.y }}

@@ -222,6 +222,9 @@ export interface ActiveNodeBarProps {
   readonly pin: BreadboardPin;
   readonly symbol: BreadboardSymbol | null;
   readonly communityLabel: string;
+  readonly showCommunity?: boolean;
+  readonly communityIsolated?: boolean;
+  readonly onToggleCommunityIsolate?: () => void;
   readonly nodeState: BreadboardNodeState;
   readonly symbolState: BreadboardNodeState;
   readonly selectionCount: number;
@@ -298,6 +301,9 @@ export function ActiveNodeBar({
   pin,
   symbol,
   communityLabel,
+  showCommunity = true,
+  communityIsolated = false,
+  onToggleCommunityIsolate,
   nodeState,
   symbolState,
   selectionCount,
@@ -448,11 +454,30 @@ export function ActiveNodeBar({
             {pin.fileName}
           </span>
         ) : null}
-        {pin.diffStatus === undefined ? (
-          <span className="bb-community">
-            <span className="bb-dot" style={{ background: pin.communityColor }} />
-            {communityLabel}
-          </span>
+        {pin.diffStatus === undefined && showCommunity ? (
+          onToggleCommunityIsolate ? (
+            <button
+              type="button"
+              className={`bb-community bb-community-btn${
+                communityIsolated ? ' bb-community-isolated' : ''
+              }`}
+              aria-pressed={communityIsolated}
+              onClick={onToggleCommunityIsolate}
+              title={
+                communityIsolated
+                  ? `Isolating "${communityLabel}" — click to stop isolating`
+                  : `Click to isolate "${communityLabel}" (others turn grey)`
+              }
+            >
+              <span className="bb-dot" style={{ background: pin.communityColor }} />
+              {communityLabel}
+            </button>
+          ) : (
+            <span className="bb-community">
+              <span className="bb-dot" style={{ background: pin.communityColor }} />
+              {communityLabel}
+            </span>
+          )
         ) : null}
         {isOwnerSymbol ? (
           <span>

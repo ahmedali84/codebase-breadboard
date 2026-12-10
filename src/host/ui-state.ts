@@ -11,7 +11,10 @@ import { dirname } from 'node:path';
 import {
   BREADBOARD_UI_STATE_VERSION,
   emptyGraphUiState,
+  isDefaultLensPreference,
+  normalizeLensPreference,
   type BreadboardGraphUiState,
+  type BreadboardLensPreference,
 } from '../shared/types.js';
 
 /**
@@ -124,10 +127,16 @@ function sanitizeFoldedSections(value: unknown): Record<string, readonly string[
   return folded;
 }
 
+function sanitizeLensPreference(value: unknown): BreadboardLensPreference | undefined {
+  if (!isRecord(value)) return undefined;
+  const normalized = normalizeLensPreference(value as Partial<BreadboardLensPreference>);
+  return isDefaultLensPreference(normalized) ? undefined : normalized;
+}
+
 /** Normalize arbitrary JSON into the exact on-disk graph state shape. */
 export function sanitizeGraphUiState(value: unknown): BreadboardGraphUiState {
   if (!isRecord(value)) return emptyGraphUiState();
-  return {
+  const base: BreadboardGraphUiState = {
     railOrder: sanitizeIdList(value.railOrder, MAX_RAILS),
     pinOrder: sanitizePinOrder(value.pinOrder),
     nodeStates: sanitizeNodeStates(value.nodeStates),
@@ -136,6 +145,8 @@ export function sanitizeGraphUiState(value: unknown): BreadboardGraphUiState {
     hiddenRails: sanitizeIdList(value.hiddenRails, MAX_RAILS),
     foldedSections: sanitizeFoldedSections(value.foldedSections),
   };
+  const lens = sanitizeLensPreference(value.lens);
+  return lens ? { ...base, lens } : base;
 }
 
 function readEnvelope(uiStatePath: string): UiStateEnvelope {

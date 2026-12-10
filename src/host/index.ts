@@ -6,7 +6,12 @@ import {
   type WorkspaceGraphResponse,
 } from '../shared/types.js';
 import { BreadboardEngine } from './cbm-runner.js';
-import { DEFAULT_GIT_LOG_LIMIT, listGitCommits } from './git-diff.js';
+import {
+  computeGitRecency,
+  DEFAULT_GIT_LOG_LIMIT,
+  DEFAULT_GIT_RECENCY_LIMIT,
+  listGitCommits,
+} from './git-diff.js';
 import { canonicalWorkspacePath, resolveWorkspaceStorage } from './storage.js';
 import { readGraphUiState, writeGraphUiState } from './ui-state.js';
 
@@ -219,6 +224,36 @@ export function apply(ctx: any): void {
           }
 
           const value = await listGitCommits(canonicalWorkspacePath(workspacePath), { limit });
+          return Response.json({ ok: true, value });
+        }
+
+        if (endpoint === 'getGitRecency') {
+          const workspacePath = workspacePathOf(payload);
+          if (!workspacePath || !existsSync(workspacePath)) {
+            return invalidWorkspaceResponse(workspacePath);
+          }
+
+          let maxCommits = DEFAULT_GIT_RECENCY_LIMIT;
+          if (payload.limit !== undefined && payload.limit !== null) {
+            if (
+              typeof payload.limit !== 'number' ||
+              !Number.isInteger(payload.limit) ||
+              payload.limit < 1
+            ) {
+              return Response.json(
+                {
+                  ok: false,
+                  error: { code: 'invalid_limit', message: 'limit must be a positive integer' },
+                },
+                { status: 400 },
+              );
+            }
+            maxCommits = payload.limit;
+          }
+
+          const value = await computeGitRecency(canonicalWorkspacePath(workspacePath), {
+            maxCommits,
+          });
           return Response.json({ ok: true, value });
         }
 

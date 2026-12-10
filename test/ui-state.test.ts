@@ -199,6 +199,43 @@ describe('graph UI state persistence', () => {
     expect(readGraphUiState(path, 'standard')).toEqual(emptyGraphUiState());
   });
 
+  test('sanitizes and persists sparse community lens preferences', () => {
+    const path = tempFile();
+
+    // Default lens preference is omitted sparsely.
+    const defaultLens = sanitizeGraphUiState({
+      lens: { lensId: 'coupling', couplingResolution: 1.0, recencyBands: 4 },
+    });
+    expect(defaultLens.lens).toBeUndefined();
+
+    // Out-of-range and invalid lens values are clamped/fallback cleanly.
+    const clamped = sanitizeGraphUiState({
+      lens: { lensId: 'not-a-valid-lens', couplingResolution: 9.9, recencyBands: 1 },
+    });
+    expect(clamped.lens).toEqual({
+      lensId: 'coupling',
+      couplingResolution: 2.5,
+      recencyBands: 2,
+    });
+
+    // Non-default built-in and custom lens ids round-trip cleanly.
+    const saved = writeGraphUiState(path, 'standard', {
+      ...emptyGraphUiState(),
+      lens: { lensId: 'recency', couplingResolution: 1.6, recencyBands: 5 },
+    });
+    expect(saved.lens).toEqual({
+      lensId: 'recency',
+      couplingResolution: 1.6,
+      recencyBands: 5,
+    });
+    expect(readGraphUiState(path, 'standard').lens).toEqual(saved.lens);
+
+    const customLens = sanitizeGraphUiState({
+      lens: { lensId: 'custom:mvc', couplingResolution: 1.0, recencyBands: 4 },
+    });
+    expect(customLens.lens?.lensId).toBe('custom:mvc');
+  });
+
   test('leaves no temporary files behind', () => {
     const path = tempFile();
     writeGraphUiState(path, 'standard', emptyGraphUiState());

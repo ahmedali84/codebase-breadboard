@@ -9,6 +9,14 @@ import { nodeActionAvailability } from './canvas/node-actions.js';
 import type { ConnectedToggleAction } from './canvas/symbol-wires.js';
 import { clampMenuPosition } from './menu.js';
 
+export interface PinCommunityMenuAction {
+  readonly label: string;
+  readonly isSoleIsolated: boolean;
+  readonly hasAnyIsolation: boolean;
+  readonly onIsolate: () => void;
+  readonly onClearIsolation: () => void;
+}
+
 export interface PinContextMenuProps {
   readonly pin: BreadboardPin;
   readonly nodeState: BreadboardNodeState;
@@ -17,6 +25,7 @@ export interface PinContextMenuProps {
   readonly canRefocus: boolean;
   readonly collapseProtectedReason: string | null;
   readonly connectedDisabledReason: string | null;
+  readonly communityAction?: PinCommunityMenuAction | null;
   /** Pointer position relative to the Breadboard root. */
   readonly point: { readonly x: number; readonly y: number };
   readonly containerSize: { readonly width: number; readonly height: number };
@@ -51,6 +60,7 @@ export function PinContextMenu({
   canRefocus,
   collapseProtectedReason,
   connectedDisabledReason,
+  communityAction = null,
   point,
   containerSize,
   canPreview,
@@ -197,6 +207,43 @@ export function PinContextMenu({
           Focus
         </button>
       )}
+      {communityAction ? (
+        <>
+          <div className="bb-menu-sep" role="separator" />
+          {communityAction.isSoleIsolated ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="bb-menu-item"
+              onClick={run(communityAction.onClearIsolation)}
+            >
+              Show all communities
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="bb-menu-item bb-menu-item-truncate"
+                title={`Keep "${communityAction.label}" in color and turn other communities grey`}
+                onClick={run(communityAction.onIsolate)}
+              >
+                Isolate &ldquo;{communityAction.label}&rdquo;
+              </button>
+              {communityAction.hasAnyIsolation ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="bb-menu-item"
+                  onClick={run(communityAction.onClearIsolation)}
+                >
+                  Show all communities
+                </button>
+              ) : null}
+            </>
+          )}
+        </>
+      ) : null}
       <div className="bb-menu-sep" role="separator" />
       <button
         type="button"
@@ -251,6 +298,7 @@ export function SymbolContextMenu({
   canRefocus,
   collapseProtectedReason,
   connectedDisabledReason,
+  communityAction = null,
   point,
   containerSize,
   onExpand,

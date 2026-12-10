@@ -145,15 +145,26 @@ export function diffSummarySegments(summary: DiffSummary): readonly DiffSummaryS
 /**
  * Marker styling for a symbol row.
  *
- * Map symbols keep their parent file's community color. Diff symbols use their
- * hunk-attributed Git status (`added` green, `modified` red, `unchanged` muted
- * grey), matching file pins.
+ * Map symbols keep their parent file's community color (or turn quiet hollow
+ * grey when another community is isolated in the Legend). Diff symbols use
+ * their hunk-attributed Git status (`added` green, `modified` red, `unchanged`
+ * muted grey), matching file pins.
  */
 export function symbolTone(
   pin: Pick<BreadboardPin, 'communityColor' | 'diffStatus'>,
   symbol: Pick<BreadboardSymbol, 'diffStatus'>,
+  communityDimmed = false,
 ): PinTone {
   if (pin.diffStatus === undefined && symbol.diffStatus === undefined) {
+    if (communityDimmed) {
+      return {
+        color: DIFF_UNCHANGED_COLOR,
+        dashed: false,
+        filled: false,
+        dimmed: true,
+        statusLabel: null,
+      };
+    }
     return {
       color: pin.communityColor,
       dashed: false,
@@ -167,10 +178,21 @@ export function symbolTone(
 
 /**
  * Marker styling for a pin. A pin without `diffStatus` is a Map pin and keeps
- * its community color; every pin in a Diff graph is tagged by the host overlay.
+ * its community color (or turns quiet hollow grey when another community is
+ * isolated in the Legend, while preserving orphan dashed outlines); every pin
+ * in a Diff graph is tagged by the host overlay.
  */
-export function pinTone(pin: BreadboardPin): PinTone {
+export function pinTone(pin: BreadboardPin, communityDimmed = false): PinTone {
   if (pin.diffStatus === undefined) {
+    if (communityDimmed) {
+      return {
+        color: DIFF_UNCHANGED_COLOR,
+        dashed: pin.isOrphan,
+        filled: false,
+        dimmed: true,
+        statusLabel: null,
+      };
+    }
     return {
       color: pin.communityColor,
       dashed: pin.isOrphan,

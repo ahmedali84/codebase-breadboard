@@ -56,6 +56,103 @@ export interface WorkspaceGitLogResponse {
   readonly error: string | null;
 }
 
+/** RPC payload for per-file Git modification timestamps and dirty worktree paths. */
+export interface WorkspaceGitRecencyResponse {
+  readonly workspacePath: string;
+  readonly isGitRepo: boolean;
+  readonly headCommit: string | null;
+  /** Unix epoch seconds at which Git recency was sampled. */
+  readonly fetchedAt: number;
+  /** Workspace-relative POSIX path -> latest commit timestamp (Unix seconds). */
+  readonly lastModifiedByPath: Readonly<Record<string, number>>;
+  /** Workspace-relative POSIX paths modified, staged, or untracked in the working tree. */
+  readonly dirtyPaths: readonly string[];
+  readonly truncated: boolean;
+  readonly error: string | null;
+}
+
+/** Built-in community lens ids (custom AI schemes extend this union with `custom:<id>`). */
+export type BuiltinCommunityLensId = 'coupling' | 'role' | 'recency' | 'off';
+
+/** Active community lens id (built-in or saved custom scheme). */
+export type CommunityLensId = BuiltinCommunityLensId | (string & {});
+
+/** Palette semantics for a community lens. */
+export type CommunityLensScale = 'categorical' | 'heatmap' | 'monochrome';
+
+/** Summary entry describing one selectable community lens. */
+export interface CommunityLensDescriptor {
+  readonly id: CommunityLensId;
+  readonly label: string;
+  readonly kind: 'builtin' | 'custom';
+  readonly scale: CommunityLensScale;
+  readonly description: string;
+  readonly available: boolean;
+  readonly unavailableReason?: string;
+}
+
+/** Persisted per-graph community lens configuration (sparse in `ui-state.json`). */
+export interface BreadboardLensPreference {
+  readonly lensId: CommunityLensId;
+  /** Leiden modularity resolution for `coupling` (0.4–2.5, default 1.0). */
+  readonly couplingResolution: number;
+  /** Adaptive timeframe band count for `recency` (2–6, default 4). */
+  readonly recencyBands: number;
+}
+
+export const DEFAULT_COUPLING_RESOLUTION = 1.0;
+export const MIN_COUPLING_RESOLUTION = 0.4;
+export const MAX_COUPLING_RESOLUTION = 2.5;
+export const DEFAULT_RECENCY_BANDS = 4;
+export const MIN_RECENCY_BANDS = 2;
+export const MAX_RECENCY_BANDS = 6;
+
+const BUILTIN_LENS_IDS: ReadonlySet<string> = new Set(['coupling', 'role', 'recency', 'off']);
+const CUSTOM_LENS_ID_RE = /^custom:[A-Za-z0-9._-]{1,64}$/;
+
+export function isValidCommunityLensId(value: unknown): value is CommunityLensId {
+  if (typeof value !== 'string') return false;
+  return BUILTIN_LENS_IDS.has(value) || CUSTOM_LENS_ID_RE.test(value);
+}
+
+export function clampCouplingResolution(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_COUPLING_RESOLUTION;
+  const clamped = Math.min(MAX_COUPLING_RESOLUTION, Math.max(MIN_COUPLING_RESOLUTION, value));
+  return Math.round(clamped * 10) / 10;
+}
+
+export function clampRecencyBands(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_RECENCY_BANDS;
+  return Math.min(MAX_RECENCY_BANDS, Math.max(MIN_RECENCY_BANDS, Math.round(value)));
+}
+
+export function defaultLensPreference(): BreadboardLensPreference {
+  return {
+    lensId: 'coupling',
+    couplingResolution: DEFAULT_COUPLING_RESOLUTION,
+    recencyBands: DEFAULT_RECENCY_BANDS,
+  };
+}
+
+export function normalizeLensPreference(
+  value: Partial<BreadboardLensPreference> | null | undefined,
+): BreadboardLensPreference {
+  const lensId = isValidCommunityLensId(value?.lensId) ? value.lensId : 'coupling';
+  return {
+    lensId,
+    couplingResolution: clampCouplingResolution(value?.couplingResolution),
+    recencyBands: clampRecencyBands(value?.recencyBands),
+  };
+}
+
+export function isDefaultLensPreference(pref: BreadboardLensPreference): boolean {
+  return (
+    pref.lensId === 'coupling' &&
+    pref.couplingResolution === DEFAULT_COUPLING_RESOLUTION &&
+    pref.recencyBands === DEFAULT_RECENCY_BANDS
+  );
+}
+
 export function emptyDiffCounts(): BreadboardDiffCounts {
   return { added: 0, modified: 0, deleted: 0, unchanged: 0 };
 }
@@ -93,6 +190,8 @@ export interface BreadboardGraphUiState {
   readonly hiddenRails: readonly string[];
   /** Rail id -> folded section ids (subfolders collapsed to their header). */
   readonly foldedSections: Readonly<Record<string, readonly string[]>>;
+  /** Optional persisted community lens preference; omitted when default (`coupling`, 1.0, 4). */
+  readonly lens?: BreadboardLensPreference;
 }
 
 /** Current on-disk schema version for `ui-state.json`. */
@@ -125,7 +224,7 @@ export function emptyGraphUiState(): BreadboardGraphUiState {
 export function normalizeGraphUiState(
   value: Partial<BreadboardGraphUiState> | null | undefined,
 ): BreadboardGraphUiState {
-  return {
+  const base: BreadboardGraphUiState = {
     railOrder: value?.railOrder ?? [],
     pinOrder: value?.pinOrder ?? {},
     nodeStates: value?.nodeStates ?? {},
@@ -134,6 +233,13 @@ export function normalizeGraphUiState(
     hiddenRails: value?.hiddenRails ?? [],
     foldedSections: value?.foldedSections ?? {},
   };
+  if (value?.lens) {
+    const normalizedLens = normalizeLensPreference(value.lens);
+    if (!isDefaultLensPreference(normalizedLens)) {
+      return { ...base, lens: normalizedLens };
+    }
+  }
+  return base;
 }
 
 export interface BreadboardSymbol {
@@ -225,6 +331,8 @@ export interface BreadboardCommunity {
   readonly color: string;
   readonly fileCount: number;
   readonly symbolCount: number;
+  /** Optional short explanation shown on hover in the Legend. */
+  readonly description?: string;
 }
 
 export interface BreadboardStats {
