@@ -440,13 +440,26 @@ export function orderedRails(
   return [...graph.rails].sort((a, b) => compareRank(a.id, b.id, ranks));
 }
 
-function capSymbols(symbols: readonly BreadboardSymbol[]): {
+function capSymbols(
+  symbols: readonly BreadboardSymbol[],
+  ensureSymbolId?: string | null,
+): {
   readonly symbols: readonly BreadboardSymbol[];
   readonly hidden: number;
 } {
   if (symbols.length <= MAX_VISIBLE_SYMBOLS) return { symbols, hidden: 0 };
+  const slice = symbols.slice(0, MAX_VISIBLE_SYMBOLS);
+  if (ensureSymbolId && !slice.some((symbol) => symbol.id === ensureSymbolId)) {
+    const target = symbols.find((symbol) => symbol.id === ensureSymbolId);
+    if (target) {
+      return {
+        symbols: [...slice, target],
+        hidden: symbols.length - (slice.length + 1),
+      };
+    }
+  }
   return {
-    symbols: symbols.slice(0, MAX_VISIBLE_SYMBOLS),
+    symbols: slice,
     hidden: symbols.length - MAX_VISIBLE_SYMBOLS,
   };
 }
@@ -482,6 +495,11 @@ function expandedOwnersIn(
   return expanded ?? EMPTY_EXPANDED_SYMBOLS;
 }
 
+export interface BuildRailViewsOptions {
+  /** Keep this symbol visible even if its file exceeds `MAX_VISIBLE_SYMBOLS`. */
+  readonly ensureSymbolId?: string | null;
+}
+
 /**
  * Flatten the canonical graph into the rails the canvas paints.
  *
@@ -493,7 +511,9 @@ function expandedOwnersIn(
 export function buildRailViews(
   graph: ProjectedGraph,
   state: BreadboardGraphUiState,
+  options?: BuildRailViewsOptions,
 ): readonly RailView[] {
+  const ensureSymbolId = options?.ensureSymbolId ?? null;
   return orderedRails(graph, state).map((rail) => {
     const savedPinOrder = state.pinOrder[rail.id];
     const columns = railColumnsFor(state, rail.id);
@@ -510,7 +530,7 @@ export function buildRailViews(
             const nodeState = pin.symbols.length > 0 ? nodeStateOf(state, pin.id) : 'collapsed';
 
             if (nodeState === 'expanded') {
-              const visible = capSymbols(visiblePinSymbols(pin.symbols, state));
+              const visible = capSymbols(visiblePinSymbols(pin.symbols, state), ensureSymbolId);
               return {
                 pin,
                 nodeState,

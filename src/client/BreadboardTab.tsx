@@ -12,13 +12,14 @@ import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, FocusBar, StatusBar, TopBar } from './BreadboardChrome.js';
 import { PinContextMenu, SymbolContextMenu } from './BreadboardMenu.js';
 import { DiffBar, type DiffPreset } from './DiffBar.js';
+import { SearchBar } from './SearchBar.js';
 import {
   reconcileCustomRange,
   resolveCommitSha,
   selectCustomBase,
   selectCustomTarget,
 } from './diff-range.js';
-import { RailCanvas } from './canvas/RailCanvas.js';
+import { RailCanvas, type CanvasScrollTarget } from './canvas/RailCanvas.js';
 import {
   buildRailViews,
   collapseAllNodes,
@@ -60,6 +61,21 @@ import {
   type FocusSession,
 } from './canvas/focus.js';
 import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
+import {
+  applySearchPeek,
+  buildCanvasSearchHighlights,
+  EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  focusedSliceSymbolIds,
+  promotePinReveal,
+  promoteSearchReveal,
+  promoteSymbolReveal,
+  searchGraph,
+  searchSectionKey,
+  stepSearchIndex,
+  type SearchFocusScope,
+  type SearchMatch,
+  type SearchScopeFilter,
+} from './canvas/search.js';
 import {
   applyConnectedSymbolsAction,
   buildSymbolWireSelection,
@@ -117,6 +133,24 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  const role = target.getAttribute('role');
+  return role === 'textbox' || role === 'combobox' || role === 'searchbox';
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(
+      'input, textarea, select, button, a, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"]',
+    ) !== null
+  );
+}
+
 export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: BreadboardTabProps) {
   const { tab } = useTabInfo();
   const cwd = useSessions((sessions: any) => sessions?.byId?.[sessionId]?.cwd as string | undefined);
@@ -141,6 +175,14 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [gitLogLoading, setGitLogLoading] = React.useState<boolean>(false);
   const [gitLogError, setGitLogError] = React.useState<string | null>(null);
   const [gitLogNonce, setGitLogNonce] = React.useState<number>(0);
+  const [searchOpen, setSearchOpen] = React.useState<boolean>(false);
+  const [searchDropdownOpen, setSearchDropdownOpen] = React.useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = React.useState<string>('');
+  const [searchFilter, setSearchFilter] = React.useState<SearchScopeFilter>('all');
+  const [searchActiveIndex, setSearchActiveIndex] = React.useState<number>(0);
+  const [searchPeekArmed, setSearchPeekArmed] = React.useState<boolean>(false);
+  const [searchScrollNonce, setSearchScrollNonce] = React.useState<number>(0);
+  const [searchOverlayHeight, setSearchOverlayHeight] = React.useState<number>(48);
 
   // A response that belongs to the previous view stays out of the canvas while
   // the new request is in flight; it still supplies workspace/Git facts for the
@@ -153,6 +195,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const cwdRef = React.useRef<string | undefined>(cwd);
   cwdRef.current = cwd;
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const openResource = tab.actions.openResource;
 
   React.useLayoutEffect(() => {
@@ -255,6 +298,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setGitLogLoading(false);
     setGitLogError(null);
     setGitLogNonce(0);
+    setSearchOpen(false);
+    setSearchDropdownOpen(false);
+    setSearchQuery('');
+    setSearchFilter('all');
+    setSearchActiveIndex(0);
+    setSearchPeekArmed(false);
+    setSearchScrollNonce(0);
     resetViewport();
   }, [cwd, resetViewport]);
 
@@ -359,24 +409,100 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     return symbols;
   }, [graph]);
 
-  const railViews = React.useMemo(
+  const searchFocusScope = React.useMemo<SearchFocusScope | null>(() => {
+    if (!focusSession || !graph) return null;
+    if (focusSession.mode === 'symbols') {
+      const allowedSymbolIds = focusedSliceSymbolIds(graph, focusSession, symbolsById);
+      const allowedPinIds = new Set<string>();
+      if (allowedSymbolIds) {
+        for (const id of allowedSymbolIds) {
+          const entry = symbolsById.get(id);
+          if (entry) allowedPinIds.add(entry.pin.id);
+        }
+      }
+      return { allowedPinIds, allowedSymbolIds };
+    }
+    const connected = connectedPinIds(graph.edges, focusSession.seedIds);
+    return {
+      allowedPinIds: focusedVisiblePinIds('files', focusSession.seedIds, connected),
+      allowedSymbolIds: null,
+    };
+  }, [focusSession, graph, symbolsById]);
+
+  const searchResults = React.useMemo(
+    () =>
+      searchGraph({
+        graph,
+        uiState,
+        query: searchOpen ? searchQuery : '',
+        filter: searchFilter,
+        scope: searchFocusScope,
+      }),
+    [graph, uiState, searchOpen, searchQuery, searchFilter, searchFocusScope],
+  );
+
+  const clampedSearchIndex =
+    searchResults.matches.length === 0
+      ? -1
+      : Math.min(Math.max(0, searchActiveIndex), searchResults.matches.length - 1);
+  const activeSearchMatch =
+    searchOpen && clampedSearchIndex >= 0 ? searchResults.matches[clampedSearchIndex]! : null;
+  const peekedSearchMatch = searchOpen && searchPeekArmed ? activeSearchMatch : null;
+
+  const { state: effectiveUiState, peek: searchPeek } = React.useMemo(
+    () => applySearchPeek(uiState, peekedSearchMatch),
+    [uiState, peekedSearchMatch],
+  );
+
+  const persistedRailViews = React.useMemo(
     () => (graph ? buildRailViews(graph, uiState) : []),
     [graph, uiState],
   );
+  const railViews = React.useMemo(() => {
+    if (!graph) return [];
+    if (effectiveUiState === uiState && !searchPeek.targetSymbolId) return persistedRailViews;
+    return buildRailViews(graph, effectiveUiState, {
+      ensureSymbolId: searchPeek.targetSymbolId,
+    });
+  }, [graph, uiState, effectiveUiState, searchPeek.targetSymbolId, persistedRailViews]);
   const visibleSymbolIds = React.useMemo(() => renderedSymbolIds(railViews), [railViews]);
+
+  const searchHighlights = React.useMemo(
+    () =>
+      searchOpen
+        ? buildCanvasSearchHighlights(
+            searchResults.matches,
+            peekedSearchMatch,
+            searchResults.needle,
+            effectiveUiState,
+            visibleSymbolIds,
+          )
+        : EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+    [searchOpen, searchResults.matches, searchResults.needle, peekedSearchMatch, effectiveUiState, visibleSymbolIds],
+  );
+
+  const searchScrollTarget = React.useMemo<CanvasScrollTarget | null>(
+    () =>
+      peekedSearchMatch && searchScrollNonce > 0
+        ? { key: peekedSearchMatch.id, nonce: searchScrollNonce, topInset: searchOverlayHeight }
+        : null,
+    [peekedSearchMatch, searchScrollNonce, searchOverlayHeight],
+  );
 
   const selection = React.useMemo(
     () =>
       rawSelection.filter((id) => {
         const pin = pinsById.get(id);
-        return pin !== undefined && isPinVisible(uiState, pin);
+        return pin !== undefined && isPinVisible(effectiveUiState, pin);
       }),
-    [rawSelection, pinsById, uiState],
+    [rawSelection, pinsById, effectiveUiState],
   );
   const symbolSelection = React.useMemo(
     () => rawSymbolSelection.filter((id) => symbolsById.has(id) && visibleSymbolIds.has(id)),
     [rawSymbolSelection, symbolsById, visibleSymbolIds],
   );
+  const selectedPinIdSet = React.useMemo(() => new Set(selection), [selection]);
+  const selectedSymbolIdSet = React.useMemo(() => new Set(symbolSelection), [symbolSelection]);
   const selectedParentPinIds = React.useMemo(() => {
     const ids: string[] = [];
     const seen = new Set<string>();
@@ -412,11 +538,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setRawSelection((previous) => {
       const next = previous.filter((id) => {
         const pin = pinsById.get(id);
-        return pin !== undefined && isPinVisible(uiState, pin);
+        return pin !== undefined && isPinVisible(effectiveUiState, pin);
       });
       return next.length === previous.length ? previous : next;
     });
-  }, [graph, pinsById, uiState]);
+  }, [graph, pinsById, effectiveUiState]);
 
   React.useEffect(() => {
     if (!graph) return;
@@ -432,7 +558,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       focusSession,
       (id) => {
         const pin = pinsById.get(id);
-        return pin !== undefined && isPinVisible(uiState, pin);
+        return pin !== undefined && isPinVisible(effectiveUiState, pin);
       },
       (id) => symbolsById.has(id) && visibleSymbolIds.has(id),
     );
@@ -443,15 +569,15 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         setFocusInspect(null);
       }
     }
-  }, [graph, focusSession, pinsById, symbolsById, uiState, visibleSymbolIds]);
+  }, [graph, focusSession, pinsById, symbolsById, effectiveUiState, visibleSymbolIds]);
 
   // A refresh can remove the pin whose menu is open, and hiding its rail or
   // folding its section makes it unreachable.
   React.useEffect(() => {
     if (!menu) return;
     const pin = pinsById.get(menu.pinId);
-    if (!pin || !isPinVisible(uiState, pin)) setMenu(null);
-  }, [menu, pinsById, uiState]);
+    if (!pin || !isPinVisible(effectiveUiState, pin)) setMenu(null);
+  }, [menu, pinsById, effectiveUiState]);
 
   React.useEffect(() => {
     if (!symbolMenu) return;
@@ -469,7 +595,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }, []);
 
   React.useEffect(() => {
-    if (!focusSession) return;
+    if (!focusSession || searchOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (event.defaultPrevented || menu || symbolMenu) return;
@@ -478,7 +604,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [focusSession, menu, symbolMenu, exitFocus]);
+  }, [focusSession, searchOpen, menu, symbolMenu, exitFocus]);
 
   const handleSelectView = React.useCallback((nextView: GraphKind) => {
     setFocusSession(null);
@@ -527,9 +653,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         effectiveActiveSymbolId,
         pinsById,
         visibleSymbolIds,
-        uiState,
+        effectiveUiState,
       ),
-    [graph, effectiveSymbolSelection, effectiveActiveSymbolId, pinsById, visibleSymbolIds, uiState],
+    [
+      graph,
+      effectiveSymbolSelection,
+      effectiveActiveSymbolId,
+      pinsById,
+      visibleSymbolIds,
+      effectiveUiState,
+    ],
   );
 
   const fileConnectedIds = React.useMemo(
@@ -546,9 +679,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const anchorForPin = React.useCallback(
     (pinId: string) => {
       const pin = pinsById.get(pinId);
-      return pin ? pinAnchorId(uiState, pin) : pinId;
+      return pin ? pinAnchorId(effectiveUiState, pin) : pinId;
     },
-    [pinsById, uiState],
+    [pinsById, effectiveUiState],
   );
   const canvasWires = React.useMemo(
     () =>
@@ -619,8 +752,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         ? pinsById.get(resolvedInspect.id) ?? null
         : null
     : activePin;
-  const barNodeState = barPin ? nodeStateOf(uiState, barPin.id) : 'collapsed';
-  const barSymbolState = barSymbol ? symbolStateOf(uiState, barSymbol.id) : 'collapsed';
+  const barNodeState = barPin ? nodeStateOf(effectiveUiState, barPin.id) : 'collapsed';
+  const barSymbolState = barSymbol ? symbolStateOf(effectiveUiState, barSymbol.id) : 'collapsed';
   const isBarFocusSeed =
     focusSession !== null &&
     resolvedInspect !== null &&
@@ -695,7 +828,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       ? symbolSelection.length
       : selection.length;
 
-  const expandedCount = React.useMemo(() => expandedNodeCount(railViews), [railViews]);
+  const expandedCount = React.useMemo(
+    () => expandedNodeCount(persistedRailViews),
+    [persistedRailViews],
+  );
   const menuPin = menu ? pinsById.get(menu.pinId) ?? null : null;
   const symbolMenuEntry = symbolMenu ? symbolsById.get(symbolMenu.symbolId) ?? null : null;
   const activeConnectedSummary = React.useMemo(
@@ -836,8 +972,267 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setFocusInspect(defaultFocusInspect(previousSession));
   }, [focusBackEntry, pinsById, symbolsById, updateUiState]);
 
+  const focusRoot = React.useCallback(() => {
+    rootRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const openSearch = React.useCallback((selectText = true) => {
+    setMenu(null);
+    setSymbolMenu(null);
+    setSearchOpen(true);
+    setSearchDropdownOpen(true);
+    const focusInput = () => {
+      const input = searchInputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      if (selectText) input.select();
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(focusInput);
+    } else {
+      focusInput();
+    }
+  }, []);
+
+  const closeSearch = React.useCallback(() => {
+    setSearchOpen(false);
+    setSearchDropdownOpen(false);
+    setSearchQuery('');
+    setSearchFilter('all');
+    setSearchActiveIndex(0);
+    setSearchPeekArmed(false);
+    setSearchScrollNonce(0);
+    focusRoot();
+  }, [focusRoot]);
+
+  const handleToggleSearch = React.useCallback(() => {
+    if (searchOpen) closeSearch();
+    else openSearch(true);
+  }, [searchOpen, closeSearch, openSearch]);
+
+  const handleSearchQueryChange = React.useCallback((nextQuery: string) => {
+    setSearchQuery(nextQuery);
+    setSearchActiveIndex(0);
+    setSearchPeekArmed(false);
+  }, []);
+
+  const handleSearchFilterChange = React.useCallback(
+    (nextFilter: SearchScopeFilter) => {
+      setSearchFilter(nextFilter);
+      // If the user typed `@...` as a symbol prefix shortcut and then switches
+      // to a different filter chip, drop the leading `@` so it matches normally.
+      if (nextFilter !== 'all' && nextFilter !== 'symbol' && searchQuery.trimStart().startsWith('@')) {
+        setSearchQuery(searchQuery.trimStart().slice(1));
+      }
+      setSearchActiveIndex(0);
+      setSearchPeekArmed(false);
+    },
+    [searchQuery],
+  );
+
+  const handleSearchStep = React.useCallback(
+    (delta: 1 | -1) => {
+      if (searchResults.matches.length === 0) return;
+      const nextIndex = stepSearchIndex(clampedSearchIndex, searchResults.matches.length, delta);
+      setSearchActiveIndex(nextIndex);
+      setSearchPeekArmed(true);
+      setSearchScrollNonce((value) => value + 1);
+    },
+    [clampedSearchIndex, searchResults.matches.length],
+  );
+
+  const handleSearchCommitToPill = React.useCallback(() => {
+    if (searchResults.matches.length === 0) return;
+    setSearchDropdownOpen(false);
+    setSearchPeekArmed(true);
+    setSearchScrollNonce((value) => value + 1);
+  }, [searchResults.matches.length]);
+
+  const handleCommitSearchSelection = React.useCallback(
+    (match: SearchMatch, additive: boolean) => {
+      updateUiState((previous) => promoteSearchReveal(previous, match));
+      if (match.kind === 'folder') return;
+      if (match.kind === 'file') {
+        if (focusSession) {
+          setFocusInspect({ kind: 'file', id: match.pinId });
+          return;
+        }
+        setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
+        setRawSelection((previous) => {
+          const current = previous.filter((entry) => pinsById.has(entry));
+          if (!additive) return [match.pinId];
+          if (current.includes(match.pinId)) return current.filter((entry) => entry !== match.pinId);
+          return [...current, match.pinId];
+        });
+        return;
+      }
+      if (focusSession) {
+        setFocusInspect({ kind: 'symbol', id: match.symbolId });
+        return;
+      }
+      setRawSelection((previous) => (previous.length === 0 ? previous : []));
+      setRawSymbolSelection((previous) => {
+        const current = previous.filter((entry) => symbolsById.has(entry));
+        return toggleSymbolSelection(
+          current,
+          match.symbolId,
+          additive,
+          (symbolId) => symbolsById.get(symbolId)?.symbol.parentId,
+        );
+      });
+    },
+    [focusSession, pinsById, symbolsById, updateUiState],
+  );
+
+  const handleSearchRowClick = React.useCallback(
+    (match: SearchMatch, index: number, additive: boolean) => {
+      setSearchActiveIndex(index);
+      setSearchPeekArmed(true);
+      setSearchScrollNonce((value) => value + 1);
+      if (additive) {
+        handleCommitSearchSelection(match, true);
+        return;
+      }
+      // Plain click is strictly jump & peek (selection stays deliberate).
+      setSearchDropdownOpen(false);
+    },
+    [handleCommitSearchSelection],
+  );
+
+  const handleExitFocusAndKeepSearch = React.useCallback(() => {
+    exitFocus();
+    setSearchActiveIndex(0);
+    if (!searchDropdownOpen) {
+      setSearchPeekArmed(true);
+      setSearchScrollNonce((value) => value + 1);
+    } else {
+      setSearchPeekArmed(false);
+    }
+  }, [exitFocus, searchDropdownOpen]);
+
+  const scrollToPoint = viewport.scrollToPoint;
+  const handleScrollToPoint = React.useCallback(
+    (point: { readonly x: number; readonly y: number }, topInset: number) => {
+      scrollToPoint(point, { topInset, behavior: 'smooth' });
+    },
+    [scrollToPoint],
+  );
+
+  const handleRootPointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (isInteractiveControl(event.target)) return;
+    rootRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // Scoped keyboard shortcuts for graph search (`/`, `Ctrl+F`, `n`, `Shift+N`,
+  // `Enter`, `Ctrl+Enter`, `Esc`). Never fires unless focus is inside the
+  // Breadboard pane so DSH chat input and other panes remain completely untouched.
+  React.useEffect(() => {
+    if (!tab.visible || !graph) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const root = rootRef.current;
+      if (!root) return;
+      const activeEl = document.activeElement;
+      const focusInside =
+        (activeEl instanceof Node && root.contains(activeEl)) ||
+        (event.target instanceof Node && root.contains(event.target));
+
+      // Closing an open search bar with Escape must work even when focus is on
+      // the Stage 1 input, a filter chip, or fell back to `document.body` (e.g.
+      // after an extension blurred the input), while never hijacking DSH chat
+      // inputs, Diff CommitCombobox, or open context menus.
+      if (searchOpen && event.key === 'Escape' && !menu && !symbolMenu) {
+        const insideCombobox =
+          (event.target instanceof Element && event.target.closest('.bb-combo') !== null) ||
+          (activeEl instanceof Element && activeEl.closest('.bb-combo') !== null);
+        const outsideEditable =
+          !focusInside && (isEditableTarget(event.target) || isEditableTarget(activeEl));
+        if (!insideCombobox && !outsideEditable) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSearch();
+          return;
+        }
+      }
+
+      if (!focusInside) return;
+
+      // Intercept Ctrl+F / Cmd+F exclusively when focus is inside Breadboard.
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'f'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        openSearch(true);
+        return;
+      }
+
+      if (isEditableTarget(event.target)) return;
+      if (menu || symbolMenu) return;
+
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        openSearch(true);
+        return;
+      }
+
+      if (!searchOpen) return;
+
+      if (searchDropdownOpen) return;
+
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === 'n' && !event.shiftKey) {
+          event.preventDefault();
+          handleSearchStep(1);
+          return;
+        }
+        if (event.key === 'N' || (event.key === 'n' && event.shiftKey)) {
+          event.preventDefault();
+          handleSearchStep(-1);
+          return;
+        }
+      }
+
+      if (event.key === 'Enter' && !event.altKey && activeSearchMatch) {
+        const canvasFocused =
+          activeEl === root ||
+          activeEl === viewport.viewportRef.current ||
+          (activeEl instanceof Element && activeEl.closest('.bb-search-overlay') !== null);
+        if (!canvasFocused) return;
+        event.preventDefault();
+        setSearchPeekArmed(true);
+        setSearchScrollNonce((value) => value + 1);
+        handleCommitSearchSelection(activeSearchMatch, event.ctrlKey || event.metaKey);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [
+    tab.visible,
+    graph,
+    menu,
+    symbolMenu,
+    searchOpen,
+    searchDropdownOpen,
+    activeSearchMatch,
+    openSearch,
+    closeSearch,
+    handleSearchStep,
+    handleCommitSearchSelection,
+    viewport.viewportRef,
+  ]);
+
   const handlePinPress = React.useCallback(
     (id: string, additive: boolean) => {
+      const pin = pinsById.get(id);
+      if (pin && !isPinVisible(uiState, pin)) {
+        updateUiState((previous) => promotePinReveal(previous, pin));
+      }
       if (focusSession) {
         setFocusInspect({ kind: 'file', id });
         return;
@@ -850,11 +1245,24 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         return [...current, id];
       });
     },
-    [focusSession, pinsById],
+    [focusSession, pinsById, uiState, updateUiState],
   );
 
   const handleSymbolPress = React.useCallback(
     (id: string, additive: boolean) => {
+      const entry = symbolsById.get(id);
+      if (entry) {
+        const needsPromote =
+          !isPinVisible(uiState, entry.pin) ||
+          nodeStateOf(uiState, entry.pin.id) !== 'expanded' ||
+          (entry.symbol.parentId !== undefined &&
+            symbolStateOf(uiState, entry.symbol.parentId) !== 'expanded');
+        if (needsPromote) {
+          updateUiState((previous) =>
+            promoteSymbolReveal(previous, entry.pin, entry.symbol, symbolsById),
+          );
+        }
+      }
       if (focusSession) {
         setFocusInspect({ kind: 'symbol', id });
         return;
@@ -862,7 +1270,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       setRawSelection((previous) => (previous.length === 0 ? previous : []));
       setRawSymbolSelection((previous) => {
         const current = previous.filter(
-          (entry) => symbolsById.has(entry) && visibleSymbolIds.has(entry),
+          (entryId) => symbolsById.has(entryId) && visibleSymbolIds.has(entryId),
         );
         return toggleSymbolSelection(
           current,
@@ -872,7 +1280,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         );
       });
     },
-    [focusSession, symbolsById, visibleSymbolIds],
+    [focusSession, symbolsById, visibleSymbolIds, uiState, updateUiState],
   );
 
   const clearSelection = React.useCallback(() => {
@@ -892,6 +1300,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           return;
         }
       }
+      if (searchOpen && searchDropdownOpen) {
+        if (searchQuery.trim().length === 0) closeSearch();
+        else setSearchDropdownOpen(false);
+      }
       if (focusSession) {
         setFocusInspect(defaultFocusInspect(focusSession));
         return;
@@ -899,7 +1311,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       setRawSelection((previous) => (previous.length === 0 ? previous : []));
       setRawSymbolSelection((previous) => (previous.length === 0 ? previous : []));
     },
-    [focusSession],
+    [focusSession, searchOpen, searchDropdownOpen, searchQuery, closeSearch],
   );
 
   const handleNodeAction = React.useCallback(
@@ -907,13 +1319,21 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       const pin = pinsById.get(pinId);
       if (!pin) return;
       if (pin.symbols.length === 0 && action !== 'collapse') return;
+      const visibleState = nodeStateOf(effectiveUiState, pinId);
+      const nextState = nextNodeState(visibleState, action);
+      if (nextState === 'collapsed' && protectedContainers.pinIds.has(pinId)) return;
+      if (nextState === 'collapsed' && searchPeek.pinId === pinId) {
+        setSearchPeekArmed(false);
+      }
       updateUiState((previous) => {
-        const nextState = nextNodeState(nodeStateOf(previous, pinId), action);
-        if (nextState === 'collapsed' && protectedContainers.pinIds.has(pinId)) return previous;
-        return withNodeState(previous, pinId, nextState);
+        let next = previous;
+        if (nextState === 'expanded' && !isPinVisible(next, pin)) {
+          next = promotePinReveal(next, pin);
+        }
+        return withNodeState(next, pinId, nextState);
       });
     },
-    [pinsById, protectedContainers.pinIds, updateUiState],
+    [pinsById, effectiveUiState, protectedContainers.pinIds, searchPeek.pinId, updateUiState],
   );
 
   const handlePinToggle = React.useCallback(
@@ -928,15 +1348,27 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       const entry = symbolsById.get(symbolId);
       if (!entry) return;
       if ((entry.symbol.memberCount ?? 0) === 0 && action !== 'collapse') return;
+      const visibleState = symbolStateOf(effectiveUiState, symbolId);
+      const nextState = nextNodeState(visibleState, action);
+      if (nextState === 'collapsed' && protectedContainers.ownerSymbolIds.has(symbolId)) return;
+      if (nextState === 'collapsed' && searchPeek.ownerSymbolIds.has(symbolId)) {
+        setSearchPeekArmed(false);
+      }
       updateUiState((previous) => {
-        const nextState = nextNodeState(symbolStateOf(previous, symbolId), action);
-        if (nextState === 'collapsed' && protectedContainers.ownerSymbolIds.has(symbolId)) {
-          return previous;
+        let next = previous;
+        if (nextState === 'expanded') {
+          next = promoteSymbolReveal(next, entry.pin, entry.symbol, symbolsById);
         }
-        return withSymbolState(previous, symbolId, nextState);
+        return withSymbolState(next, symbolId, nextState);
       });
     },
-    [symbolsById, protectedContainers.ownerSymbolIds, updateUiState],
+    [
+      symbolsById,
+      effectiveUiState,
+      protectedContainers.ownerSymbolIds,
+      searchPeek.ownerSymbolIds,
+      updateUiState,
+    ],
   );
 
   const handleSymbolToggle = React.useCallback(
@@ -952,7 +1384,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       if (!pin) return;
       const children = directPinChildSymbolIds(pin);
       if (children.length === 0) return;
-      updateUiState((previous) => withNodeState(previous, pinId, 'expanded'));
+      updateUiState((previous) =>
+        withNodeState(promotePinReveal(previous, pin), pinId, 'expanded'),
+      );
       setRawSelection((previous) => (previous.length === 0 ? previous : []));
       setRawSymbolSelection(children);
     },
@@ -966,7 +1400,11 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       const children = directOwnerChildSymbolIds(entry.pin, symbolId);
       if (children.length === 0) return;
       updateUiState((previous) =>
-        withSymbolState(withNodeState(previous, entry.pin.id, 'expanded'), symbolId, 'expanded'),
+        withSymbolState(
+          promoteSymbolReveal(previous, entry.pin, entry.symbol, symbolsById),
+          symbolId,
+          'expanded',
+        ),
       );
       setRawSelection((previous) => (previous.length === 0 ? previous : []));
       setRawSymbolSelection(children);
@@ -997,6 +1435,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     (pinId: string, event: React.MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
+      const pin = pinsById.get(pinId);
+      if (pin && !isPinVisible(uiState, pin)) {
+        updateUiState((previous) => promotePinReveal(previous, pin));
+      }
       setSymbolMenu(null);
       if (focusSession) {
         setFocusInspect({ kind: 'file', id: pinId });
@@ -1014,7 +1456,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         y: event.clientY - (rect?.top ?? 0),
       });
     },
-    [focusSession, pinsById],
+    [focusSession, pinsById, uiState, updateUiState],
   );
 
   const handleSymbolContextMenu = React.useCallback(
@@ -1023,6 +1465,16 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       event.stopPropagation();
       const entry = symbolsById.get(symbolId);
       if (!entry) return;
+      const needsPromote =
+        !isPinVisible(uiState, entry.pin) ||
+        nodeStateOf(uiState, entry.pin.id) !== 'expanded' ||
+        (entry.symbol.parentId !== undefined &&
+          symbolStateOf(uiState, entry.symbol.parentId) !== 'expanded');
+      if (needsPromote) {
+        updateUiState((previous) =>
+          promoteSymbolReveal(previous, entry.pin, entry.symbol, symbolsById),
+        );
+      }
       setMenu(null);
       if (focusSession) {
         setFocusInspect({ kind: 'symbol', id: symbolId });
@@ -1043,7 +1495,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         y: event.clientY - (rect?.top ?? 0),
       });
     },
-    [focusSession, symbolsById, visibleSymbolIds],
+    [focusSession, symbolsById, visibleSymbolIds, uiState, updateUiState],
   );
 
   const handleCollapseAll = React.useCallback(() => {
@@ -1080,14 +1532,20 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       handleSymbolAction(parentId, 'collapse');
       return;
     }
-    if (nodeStateOf(uiState, barPin.id) === 'expanded' && protectedContainers.pinIds.has(barPin.id)) {
+    if (
+      nodeStateOf(effectiveUiState, barPin.id) === 'expanded' &&
+      protectedContainers.pinIds.has(barPin.id)
+    ) {
       return;
     }
     if (focusMode) {
-      if (barSymbol && nodeStateOf(uiState, barPin.id) === 'expanded') {
+      if (barSymbol && nodeStateOf(effectiveUiState, barPin.id) === 'expanded') {
         setFocusInspect({ kind: 'file', id: barPin.id });
       }
-    } else if (selectionMode === 'symbols' && nodeStateOf(uiState, barPin.id) === 'expanded') {
+    } else if (
+      selectionMode === 'symbols' &&
+      nodeStateOf(effectiveUiState, barPin.id) === 'expanded'
+    ) {
       setRawSymbolSelection([]);
       setRawSelection([barPin.id]);
     }
@@ -1101,7 +1559,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     protectedContainers,
     selectionMode,
     symbolsById,
-    uiState,
+    effectiveUiState,
     visibleSymbolIds,
   ]);
 
@@ -1132,23 +1590,36 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
 
   const handleSetRailHidden = React.useCallback(
     (railId: string, hidden: boolean) => {
+      if (hidden && searchPeek.railId === railId) {
+        setSearchPeekArmed(false);
+      }
       updateUiState((previous) => setRailHidden(previous, railId, hidden));
     },
-    [updateUiState],
+    [searchPeek.railId, updateUiState],
   );
 
   const handleSetRailSectionsFolded = React.useCallback(
     (railId: string, sectionIds: readonly string[], folded: boolean) => {
+      if (
+        folded &&
+        searchPeek.sectionKey &&
+        sectionIds.some((sectionId) => searchSectionKey(railId, sectionId) === searchPeek.sectionKey)
+      ) {
+        setSearchPeekArmed(false);
+      }
       updateUiState((previous) => setRailSectionsFolded(previous, railId, sectionIds, folded));
     },
-    [updateUiState],
+    [searchPeek.sectionKey, updateUiState],
   );
 
   const handleSetSectionFolded = React.useCallback(
     (railId: string, sectionId: string, folded: boolean) => {
+      if (folded && searchPeek.sectionKey === searchSectionKey(railId, sectionId)) {
+        setSearchPeekArmed(false);
+      }
       updateUiState((previous) => setSectionFolded(previous, railId, sectionId, folded));
     },
-    [updateUiState],
+    [searchPeek.sectionKey, updateUiState],
   );
 
   const handlePresetChange = React.useCallback(
@@ -1384,7 +1855,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   }
 
   return (
-    <div className="bb-root" ref={rootRef}>
+    <div className="bb-root" ref={rootRef} tabIndex={-1} onPointerDown={handleRootPointerDown}>
       <style>{BREADBOARD_STYLES}</style>
 
       <TopBar
@@ -1397,6 +1868,9 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         diffDisabledReason={diffDisabledReason}
         expandedCount={expandedCount}
         focusMode={focusMode}
+        searchOpen={searchOpen}
+        searchDisabled={!graph}
+        onToggleSearch={handleToggleSearch}
         onSelectView={handleSelectView}
         onRefresh={() => void handleRefresh()}
         onCollapseAll={handleCollapseAll}
@@ -1489,6 +1963,30 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
             ) : null}
 
             <div className={`bb-canvas-wrap${focusMode ? ' bb-focus-mode' : ''}`}>
+              {searchOpen ? (
+                <SearchBar
+                  query={searchQuery}
+                  filter={searchFilter}
+                  results={searchResults}
+                  activeIndex={clampedSearchIndex}
+                  dropdownOpen={searchDropdownOpen}
+                  focusMode={focusMode}
+                  selectedPinIds={selectedPinIdSet}
+                  selectedSymbolIds={selectedSymbolIdSet}
+                  inspectedTarget={resolvedInspect}
+                  inputRef={searchInputRef}
+                  onQueryChange={handleSearchQueryChange}
+                  onFilterChange={handleSearchFilterChange}
+                  onStep={handleSearchStep}
+                  onCommitToPill={handleSearchCommitToPill}
+                  onReopenDropdown={() => openSearch(true)}
+                  onRowClick={handleSearchRowClick}
+                  onCommitSelection={handleCommitSearchSelection}
+                  onExitFocusAndKeepSearch={handleExitFocusAndKeepSearch}
+                  onClose={closeSearch}
+                  onOverlayHeightChange={setSearchOverlayHeight}
+                />
+              ) : null}
               <div
                 className="bb-canvas"
                 ref={viewport.viewportRef}
@@ -1517,6 +2015,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       }
                       protectedPinIds={protectedContainers.pinIds}
                       protectedOwnerSymbolIds={protectedContainers.ownerSymbolIds}
+                      searchHighlights={searchHighlights}
+                      searchPeek={searchPeek}
+                      scrollTarget={searchScrollTarget}
+                      onScrollToPoint={handleScrollToPoint}
                       wires={canvasWires}
                       hiddenAnchorCounts={hiddenAnchorCounts}
                       contentRef={viewport.contentRef}
@@ -1585,7 +2087,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       {menu && menuPin && pinMenuConnectedSummary ? (
         <PinContextMenu
           pin={menuPin}
-          nodeState={nodeStateOf(uiState, menuPin.id)}
+          nodeState={nodeStateOf(effectiveUiState, menuPin.id)}
           connectedAction={pinMenuConnectedSummary.action}
           focusMode={focusMode}
           canRefocus={focusMode && !isSingleFocusSeed(focusSession, 'file', menuPin.id)}
@@ -1617,7 +2119,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       {symbolMenu && symbolMenuEntry && symbolMenuConnectedSummary ? (
         <SymbolContextMenu
           symbol={symbolMenuEntry.symbol}
-          nodeState={symbolStateOf(uiState, symbolMenuEntry.symbol.id)}
+          nodeState={symbolStateOf(effectiveUiState, symbolMenuEntry.symbol.id)}
           connectedAction={symbolMenuConnectedSummary.action}
           focusMode={focusMode}
           canRefocus={

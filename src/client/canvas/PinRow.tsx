@@ -7,6 +7,15 @@ import type {
 import type { DropPosition } from './layout.js';
 import { diffStatusLabel, pinTone } from './diff.js';
 import { markerSize } from './model.js';
+import {
+  EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  EMPTY_SEARCH_PEEK,
+  fileMatchId,
+  highlightRanges,
+  type CanvasSearchHighlights,
+  type SearchPeekState,
+} from './search.js';
+import { HighlightedText } from '../HighlightedText.js';
 import { DisclosureCaret, isCaretClick, SymbolList } from './SymbolList.js';
 
 /** Shared drag callbacks so memoized pin rows do not take per-render closures. */
@@ -49,6 +58,8 @@ export interface PinRowProps {
   readonly focusSymbolSeedIds: ReadonlySet<string>;
   readonly inspectedSymbolId: string | null;
   readonly protectedOwnerSymbolIds: ReadonlySet<string>;
+  readonly searchHighlights?: CanvasSearchHighlights;
+  readonly searchPeek?: SearchPeekState;
   readonly dragging: boolean;
   readonly dropPosition: DropPosition | null;
   readonly railId: string;
@@ -115,6 +126,8 @@ const PinRow = React.memo(function PinRow({
   focusSymbolSeedIds,
   inspectedSymbolId,
   protectedOwnerSymbolIds,
+  searchHighlights = EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  searchPeek = EMPTY_SEARCH_PEEK,
   dragging,
   dropPosition,
   railId,
@@ -137,6 +150,14 @@ const PinRow = React.memo(function PinRow({
   const tone = pinTone(pin);
   const isExpandable = pin.symbols.length > 0;
   const canTogglePin = isExpandable && (nodeState === 'collapsed' || !collapseProtected);
+  const isSearchMatch = searchHighlights.matchedPinIds.has(pin.id);
+  const isSearchCurrent = searchHighlights.activeKey === fileMatchId(pin.id);
+  const collapsedSymbolMatches = searchHighlights.collapsedPinMatchCounts.get(pin.id) ?? 0;
+  const isSearchPeek = searchPeek.pinId === pin.id;
+  const labelRanges =
+    isSearchMatch && searchHighlights.needle
+      ? highlightRanges(pin.fileName, searchHighlights.needle)
+      : [];
   const setRef = React.useCallback(
     (element: HTMLButtonElement | null) => {
       register(pin.id, element);
@@ -164,6 +185,7 @@ const PinRow = React.memo(function PinRow({
     <div
       className={unitClass}
       data-bb-pin-unit={pin.id}
+      data-bb-search-peek={isSearchPeek ? 'true' : undefined}
       onDragOver={
         focusMode
           ? undefined
@@ -194,6 +216,9 @@ const PinRow = React.memo(function PinRow({
         data-bb-active={!focusMode && active ? 'true' : undefined}
         data-bb-focus-seed={focusMode && isFocusSeed ? 'true' : undefined}
         data-bb-inspected={focusMode && isInspected ? 'true' : undefined}
+        data-bb-search-match={isSearchMatch ? 'true' : undefined}
+        data-bb-search-current={isSearchCurrent ? 'true' : undefined}
+        data-bb-search-peek={isSearchPeek ? 'true' : undefined}
         data-bb-pin={pin.id}
         data-bb-node-state={isExpandable ? nodeState : undefined}
         data-bb-diff={pin.diffStatus ?? undefined}
@@ -228,7 +253,23 @@ const PinRow = React.memo(function PinRow({
         }}
       >
         <DisclosureCaret visible={isExpandable} interactive={canTogglePin} />
-        <span className="bb-pin-label">{pin.fileName}</span>
+        <span className="bb-pin-label">
+          {labelRanges.length > 0 ? (
+            <HighlightedText text={pin.fileName} ranges={labelRanges} />
+          ) : (
+            pin.fileName
+          )}
+        </span>
+        {collapsedSymbolMatches > 0 ? (
+          <span
+            className="bb-search-badge"
+            title={`${collapsedSymbolMatches} matching ${
+              collapsedSymbolMatches === 1 ? 'symbol' : 'symbols'
+            } inside`}
+          >
+            {collapsedSymbolMatches}
+          </span>
+        ) : null}
         <span className="bb-pin-slot" data-bb-pin-slot>
           <span className="bb-pin-marker" style={markerStyle} />
         </span>
@@ -248,6 +289,8 @@ const PinRow = React.memo(function PinRow({
           focusSeedIds={focusSymbolSeedIds}
           inspectedSymbolId={inspectedSymbolId}
           protectedOwnerSymbolIds={protectedOwnerSymbolIds}
+          searchHighlights={searchHighlights}
+          peekOwnerSymbolIds={searchPeek.ownerSymbolIds}
           onPress={onSymbolPress}
           onToggle={onSymbolToggle}
           onContextMenu={onSymbolContextMenu}

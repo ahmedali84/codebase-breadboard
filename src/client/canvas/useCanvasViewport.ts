@@ -25,6 +25,12 @@ type PendingScroll =
       readonly scrollTop: number;
     };
 
+export interface ScrollToPointOptions {
+  /** Extra top clearance (in viewport px) so floating overlays do not cover the target. */
+  readonly topInset?: number;
+  readonly behavior?: ScrollBehavior;
+}
+
 export interface CanvasViewport {
   readonly viewportRef: React.RefObject<HTMLDivElement>;
   readonly contentRef: React.RefObject<HTMLDivElement>;
@@ -39,6 +45,7 @@ export interface CanvasViewport {
   readonly resetZoom: () => void;
   readonly fit: () => void;
   readonly reset: () => void;
+  readonly scrollToPoint: (point: Point, options?: ScrollToPointOptions) => void;
 }
 
 const ROUND_ZOOM_EPSILON = 0.0001;
@@ -217,6 +224,55 @@ export function useCanvasViewport(enabled: boolean): CanvasViewport {
     }
   }, [setZoomValue]);
 
+  const scrollToPoint = React.useCallback(
+    (point: Point, options?: ScrollToPointOptions) => {
+      const viewport = viewportRef.current;
+      const content = contentRef.current;
+      if (!viewport) return;
+
+      const performScroll = () => {
+        const currentViewport = viewportRef.current;
+        if (!currentViewport) return;
+        const currentZoom = zoomRef.current;
+        const topInset = Math.max(0, Math.min(options?.topInset ?? 0, currentViewport.clientHeight * 0.6));
+        const visibleHeight = Math.max(40, currentViewport.clientHeight - topInset);
+        const targetLeft = Math.max(0, point.x * currentZoom - currentViewport.clientWidth / 2);
+        const targetTop = Math.max(0, point.y * currentZoom - (topInset + visibleHeight / 2));
+        if (typeof currentViewport.scrollTo === 'function') {
+          currentViewport.scrollTo({
+            left: targetLeft,
+            top: targetTop,
+            behavior: options?.behavior ?? 'smooth',
+          });
+        } else {
+          currentViewport.scrollLeft = targetLeft;
+          currentViewport.scrollTop = targetTop;
+        }
+      };
+
+      // If an ephemeral peek just expanded the content beyond the spacer's last
+      // measured size, update contentSize and scroll on the next frame once the
+      // spacer matches so the browser does not clamp the scroll target.
+      if (content) {
+        const measuredWidth = Math.ceil(content.offsetWidth);
+        const measuredHeight = Math.ceil(content.offsetHeight);
+        const previous = contentSizeRef.current;
+        if (measuredWidth > previous.width || measuredHeight > previous.height) {
+          const nextSize = { width: measuredWidth, height: measuredHeight };
+          contentSizeRef.current = nextSize;
+          setContentSize(nextSize);
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(performScroll);
+            return;
+          }
+        }
+      }
+
+      performScroll();
+    },
+    [],
+  );
+
   const spacerStyle: React.CSSProperties = {
     width: contentSize.width > 0 ? Math.ceil(contentSize.width * zoom) : 0,
     height: contentSize.height > 0 ? Math.ceil(contentSize.height * zoom) : 0,
@@ -241,5 +297,6 @@ export function useCanvasViewport(enabled: boolean): CanvasViewport {
     resetZoom,
     fit,
     reset,
+    scrollToPoint,
   };
 }

@@ -7,6 +7,13 @@ import {
 } from '../../shared/types.js';
 import { diffStatusLabel, symbolTone } from './diff.js';
 import { markerSize } from './model.js';
+import {
+  EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  highlightRanges,
+  symbolMatchId,
+  type CanvasSearchHighlights,
+} from './search.js';
+import { HighlightedText } from '../HighlightedText.js';
 
 export interface SymbolListProps {
   readonly pin: Pick<BreadboardPin, 'communityColor' | 'diffStatus'>;
@@ -23,6 +30,8 @@ export interface SymbolListProps {
   readonly focusSeedIds?: ReadonlySet<string>;
   readonly inspectedSymbolId?: string | null;
   readonly protectedOwnerSymbolIds?: ReadonlySet<string>;
+  readonly searchHighlights?: CanvasSearchHighlights;
+  readonly peekOwnerSymbolIds?: ReadonlySet<string>;
   readonly onPress: (id: string, additive: boolean) => void;
   readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
@@ -104,6 +113,8 @@ export function SymbolList({
   focusSeedIds,
   inspectedSymbolId = null,
   protectedOwnerSymbolIds,
+  searchHighlights = EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  peekOwnerSymbolIds,
   onPress,
   onToggle,
   onContextMenu,
@@ -125,12 +136,22 @@ export function SymbolList({
         const tone = symbolTone(pin, symbol);
         const diffStatus =
           symbol.diffStatus ?? (pin.diffStatus !== undefined ? 'unchanged' : undefined);
-        const muted = !focusMode && muteInactive && !selected && !connectedIds.has(symbol.id);
+        const isSearchMatch = searchHighlights.matchedSymbolIds.has(symbol.id);
+        const isSearchCurrent = searchHighlights.activeKey === symbolMatchId(symbol.id);
+        const nestedMatchCount = searchHighlights.collapsedOwnerMatchCounts.get(symbol.id) ?? 0;
+        const isSearchPeek = Boolean(peekOwnerSymbolIds?.has(symbol.id));
+        const liftMuteForSearch = isSearchMatch || isSearchCurrent || nestedMatchCount > 0 || isSearchPeek;
+        const muted =
+          !focusMode && muteInactive && !selected && !connectedIds.has(symbol.id) && !liftMuteForSearch;
         const isMember = Boolean(symbol.parentId);
         const isExpandable = !isMember && (symbol.memberCount ?? 0) > 0;
         const isExpanded = isExpandable && expandedIds.has(symbol.id);
         const collapseProtected = focusMode && Boolean(protectedOwnerSymbolIds?.has(symbol.id));
         const canToggle = isExpandable && (!isExpanded || !collapseProtected);
+        const labelRanges =
+          isSearchMatch && searchHighlights.needle
+            ? highlightRanges(symbol.label, searchHighlights.needle)
+            : [];
         const className = [
           'bb-symbol',
           isMember ? 'bb-symbol-member' : '',
@@ -152,6 +173,9 @@ export function SymbolList({
             data-bb-active={!focusMode && symbol.id === activeId ? 'true' : undefined}
             data-bb-focus-seed={isFocusSeed ? 'true' : undefined}
             data-bb-inspected={isInspected ? 'true' : undefined}
+            data-bb-search-match={isSearchMatch ? 'true' : undefined}
+            data-bb-search-current={isSearchCurrent ? 'true' : undefined}
+            data-bb-search-peek={isSearchPeek ? 'true' : undefined}
             aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
             aria-expanded={isExpandable ? isExpanded : undefined}
             title={symbolTitle(symbol, diffStatus, isExpanded, focusMode, collapseProtected)}
@@ -178,7 +202,23 @@ export function SymbolList({
             }}
           >
             {!isMember ? <DisclosureCaret visible={isExpandable} interactive={canToggle} /> : null}
-            <span className="bb-symbol-name">{symbol.label}</span>
+            <span className="bb-symbol-name">
+              {labelRanges.length > 0 ? (
+                <HighlightedText text={symbol.label} ranges={labelRanges} />
+              ) : (
+                symbol.label
+              )}
+            </span>
+            {nestedMatchCount > 0 ? (
+              <span
+                className="bb-search-badge"
+                title={`${nestedMatchCount} matching member ${
+                  nestedMatchCount === 1 ? 'symbol' : 'symbols'
+                } inside`}
+              >
+                {nestedMatchCount}
+              </span>
+            ) : null}
             <span className="bb-symbol-slot" data-bb-symbol-slot>
               <span
                 className="bb-symbol-marker"

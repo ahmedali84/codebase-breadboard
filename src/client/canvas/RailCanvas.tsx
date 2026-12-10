@@ -23,8 +23,26 @@ import {
 } from './diff.js';
 import { type CanvasWire, type Point } from './model.js';
 import { elementAnchor, pinAnchor, symbolAnchor } from './measure.js';
+import {
+  EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  EMPTY_SEARCH_PEEK,
+  fileMatchId,
+  highlightRanges,
+  railMatchId,
+  searchSectionKey,
+  sectionMatchId,
+  type CanvasSearchHighlights,
+  type SearchPeekState,
+} from './search.js';
+import { HighlightedText } from '../HighlightedText.js';
 import { PinRow, type PinDragController } from './PinRow.js';
 import { WireLayer } from './WireLayer.js';
+
+export interface CanvasScrollTarget {
+  readonly key: string;
+  readonly nonce: number;
+  readonly topInset: number;
+}
 
 export interface RailCanvasProps {
   readonly rails: readonly RailView[];
@@ -43,6 +61,10 @@ export interface RailCanvasProps {
   readonly inspectedSymbolId: string | null;
   readonly protectedPinIds: ReadonlySet<string>;
   readonly protectedOwnerSymbolIds: ReadonlySet<string>;
+  readonly searchHighlights?: CanvasSearchHighlights;
+  readonly searchPeek?: SearchPeekState;
+  readonly scrollTarget?: CanvasScrollTarget | null;
+  readonly onScrollToPoint?: (point: Point, topInset: number) => void;
   readonly wires: readonly CanvasWire[];
   readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
   readonly contentRef: React.RefObject<HTMLDivElement>;
@@ -188,6 +210,10 @@ export function RailCanvas({
   inspectedSymbolId,
   protectedPinIds,
   protectedOwnerSymbolIds,
+  searchHighlights = EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
+  searchPeek = EMPTY_SEARCH_PEEK,
+  scrollTarget = null,
+  onScrollToPoint,
   wires,
   hiddenAnchorCounts,
   contentRef,
@@ -208,6 +234,9 @@ export function RailCanvas({
   const pinElements = React.useRef(new Map<string, HTMLButtonElement>());
   const symbolElements = React.useRef(new Map<string, HTMLButtonElement>());
   const hiddenElements = React.useRef(new Map<string, HTMLElement>());
+  const railHeadElements = React.useRef(new Map<string, HTMLElement>());
+  const sectionHeadElements = React.useRef(new Map<string, HTMLElement>());
+  const lastScrolledNonceRef = React.useRef<number>(0);
   const [anchors, setAnchors] = React.useState<ReadonlyMap<string, Point>>(() => new Map());
   const [draggedRailId, setDraggedRailId] = React.useState<string | null>(null);
   const [railDrop, setRailDrop] = React.useState<RailDrop | null>(null);
@@ -230,6 +259,16 @@ export function RailCanvas({
   const registerHiddenAnchor = React.useCallback((id: string, element: HTMLElement | null) => {
     if (element) hiddenElements.current.set(id, element);
     else hiddenElements.current.delete(id);
+  }, []);
+
+  const registerRailHead = React.useCallback((id: string, element: HTMLElement | null) => {
+    if (element) railHeadElements.current.set(id, element);
+    else railHeadElements.current.delete(id);
+  }, []);
+
+  const registerSectionHead = React.useCallback((key: string, element: HTMLElement | null) => {
+    if (element) sectionHeadElements.current.set(key, element);
+    else sectionHeadElements.current.delete(key);
   }, []);
 
   const selectionSet = React.useMemo(() => new Set(selection), [selection]);
@@ -319,6 +358,37 @@ export function RailCanvas({
     setAnchors((previous) => (anchorsEqual(previous, next) ? previous : next));
   }, [contentRef, contentSize.width, contentSize.height, wires, rails]);
 
+  // Smoothly pan the canvas to any search match once its (possibly peeked) DOM
+  // element is mounted and laid out. Keyed by nonce so manual scrolling is
+  // never overridden on unrelated re-renders.
+  React.useLayoutEffect(() => {
+    if (!scrollTarget || !onScrollToPoint) return;
+    if (scrollTarget.nonce === lastScrolledNonceRef.current) return;
+    const content = contentRef.current;
+    if (!content) return;
+
+    const { key, nonce, topInset } = scrollTarget;
+    let targetEl: HTMLElement | undefined;
+    if (key.startsWith('file:')) {
+      targetEl = pinElements.current.get(key.slice(5));
+    } else if (key.startsWith('symbol:')) {
+      targetEl = symbolElements.current.get(symbolAnchorId(key.slice(7)));
+    } else if (key.startsWith('rail:')) {
+      const railId = key.slice(5);
+      targetEl =
+        railHeadElements.current.get(railId) ??
+        hiddenElements.current.get(hiddenRailAnchorId(railId));
+    } else if (key.startsWith('section:')) {
+      targetEl = sectionHeadElements.current.get(key.slice(8));
+    }
+
+    if (!targetEl) return;
+    const point = elementAnchor(targetEl, content);
+    if (!point) return;
+    lastScrolledNonceRef.current = nonce;
+    onScrollToPoint(point, topInset);
+  }, [scrollTarget, onScrollToPoint, contentRef, rails]);
+
   const renderPin = (rail: RailView, sectionId: string, pinView: PinView) => {
     const pinDropPosition =
       pinDrag &&
@@ -328,11 +398,18 @@ export function RailCanvas({
         ? pinDrop.position
         : null;
 
+    const liftMuteForSearch =
+      searchHighlights.matchedPinIds.has(pinView.pin.id) ||
+      searchHighlights.pinsWithNestedMatches.has(pinView.pin.id) ||
+      searchHighlights.activeKey === fileMatchId(pinView.pin.id) ||
+      searchPeek.pinId === pinView.pin.id;
+
     const pinMuted =
       !focusMode &&
       muteUnrelatedPins &&
       !selectionSet.has(pinView.pin.id) &&
-      !connectedIds.has(pinView.pin.id);
+      !connectedIds.has(pinView.pin.id) &&
+      !liftMuteForSearch;
 
     return (
       <PinRow
@@ -352,6 +429,8 @@ export function RailCanvas({
         focusSymbolSeedIds={focusSymbolSeedIds}
         inspectedSymbolId={inspectedSymbolId}
         protectedOwnerSymbolIds={protectedOwnerSymbolIds}
+        searchHighlights={searchHighlights}
+        searchPeek={searchPeek}
         dragging={!focusMode && pinDrag?.pinId === pinView.pin.id}
         dropPosition={focusMode ? null : pinDropPosition}
         railId={rail.id}
@@ -383,6 +462,7 @@ export function RailCanvas({
                 {item.rails.map((rail) => {
                   const anchorId = hiddenRailAnchorId(rail.id);
                   const count = hiddenAnchorCounts.get(anchorId) ?? 0;
+                  const searchMatchCount = searchHighlights.hiddenRailMatchCounts.get(rail.id) ?? 0;
                   const summary = rail.diffSummary;
                   const cue = diffCueColor(summary);
                   return (
@@ -390,9 +470,14 @@ export function RailCanvas({
                       type="button"
                       className="bb-hidden-rail"
                       key={rail.id}
+                      data-bb-search-match={searchMatchCount > 0 ? 'true' : undefined}
                       style={cue ? { borderColor: cue } : undefined}
                       title={`Show ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
                         count > 0 ? ` · ${count} links` : ''
+                      }${
+                        searchMatchCount > 0
+                          ? ` · ${searchMatchCount} search ${searchMatchCount === 1 ? 'match' : 'matches'}`
+                          : ''
                       }${
                         summary.changed > 0
                           ? ` · ${diffSummaryDescription(summary)} changed`
@@ -410,6 +495,11 @@ export function RailCanvas({
                     >
                       <span aria-hidden="true">+</span>
                       {count > 0 ? <span className="bb-hidden-count">{count}</span> : null}
+                      {searchMatchCount > 0 ? (
+                        <span className="bb-search-badge bb-hidden-search-count">
+                          {searchMatchCount}
+                        </span>
+                      ) : null}
                       <DiffMicroBar summary={summary} />
                     </button>
                   );
@@ -449,11 +539,21 @@ export function RailCanvas({
               ? `${visibleRailPins}/${rail.fileCount}`
               : String(rail.fileCount);
 
+          const displayRailName = railLabel(rail.id, rail.label);
+          const isRailSearchMatch = searchHighlights.matchedRailIds.has(rail.id);
+          const isRailSearchCurrent = searchHighlights.activeKey === railMatchId(rail.id);
+          const isRailSearchPeek = searchPeek.railId === rail.id;
+          const railNameRanges =
+            isRailSearchMatch && searchHighlights.needle
+              ? highlightRanges(displayRailName, searchHighlights.needle)
+              : [];
+
           return (
             <div
               className={railClass}
               key={rail.id}
               data-bb-rail={rail.id}
+              data-bb-search-peek={isRailSearchPeek ? 'true' : undefined}
               style={{ width, flexBasis: width }}
               onDragOver={
                 focusMode
@@ -489,13 +589,20 @@ export function RailCanvas({
                     }
               }
             >
-              <div className="bb-rail-head">
+              <div
+                className="bb-rail-head"
+                data-bb-search-match={isRailSearchMatch ? 'true' : undefined}
+                data-bb-search-current={isRailSearchCurrent ? 'true' : undefined}
+                ref={(element) => {
+                  registerRailHead(rail.id, element);
+                }}
+              >
                 <div
                   className={focusMode ? 'bb-rail-grip bb-rail-grip-static' : 'bb-rail-grip'}
                   draggable={!focusMode}
                   title={
                     focusMode
-                      ? `Showing ${visibleRailPins} of ${rail.fileCount} files in ${railLabel(rail.id, rail.label)}`
+                      ? `Showing ${visibleRailPins} of ${rail.fileCount} files in ${displayRailName}`
                       : `${rail.fileCount} files · ${rail.symbolCount} symbols · ${rail.orphanCount} orphans · drag to reorder`
                   }
                   onDragStart={
@@ -513,7 +620,18 @@ export function RailCanvas({
                   }
                   onDragEnd={focusMode ? undefined : resetDrag}
                 >
-                  <span className="bb-rail-name">{railLabel(rail.id, rail.label)}</span>
+                  <span className="bb-rail-name">
+                    {railNameRanges.length > 0 ? (
+                      <HighlightedText text={displayRailName} ranges={railNameRanges} />
+                    ) : (
+                      displayRailName
+                    )}
+                  </span>
+                  {isRailSearchPeek ? (
+                    <span className="bb-peek-tag" title="Temporarily peeking hidden rail">
+                      peek
+                    </span>
+                  ) : null}
                   <span className="bb-rail-count">{railCountLabel}</span>
                   {rail.columns > 1 ? <span className="bb-badge">{rail.columns}×</span> : null}
                 </div>
@@ -545,13 +663,29 @@ export function RailCanvas({
               <div className="bb-rail-body">
                 {rail.sections.map((section) => {
                   const foldable = isSectionFoldable(section.id);
+                  const secKey = searchSectionKey(rail.id, section.id);
                   const sectionHiddenAnchor = hiddenSectionAnchorId(rail.id, section.id);
                   const sectionCount = hiddenAnchorCounts.get(sectionHiddenAnchor) ?? 0;
+                  const sectionSearchMatchCount =
+                    searchHighlights.foldedSectionMatchCounts.get(secKey) ?? 0;
+                  const isSectionSearchMatch = searchHighlights.matchedSectionKeys.has(secKey);
+                  const isSectionSearchCurrent =
+                    searchHighlights.activeKey === sectionMatchId(rail.id, section.id);
+                  const isSectionSearchPeek = searchPeek.sectionKey === secKey;
+                  const sectionLabelRanges =
+                    isSectionSearchMatch && searchHighlights.needle
+                      ? highlightRanges(section.label, searchHighlights.needle)
+                      : [];
                   const summary = section.diffSummary;
                   const cue = section.folded ? diffCueColor(summary) : null;
                   const headTitle = [
                     section.label,
                     sectionCount > 0 ? `${sectionCount} hidden links` : '',
+                    sectionSearchMatchCount > 0
+                      ? `${sectionSearchMatchCount} search ${
+                          sectionSearchMatchCount === 1 ? 'match' : 'matches'
+                        } inside`
+                      : '',
                     section.folded && summary.changed > 0
                       ? `${diffSummaryDescription(summary)} changed`
                       : '',
@@ -560,9 +694,21 @@ export function RailCanvas({
                     .join(' · ');
 
                   return (
-                    <div className="bb-section" key={section.id}>
+                    <div
+                      className="bb-section"
+                      key={section.id}
+                      data-bb-search-peek={isSectionSearchPeek ? 'true' : undefined}
+                    >
                       {foldable ? (
-                        <div className="bb-section-head" title={headTitle}>
+                        <div
+                          className="bb-section-head"
+                          title={headTitle}
+                          data-bb-search-match={isSectionSearchMatch ? 'true' : undefined}
+                          data-bb-search-current={isSectionSearchCurrent ? 'true' : undefined}
+                          ref={(element) => {
+                            registerSectionHead(secKey, element);
+                          }}
+                        >
                           <button
                             type="button"
                             className={`bb-section-fold${cue ? ' bb-section-fold-cue' : ''}`}
@@ -596,12 +742,27 @@ export function RailCanvas({
                           >
                             {section.folded ? '+' : '−'}
                           </button>
-                          <span className="bb-section-label">/{section.label}</span>
+                          <span className="bb-section-label">
+                            /
+                            {sectionLabelRanges.length > 0 ? (
+                              <HighlightedText text={section.label} ranges={sectionLabelRanges} />
+                            ) : (
+                              section.label
+                            )}
+                          </span>
+                          {isSectionSearchPeek ? (
+                            <span className="bb-peek-tag" title="Temporarily peeking folded section">
+                              peek
+                            </span>
+                          ) : null}
                           {section.folded ? (
                             <span className="bb-section-count">
                               {section.fileCount} files
                               {sectionCount > 0 ? (
                                 <span className="bb-hidden-count">{sectionCount}</span>
+                              ) : null}
+                              {sectionSearchMatchCount > 0 ? (
+                                <span className="bb-search-badge">{sectionSearchMatchCount}</span>
                               ) : null}
                               <DiffCounts summary={summary} />
                             </span>
