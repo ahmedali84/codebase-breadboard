@@ -72,6 +72,21 @@ export interface AnchoredScrollInput {
   readonly newZoom: number;
 }
 
+export interface CenteredScrollInput {
+  readonly point: Point;
+  readonly zoom: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  /** Extra top clearance (in viewport px) so floating overlays do not cover the target. */
+  readonly topInset?: number;
+}
+
+export interface CanvasScrollTarget {
+  readonly key: string;
+  readonly nonce: number;
+  readonly topInset: number;
+}
+
 /** Marker edge in CSS pixels: 10px for orphans, up to 20px for god files. */
 export function markerSize(normalizedSize: number): number {
   const normalized = Number.isFinite(normalizedSize) ? Math.min(1, Math.max(0, normalizedSize)) : 0;
@@ -109,6 +124,54 @@ export function anchoredScroll(input: AnchoredScrollInput): { scrollLeft: number
     scrollLeft: Math.max(0, ((input.scrollLeft + input.pointerX) / oldZoom) * newZoom - input.pointerX),
     scrollTop: Math.max(0, ((input.scrollTop + input.pointerY) / oldZoom) * newZoom - input.pointerY),
   };
+}
+
+/**
+ * Scroll offsets that center a content-space point inside the viewport at the
+ * current zoom without modifying zoom, leaving room below any top overlay.
+ */
+export function centeredScroll(input: CenteredScrollInput): { scrollLeft: number; scrollTop: number } {
+  const zoom = input.zoom > 0 ? input.zoom : 1;
+  const topInset = Math.max(0, Math.min(input.topInset ?? 0, input.viewportHeight * 0.6));
+  const visibleHeight = Math.max(40, input.viewportHeight - topInset);
+  return {
+    scrollLeft: Math.max(0, input.point.x * zoom - input.viewportWidth / 2),
+    scrollTop: Math.max(0, input.point.y * zoom - (topInset + visibleHeight / 2)),
+  };
+}
+
+/** Scroll target key for the node currently shown in the Active Node Bar. */
+export function activeNodeScrollKey(
+  pinId: string | null | undefined,
+  symbolId: string | null | undefined,
+): string | null {
+  if (symbolId) return `symbol:${symbolId}`;
+  if (pinId) return `file:${pinId}`;
+  return null;
+}
+
+/** Scroll target key for the active seed of a Focus session. */
+export function focusSeedScrollKey(
+  session: { readonly mode: 'files' | 'symbols'; readonly activeSeedId: string } | null | undefined,
+): string | null {
+  if (!session) return null;
+  return session.mode === 'symbols'
+    ? `symbol:${session.activeSeedId}`
+    : `file:${session.activeSeedId}`;
+}
+
+/**
+ * Pick the newest pending scroll target between graph search and explicit
+ * Center requests. Both share one monotonic nonce counter; returning the higher
+ * nonce prevents an older source from hijacking a newer request.
+ */
+export function resolveCanvasScrollTarget(
+  searchTarget: CanvasScrollTarget | null,
+  centerTarget: CanvasScrollTarget | null,
+): CanvasScrollTarget | null {
+  if (!searchTarget) return centerTarget;
+  if (!centerTarget) return searchTarget;
+  return centerTarget.nonce >= searchTarget.nonce ? centerTarget : searchTarget;
 }
 
 /**

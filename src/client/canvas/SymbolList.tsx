@@ -32,6 +32,7 @@ export interface SymbolListProps {
   readonly protectedOwnerSymbolIds?: ReadonlySet<string>;
   readonly searchHighlights?: CanvasSearchHighlights;
   readonly peekOwnerSymbolIds?: ReadonlySet<string>;
+  readonly centerPulseSymbol?: { readonly id: string; readonly phase: 'a' | 'b' } | null;
   readonly onPress: (id: string, additive: boolean) => void;
   readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
@@ -115,6 +116,7 @@ export function SymbolList({
   protectedOwnerSymbolIds,
   searchHighlights = EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
   peekOwnerSymbolIds,
+  centerPulseSymbol = null,
   onPress,
   onToggle,
   onContextMenu,
@@ -176,6 +178,9 @@ export function SymbolList({
             data-bb-search-match={isSearchMatch ? 'true' : undefined}
             data-bb-search-current={isSearchCurrent ? 'true' : undefined}
             data-bb-search-peek={isSearchPeek ? 'true' : undefined}
+            data-bb-center-pulse={
+              centerPulseSymbol?.id === symbol.id ? centerPulseSymbol.phase : undefined
+            }
             aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
             aria-expanded={isExpandable ? isExpanded : undefined}
             title={symbolTitle(symbol, diffStatus, isExpanded, focusMode, collapseProtected)}

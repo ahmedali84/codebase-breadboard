@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   anchoredScroll,
+  centeredScroll,
   clampZoom,
   fitZoom,
   MAX_ZOOM,
@@ -233,11 +234,13 @@ export function useCanvasViewport(enabled: boolean): CanvasViewport {
       const performScroll = () => {
         const currentViewport = viewportRef.current;
         if (!currentViewport) return;
-        const currentZoom = zoomRef.current;
-        const topInset = Math.max(0, Math.min(options?.topInset ?? 0, currentViewport.clientHeight * 0.6));
-        const visibleHeight = Math.max(40, currentViewport.clientHeight - topInset);
-        const targetLeft = Math.max(0, point.x * currentZoom - currentViewport.clientWidth / 2);
-        const targetTop = Math.max(0, point.y * currentZoom - (topInset + visibleHeight / 2));
+        const { scrollLeft: targetLeft, scrollTop: targetTop } = centeredScroll({
+          point,
+          zoom: zoomRef.current,
+          viewportWidth: currentViewport.clientWidth,
+          viewportHeight: currentViewport.clientHeight,
+          topInset: options?.topInset,
+        });
         if (typeof currentViewport.scrollTo === 'function') {
           currentViewport.scrollTo({
             left: targetLeft,

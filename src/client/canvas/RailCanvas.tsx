@@ -21,7 +21,7 @@ import {
   diffSummarySegments,
   type DiffSummary,
 } from './diff.js';
-import { type CanvasWire, type Point } from './model.js';
+import { type CanvasScrollTarget, type CanvasWire, type Point } from './model.js';
 import { elementAnchor, pinAnchor, symbolAnchor } from './measure.js';
 import {
   EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
@@ -31,6 +31,7 @@ import {
   railMatchId,
   searchSectionKey,
   sectionMatchId,
+  symbolMatchId,
   type CanvasSearchHighlights,
   type SearchPeekState,
 } from './search.js';
@@ -38,10 +39,13 @@ import { HighlightedText } from '../HighlightedText.js';
 import { PinRow, type PinDragController } from './PinRow.js';
 import { WireLayer } from './WireLayer.js';
 
-export interface CanvasScrollTarget {
+export type { CanvasScrollTarget } from './model.js';
+
+export type CenterPulsePhase = 'a' | 'b';
+
+export interface CenterPulseState {
   readonly key: string;
-  readonly nonce: number;
-  readonly topInset: number;
+  readonly phase: CenterPulsePhase;
 }
 
 export interface RailCanvasProps {
@@ -64,6 +68,7 @@ export interface RailCanvasProps {
   readonly searchHighlights?: CanvasSearchHighlights;
   readonly searchPeek?: SearchPeekState;
   readonly scrollTarget?: CanvasScrollTarget | null;
+  readonly centerPulse?: CenterPulseState | null;
   readonly onScrollToPoint?: (point: Point, topInset: number) => void;
   readonly wires: readonly CanvasWire[];
   readonly hiddenAnchorCounts: ReadonlyMap<string, number>;
@@ -213,6 +218,7 @@ export function RailCanvas({
   searchHighlights = EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
   searchPeek = EMPTY_SEARCH_PEEK,
   scrollTarget = null,
+  centerPulse = null,
   onScrollToPoint,
   wires,
   hiddenAnchorCounts,
@@ -358,12 +364,13 @@ export function RailCanvas({
     setAnchors((previous) => (anchorsEqual(previous, next) ? previous : next));
   }, [contentRef, contentSize.width, contentSize.height, wires, rails]);
 
-  // Smoothly pan the canvas to any search match once its (possibly peeked) DOM
-  // element is mounted and laid out. Keyed by nonce so manual scrolling is
-  // never overridden on unrelated re-renders.
+  // Smoothly pan the canvas to a search match or explicitly centered node once
+  // its DOM element is mounted and laid out. Keyed by a monotonic nonce so
+  // manual scrolling is never overridden on unrelated re-renders and older
+  // requests can never replay.
   React.useLayoutEffect(() => {
     if (!scrollTarget || !onScrollToPoint) return;
-    if (scrollTarget.nonce === lastScrolledNonceRef.current) return;
+    if (scrollTarget.nonce <= lastScrolledNonceRef.current) return;
     const content = contentRef.current;
     if (!content) return;
 
@@ -411,6 +418,16 @@ export function RailCanvas({
       !connectedIds.has(pinView.pin.id) &&
       !liftMuteForSearch;
 
+    const centerPulsePhase =
+      centerPulse && centerPulse.key === fileMatchId(pinView.pin.id) ? centerPulse.phase : null;
+    const centerPulseSymbol =
+      centerPulse &&
+      pinView.nodeState === 'expanded' &&
+      centerPulse.key.startsWith('symbol:') &&
+      pinView.symbols.some((symbol) => symbolMatchId(symbol.id) === centerPulse.key)
+        ? { id: centerPulse.key.slice(7), phase: centerPulse.phase }
+        : null;
+
     return (
       <PinRow
         key={pinView.pin.id}
@@ -431,6 +448,8 @@ export function RailCanvas({
         protectedOwnerSymbolIds={protectedOwnerSymbolIds}
         searchHighlights={searchHighlights}
         searchPeek={searchPeek}
+        centerPulsePhase={centerPulsePhase}
+        centerPulseSymbol={centerPulseSymbol}
         dragging={!focusMode && pinDrag?.pinId === pinView.pin.id}
         dropPosition={focusMode ? null : pinDropPosition}
         railId={rail.id}

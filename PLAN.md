@@ -25,7 +25,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
    - Triggered from the right-sidebar Guide (`+`) or via `/breadboard` in chat.
    - **Top Bar:** Active graph name (quick-switcher dropdown) · Collapse All · Refresh · Manage Graphs.
    - **Canvas:** Breadboard rails + SVG jumper wires.
-   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: node info, community/status badge, in/out degree, Copy filepath, Expand / Collapse, Expand/Collapse connected, Open in DSH preview.
+   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: clickable node title & Center icon (`c`), community/status badge, in/out degree, Copy filepath, Expand / Collapse, Expand/Collapse connected, Focus / Refocus here, Open in DSH preview.
    - **Status Bar:** Node stats (total / files / symbols; in Diff mode `+A ~M -D` + git range) · CBM sync badge · Zoom controls (`- 100% + Fit`).
 2. **Main Plugin Manager (`sidebar.panellist` + main panel)** *(Phase 5)*:
    - Unified graph list (`Map` / `Diff` badges + filter pills), active indicator, git-unavailable guard.
@@ -47,6 +47,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
   - `Wheel` → scroll vertically
   - `Shift + Wheel` → scroll horizontally
   - `Ctrl + Wheel` → zoom canvas (intercepted inside canvas with `{ passive: false }`; reset/fit in status bar).
+  - `c` (or click the **Center** icon / active node title in the Active Node Bar, or the target name in the Focus bar) → smoothly pan to center the active pin/symbol (or focus seed) at the current zoom with a brief arrival pulse.
 
 ---
 

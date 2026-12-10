@@ -19,7 +19,7 @@ import {
   selectCustomBase,
   selectCustomTarget,
 } from './diff-range.js';
-import { RailCanvas, type CanvasScrollTarget } from './canvas/RailCanvas.js';
+import { RailCanvas, type CanvasScrollTarget, type CenterPulseState } from './canvas/RailCanvas.js';
 import {
   buildRailViews,
   collapseAllNodes,
@@ -60,7 +60,14 @@ import {
   type FocusInspectTarget,
   type FocusSession,
 } from './canvas/focus.js';
-import { connectedPinIds, groupCanvasWires, selectWireEdges } from './canvas/model.js';
+import {
+  activeNodeScrollKey,
+  connectedPinIds,
+  focusSeedScrollKey,
+  groupCanvasWires,
+  resolveCanvasScrollTarget,
+  selectWireEdges,
+} from './canvas/model.js';
 import {
   applySearchPeek,
   buildCanvasSearchHighlights,
@@ -182,7 +189,20 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
   const [searchActiveIndex, setSearchActiveIndex] = React.useState<number>(0);
   const [searchPeekArmed, setSearchPeekArmed] = React.useState<boolean>(false);
   const [searchScrollNonce, setSearchScrollNonce] = React.useState<number>(0);
+  const [centerScrollRequest, setCenterScrollRequest] = React.useState<{
+    readonly key: string;
+    readonly nonce: number;
+  } | null>(null);
+  const [centerPulse, setCenterPulse] = React.useState<{
+    readonly key: string;
+    readonly nonce: number;
+  } | null>(null);
   const [searchOverlayHeight, setSearchOverlayHeight] = React.useState<number>(48);
+  const scrollNonceRef = React.useRef<number>(0);
+  const nextScrollNonce = React.useCallback(() => {
+    scrollNonceRef.current += 1;
+    return scrollNonceRef.current;
+  }, []);
 
   // A response that belongs to the previous view stays out of the canvas while
   // the new request is in flight; it still supplies workspace/Git facts for the
@@ -226,6 +246,12 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     const timer = window.setTimeout(() => setNotice(null), 1800);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  React.useEffect(() => {
+    if (!centerPulse) return;
+    const timer = window.setTimeout(() => setCenterPulse(null), 700);
+    return () => window.clearTimeout(timer);
+  }, [centerPulse]);
 
   React.useEffect(() => {
     if (!tab.visible) setMenu(null);
@@ -305,6 +331,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setSearchActiveIndex(0);
     setSearchPeekArmed(false);
     setSearchScrollNonce(0);
+    setCenterScrollRequest(null);
+    setCenterPulse(null);
     resetViewport();
   }, [cwd, resetViewport]);
 
@@ -488,6 +516,28 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         : null,
     [peekedSearchMatch, searchScrollNonce, searchOverlayHeight],
   );
+  const centerScrollTarget = React.useMemo<CanvasScrollTarget | null>(
+    () =>
+      centerScrollRequest
+        ? {
+            key: centerScrollRequest.key,
+            nonce: centerScrollRequest.nonce,
+            topInset: searchOpen ? searchOverlayHeight : 0,
+          }
+        : null,
+    [centerScrollRequest, searchOpen, searchOverlayHeight],
+  );
+  const canvasScrollTarget = React.useMemo(
+    () => resolveCanvasScrollTarget(searchScrollTarget, centerScrollTarget),
+    [searchScrollTarget, centerScrollTarget],
+  );
+  const activeCenterPulse = React.useMemo<CenterPulseState | null>(
+    () =>
+      centerPulse
+        ? { key: centerPulse.key, phase: centerPulse.nonce % 2 === 0 ? 'b' : 'a' }
+        : null,
+    [centerPulse],
+  );
 
   const selection = React.useMemo(
     () =>
@@ -612,6 +662,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setFocusInspect(null);
     setMenu(null);
     setSymbolMenu(null);
+    setCenterScrollRequest(null);
+    setCenterPulse(null);
     setView(nextView);
   }, []);
 
@@ -1036,17 +1088,19 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       const nextIndex = stepSearchIndex(clampedSearchIndex, searchResults.matches.length, delta);
       setSearchActiveIndex(nextIndex);
       setSearchPeekArmed(true);
-      setSearchScrollNonce((value) => value + 1);
+      setCenterScrollRequest(null);
+      setSearchScrollNonce(nextScrollNonce());
     },
-    [clampedSearchIndex, searchResults.matches.length],
+    [clampedSearchIndex, searchResults.matches.length, nextScrollNonce],
   );
 
   const handleSearchCommitToPill = React.useCallback(() => {
     if (searchResults.matches.length === 0) return;
     setSearchDropdownOpen(false);
     setSearchPeekArmed(true);
-    setSearchScrollNonce((value) => value + 1);
-  }, [searchResults.matches.length]);
+    setCenterScrollRequest(null);
+    setSearchScrollNonce(nextScrollNonce());
+  }, [searchResults.matches.length, nextScrollNonce]);
 
   const handleCommitSearchSelection = React.useCallback(
     (match: SearchMatch, additive: boolean) => {
@@ -1088,7 +1142,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     (match: SearchMatch, index: number, additive: boolean) => {
       setSearchActiveIndex(index);
       setSearchPeekArmed(true);
-      setSearchScrollNonce((value) => value + 1);
+      setCenterScrollRequest(null);
+      setSearchScrollNonce(nextScrollNonce());
       if (additive) {
         handleCommitSearchSelection(match, true);
         return;
@@ -1096,7 +1151,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
       // Plain click is strictly jump & peek (selection stays deliberate).
       setSearchDropdownOpen(false);
     },
-    [handleCommitSearchSelection],
+    [handleCommitSearchSelection, nextScrollNonce],
   );
 
   const handleExitFocusAndKeepSearch = React.useCallback(() => {
@@ -1104,11 +1159,33 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     setSearchActiveIndex(0);
     if (!searchDropdownOpen) {
       setSearchPeekArmed(true);
-      setSearchScrollNonce((value) => value + 1);
+      setCenterScrollRequest(null);
+      setSearchScrollNonce(nextScrollNonce());
     } else {
       setSearchPeekArmed(false);
     }
-  }, [exitFocus, searchDropdownOpen]);
+  }, [exitFocus, searchDropdownOpen, nextScrollNonce]);
+
+  const requestCenterOnKey = React.useCallback(
+    (key: string | null) => {
+      if (!key) return;
+      const nonce = nextScrollNonce();
+      setCenterScrollRequest({ key, nonce });
+      setCenterPulse({ key, nonce });
+    },
+    [nextScrollNonce],
+  );
+
+  const activeCenterKey = activeNodeScrollKey(barPin?.id, barSymbol?.id);
+  const focusSeedKey = focusSeedScrollKey(focusSession);
+
+  const handleCenterActive = React.useCallback(() => {
+    requestCenterOnKey(activeCenterKey);
+  }, [requestCenterOnKey, activeCenterKey]);
+
+  const handleCenterFocusSeed = React.useCallback(() => {
+    requestCenterOnKey(focusSeedKey);
+  }, [requestCenterOnKey, focusSeedKey]);
 
   const scrollToPoint = viewport.scrollToPoint;
   const handleScrollToPoint = React.useCallback(
@@ -1123,9 +1200,10 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     rootRef.current?.focus({ preventScroll: true });
   }, []);
 
-  // Scoped keyboard shortcuts for graph search (`/`, `Ctrl+F`, `n`, `Shift+N`,
-  // `Enter`, `Ctrl+Enter`, `Esc`). Never fires unless focus is inside the
-  // Breadboard pane so DSH chat input and other panes remain completely untouched.
+  // Scoped keyboard shortcuts for canvas navigation & graph search (`/`,
+  // `Ctrl+F`, `c`, `n`, `Shift+N`, `Enter`, `Ctrl+Enter`, `Esc`). Never fires
+  // unless focus is inside the Breadboard pane so DSH chat input and other
+  // panes remain completely untouched.
   React.useEffect(() => {
     if (!tab.visible || !graph) return;
 
@@ -1180,6 +1258,20 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         return;
       }
 
+      if (
+        !searchDropdownOpen &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'c' &&
+        activeCenterKey !== null
+      ) {
+        event.preventDefault();
+        requestCenterOnKey(activeCenterKey);
+        return;
+      }
+
       if (!searchOpen) return;
 
       if (searchDropdownOpen) return;
@@ -1205,7 +1297,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
         if (!canvasFocused) return;
         event.preventDefault();
         setSearchPeekArmed(true);
-        setSearchScrollNonce((value) => value + 1);
+        setCenterScrollRequest(null);
+        setSearchScrollNonce(nextScrollNonce());
         handleCommitSearchSelection(activeSearchMatch, event.ctrlKey || event.metaKey);
       }
     };
@@ -1220,10 +1313,13 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
     searchOpen,
     searchDropdownOpen,
     activeSearchMatch,
+    activeCenterKey,
     openSearch,
     closeSearch,
     handleSearchStep,
     handleCommitSearchSelection,
+    requestCenterOnKey,
+    nextScrollNonce,
     viewport.viewportRef,
   ]);
 
@@ -1902,6 +1998,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           hiddenAnchorCount={focusedResult.hiddenAnchorCount}
           backLabel={focusBackLabel}
           onBack={handleFocusBack}
+          onCenterTarget={handleCenterFocusSeed}
         />
       ) : null}
 
@@ -2017,7 +2114,8 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
                       protectedOwnerSymbolIds={protectedContainers.ownerSymbolIds}
                       searchHighlights={searchHighlights}
                       searchPeek={searchPeek}
-                      scrollTarget={searchScrollTarget}
+                      scrollTarget={canvasScrollTarget}
+                      centerPulse={activeCenterPulse}
                       onScrollToPoint={handleScrollToPoint}
                       wires={canvasWires}
                       hiddenAnchorCounts={hiddenAnchorCounts}
@@ -2062,6 +2160,7 @@ export function BreadboardTab({ rpc, sessionId, useSessions, useTabInfo }: Bread
           expandProtectedReason={barExpandProtectedReason}
           connectedDisabledReason={barConnectedDisabledReason}
           onClear={clearSelection}
+          onCenter={handleCenterActive}
           onToggleExpand={handleToggleActive}
           onToggleConnected={() => handleToggleConnectedSymbols(activeConnectedSummary)}
           onEnterFocus={handleEnterFocus}

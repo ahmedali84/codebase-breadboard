@@ -60,6 +60,8 @@ export interface PinRowProps {
   readonly protectedOwnerSymbolIds: ReadonlySet<string>;
   readonly searchHighlights?: CanvasSearchHighlights;
   readonly searchPeek?: SearchPeekState;
+  readonly centerPulsePhase?: 'a' | 'b' | null;
+  readonly centerPulseSymbol?: { readonly id: string; readonly phase: 'a' | 'b' } | null;
   readonly dragging: boolean;
   readonly dropPosition: DropPosition | null;
   readonly railId: string;
@@ -128,6 +130,8 @@ const PinRow = React.memo(function PinRow({
   protectedOwnerSymbolIds,
   searchHighlights = EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
   searchPeek = EMPTY_SEARCH_PEEK,
+  centerPulsePhase = null,
+  centerPulseSymbol = null,
   dragging,
   dropPosition,
   railId,
@@ -219,6 +223,7 @@ const PinRow = React.memo(function PinRow({
         data-bb-search-match={isSearchMatch ? 'true' : undefined}
         data-bb-search-current={isSearchCurrent ? 'true' : undefined}
         data-bb-search-peek={isSearchPeek ? 'true' : undefined}
+        data-bb-center-pulse={centerPulsePhase ?? undefined}
         data-bb-pin={pin.id}
         data-bb-node-state={isExpandable ? nodeState : undefined}
         data-bb-diff={pin.diffStatus ?? undefined}
@@ -291,6 +296,7 @@ const PinRow = React.memo(function PinRow({
           protectedOwnerSymbolIds={protectedOwnerSymbolIds}
           searchHighlights={searchHighlights}
           peekOwnerSymbolIds={searchPeek.ownerSymbolIds}
+          centerPulseSymbol={centerPulseSymbol}
           onPress={onSymbolPress}
           onToggle={onSymbolToggle}
           onContextMenu={onSymbolContextMenu}

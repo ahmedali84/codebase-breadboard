@@ -163,6 +163,7 @@ export interface FocusBarProps {
   readonly hiddenAnchorCount: number;
   readonly backLabel: string | null;
   readonly onBack: () => void;
+  readonly onCenterTarget: () => void;
 }
 
 export function FocusBar({
@@ -172,6 +173,7 @@ export function FocusBar({
   hiddenAnchorCount,
   backLabel,
   onBack,
+  onCenterTarget,
 }: FocusBarProps) {
   const countText = `showing ${visibleFileCount} of ${totalFileCount} ${
     totalFileCount === 1 ? 'file' : 'files'
@@ -199,9 +201,15 @@ export function FocusBar({
         ) : null}
         <span className="bb-focusbar-dot" aria-hidden="true" />
         <span className="bb-focusbar-label">Focus</span>
-        <span className="bb-focusbar-target" title={targetLabel}>
+        <button
+          type="button"
+          className="bb-focusbar-target"
+          onClick={onCenterTarget}
+          title={`Center ${targetLabel} on canvas`}
+          aria-label={`Center ${targetLabel} on canvas`}
+        >
           {targetLabel}
-        </span>
+        </button>
       </span>
       <span className="bb-focusbar-count" title={countTitle}>
         {countText}
@@ -227,6 +235,7 @@ export interface ActiveNodeBarProps {
   readonly expandProtectedReason: string | null;
   readonly connectedDisabledReason: string | null;
   readonly onClear: () => void;
+  readonly onCenter: () => void;
   readonly onToggleExpand: () => void;
   readonly onToggleConnected: () => void;
   readonly onEnterFocus: () => void;
@@ -235,6 +244,21 @@ export interface ActiveNodeBarProps {
 }
 
 type CopyState = 'idle' | 'copied' | 'error';
+
+function CenterIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width={14} height={14} fill="none" aria-hidden="true" focusable="false">
+      <circle cx="8" cy="8" r="4.25" stroke="currentColor" strokeWidth={1.25} />
+      <circle cx="8" cy="8" r="1.25" fill="currentColor" />
+      <path
+        d="M8 1.5V3.75M8 12.25V14.5M1.5 8H3.75M12.25 8H14.5"
+        stroke="currentColor"
+        strokeWidth={1.25}
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 function CopyIcon() {
   return (
@@ -287,6 +311,7 @@ export function ActiveNodeBar({
   expandProtectedReason,
   connectedDisabledReason,
   onClear,
+  onCenter,
   onToggleExpand,
   onToggleConnected,
   onEnterFocus,
@@ -330,6 +355,11 @@ export function ActiveNodeBar({
     ? (symbol.diffStatus ?? (pin.diffStatus !== undefined ? 'unchanged' : undefined))
     : pin.diffStatus;
 
+  const activeLabel = symbol ? symbolDisplayName(symbol) : pin.fileName;
+  const activeTitle = symbol
+    ? `${activeLabel} in ${pin.filePath}\nClick to center on canvas (C)`
+    : `${pin.filePath}\nClick to center on canvas (C)`;
+
   return (
     <div
       className="bb-activebar"
@@ -337,22 +367,25 @@ export function ActiveNodeBar({
       aria-label={symbol ? 'Active breadboard symbol' : 'Active breadboard pin'}
     >
       <div className="bb-active-row">
-        <span
-          className="bb-active-marker"
-          style={{
-            borderColor: tone.color,
-            borderStyle: tone.dashed ? 'dashed' : 'solid',
-            backgroundColor: tone.filled ? `${tone.color}33` : 'transparent',
-            opacity: tone.dimmed ? 0.55 : undefined,
-          }}
-          aria-hidden="true"
-        />
-        <span
-          className="bb-active-name"
-          title={symbol ? `${symbolDisplayName(symbol)} in ${pin.filePath}` : pin.filePath}
+        <button
+          type="button"
+          className="bb-active-title"
+          onClick={onCenter}
+          title={activeTitle}
+          aria-label={`Center ${activeLabel} on canvas`}
         >
-          {symbol ? symbolDisplayName(symbol) : pin.fileName}
-        </span>
+          <span
+            className="bb-active-marker"
+            style={{
+              borderColor: tone.color,
+              borderStyle: tone.dashed ? 'dashed' : 'solid',
+              backgroundColor: tone.filled ? `${tone.color}33` : 'transparent',
+              opacity: tone.dimmed ? 0.55 : undefined,
+            }}
+            aria-hidden="true"
+          />
+          <span className="bb-active-name">{activeLabel}</span>
+        </button>
         {symbol ? <span className="bb-badge">{symbol.kind}</span> : null}
         {focusMode ? (
           <span className={`bb-badge${isFocusSeedNode ? ' bb-badge-focus' : ''}`}>
@@ -373,6 +406,15 @@ export function ActiveNodeBar({
           <span className="bb-badge">orphan</span>
         ) : null}
         <span className="bb-active-actions">
+          <button
+            type="button"
+            className="bb-iconbtn bb-centerbtn"
+            title="Center on canvas (C)"
+            aria-label="Center on canvas"
+            onClick={onCenter}
+          >
+            <CenterIcon />
+          </button>
           <button
             type="button"
             className="bb-iconbtn bb-copybtn"

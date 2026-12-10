@@ -1,14 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  activeNodeScrollKey,
   anchoredScroll,
   buildWirePath,
+  centeredScroll,
   clampZoom,
   connectedPinIds,
   fitZoom,
+  focusSeedScrollKey,
   groupCanvasWires,
   MAX_ZOOM,
   MIN_ZOOM,
   markerSize,
+  resolveCanvasScrollTarget,
   selectWireEdges,
   wireDots,
   WIRE_IN_COLOR,
@@ -76,6 +80,102 @@ describe('zoom math', () => {
     });
     expect(result.scrollLeft).toBeGreaterThanOrEqual(0);
     expect(result.scrollTop).toBeGreaterThanOrEqual(0);
+  });
+
+  test('centeredScroll places the target point at the viewport center at the current zoom', () => {
+    expect(
+      centeredScroll({
+        point: { x: 500, y: 400 },
+        zoom: 1,
+        viewportWidth: 400,
+        viewportHeight: 600,
+      }),
+    ).toEqual({ scrollLeft: 300, scrollTop: 100 });
+
+    // Preserves non-unit zoom without rescaling back to 100%.
+    expect(
+      centeredScroll({
+        point: { x: 500, y: 400 },
+        zoom: 1.5,
+        viewportWidth: 400,
+        viewportHeight: 600,
+      }),
+    ).toEqual({ scrollLeft: 550, scrollTop: 300 });
+
+    expect(
+      centeredScroll({
+        point: { x: 500, y: 400 },
+        zoom: 0.5,
+        viewportWidth: 400,
+        viewportHeight: 600,
+      }),
+    ).toEqual({ scrollLeft: 50, scrollTop: 0 });
+  });
+
+  test('centeredScroll respects topInset clearance and clamps near the origin', () => {
+    // Visible height = 600 - 100 = 500; center y in viewport = 100 + 250 = 350.
+    expect(
+      centeredScroll({
+        point: { x: 400, y: 500 },
+        zoom: 1,
+        viewportWidth: 400,
+        viewportHeight: 600,
+        topInset: 100,
+      }),
+    ).toEqual({ scrollLeft: 200, scrollTop: 150 });
+
+    // Excessive topInset is capped at 60% of viewport height (360px -> visible 240px -> y=480).
+    expect(
+      centeredScroll({
+        point: { x: 400, y: 700 },
+        zoom: 1,
+        viewportWidth: 400,
+        viewportHeight: 600,
+        topInset: 999,
+      }),
+    ).toEqual({ scrollLeft: 200, scrollTop: 220 });
+
+    // Near top-left edge clamps cleanly to 0 rather than going negative.
+    expect(
+      centeredScroll({
+        point: { x: 20, y: 30 },
+        zoom: 1,
+        viewportWidth: 400,
+        viewportHeight: 600,
+      }),
+    ).toEqual({ scrollLeft: 0, scrollTop: 0 });
+  });
+});
+
+describe('center scroll target resolution', () => {
+  test('activeNodeScrollKey prefers active symbol over its parent file pin', () => {
+    expect(activeNodeScrollKey(null, null)).toBeNull();
+    expect(activeNodeScrollKey('src/app.ts', null)).toBe('file:src/app.ts');
+    expect(activeNodeScrollKey('src/app.ts', 'sym.render')).toBe('symbol:sym.render');
+  });
+
+  test('focusSeedScrollKey tracks the active seed across file and symbol focus modes', () => {
+    expect(focusSeedScrollKey(null)).toBeNull();
+    expect(focusSeedScrollKey({ mode: 'files', activeSeedId: 'src/app.ts' })).toBe(
+      'file:src/app.ts',
+    );
+    expect(focusSeedScrollKey({ mode: 'symbols', activeSeedId: 'sym.render' })).toBe(
+      'symbol:sym.render',
+    );
+  });
+
+  test('resolveCanvasScrollTarget picks the newest scroll target by monotonic nonce', () => {
+    const search = { key: 'file:a.ts', nonce: 3, topInset: 48 };
+    const center = { key: 'symbol:fn.b', nonce: 4, topInset: 0 };
+
+    expect(resolveCanvasScrollTarget(null, null)).toBeNull();
+    expect(resolveCanvasScrollTarget(search, null)).toBe(search);
+    expect(resolveCanvasScrollTarget(null, center)).toBe(center);
+    expect(resolveCanvasScrollTarget(search, center)).toBe(center);
+    expect(resolveCanvasScrollTarget({ ...search, nonce: 5 }, center)).toEqual({
+      ...search,
+      nonce: 5,
+    });
   });
 });
 
