@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { GitCommitSummary } from '../src/shared/types.js';
+import type { GitCommitSummary } from '@breadboard/core';
 import {
   WORKTREE_OPTION_ID,
   baseCommitOptions,
@@ -10,7 +10,7 @@ import {
   selectCustomBase,
   selectCustomTarget,
   targetCommitOptions,
-} from '../src/client/diff-range.js';
+} from '@breadboard/ui/logic';
 
 const COMMITS: readonly GitCommitSummary[] = [
   {

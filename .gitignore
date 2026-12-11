@@ -4,6 +4,8 @@ node_modules/
 
 # Build output (regenerate with `bun run build`)
 dist/
+packages/*/dist/
+hosts/*/dist/
 
 # Local env / editor noise
 .env

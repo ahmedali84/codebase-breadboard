@@ -27,15 +27,15 @@ import {
   withNodeState,
   withSymbolState,
   type RailView,
-} from '../src/client/canvas/layout.js';
-import { nodeActionAvailability } from '../src/client/canvas/node-actions.js';
-import { projectCbmGraph } from '../src/host/projection.js';
+} from '@breadboard/ui/logic';
+import { nodeActionAvailability } from '@breadboard/ui/logic';
+import { projectCbmGraph } from '@breadboard/core';
 import {
   emptyGraphUiState,
   normalizeGraphUiState,
   type BreadboardDiffStatus,
   type BreadboardGraphUiState,
-} from '../src/shared/types.js';
+} from '@breadboard/core';
 
 const rawGraph = {
   nodes: [

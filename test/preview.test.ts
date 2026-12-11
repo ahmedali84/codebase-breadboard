@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { previewLine, sessionFileAddress } from '../src/client/preview.js';
+import { previewLine, sessionFileAddress } from '../hosts/dsh/src/preview.js';
 
 describe('sessionFileAddress', () => {
   test('builds a session-scoped file address', () => {

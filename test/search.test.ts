@@ -7,9 +7,9 @@ import {
   setSectionFolded,
   withNodeState,
   withSymbolState,
-} from '../src/client/canvas/layout.js';
-import { createFocusSession, focusedVisiblePinIds } from '../src/client/canvas/focus.js';
-import { connectedPinIds } from '../src/client/canvas/model.js';
+} from '@breadboard/ui/logic';
+import { createFocusSession, focusedVisiblePinIds } from '@breadboard/ui/logic';
+import { connectedPinIds } from '@breadboard/ui/logic';
 import {
   applySearchPeek,
   buildCanvasSearchHighlights,
@@ -29,15 +29,15 @@ import {
   stepSearchIndex,
   symbolKindBadge,
   symbolMatchId,
-} from '../src/client/canvas/search.js';
+} from '@breadboard/ui/logic';
 import type {
   BreadboardPin,
   BreadboardRail,
   BreadboardSymbol,
   BreadboardSymbolEdge,
   ProjectedGraph,
-} from '../src/shared/types.js';
-import { emptyGraphUiState } from '../src/shared/types.js';
+} from '@breadboard/core';
+import { emptyGraphUiState } from '@breadboard/core';
 
 function makeSymbol(id: string, overrides: Partial<BreadboardSymbol> = {}): BreadboardSymbol {
   return {

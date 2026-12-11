@@ -1,0 +1,12 @@
+{
+  "name": "breadboard",
+  "displayName": "Breadboard",
+  "version": "0.1.0",
+  "description": "Visualize workspace codebases as vertical electronic breadboard graphs with directed jumper wires, Git diff overlays, focus mode, graph search, and AI custom community lenses powered by codebase-memory-mcp (CBM).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Breadboard for this workspace",
+    "Group this codebase into architectural layers in Breadboard",
+    "Inspect the Breadboard graph summary and identify the highest-coupling hubs"
+  ]
+}

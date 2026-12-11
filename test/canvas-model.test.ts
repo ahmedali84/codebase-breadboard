@@ -17,8 +17,8 @@ import {
   wireDots,
   WIRE_IN_COLOR,
   WIRE_OUT_COLOR,
-} from '../src/client/canvas/model.js';
-import type { BreadboardEdge } from '../src/shared/types.js';
+} from '@breadboard/ui/logic';
+import type { BreadboardEdge } from '@breadboard/core';
 
 function edge(source: string, target: string): BreadboardEdge {
   return { id: `${source}->${target}`, source, target, weight: 1, relations: { imports: 1 } };

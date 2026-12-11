@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { detectCommunities } from '../src/host/louvain.js';
+import { detectCommunities } from '@breadboard/core';
 
 describe('detectCommunities (Louvain)', () => {
   test('separates two densely connected cliques into distinct communities', () => {

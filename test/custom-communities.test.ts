@@ -8,7 +8,7 @@ import {
   readCommunitySchemes,
   saveCustomCommunityScheme,
   slugifySchemeId,
-} from '../src/host/communities.js';
+} from '@breadboard/core';
 import {
   applyCommunityLensToGraph,
   buildLegendItems,
@@ -16,8 +16,8 @@ import {
   computeCustomSchemeStaleness,
   evaluateCommunityLens,
   UNCLUSTERED_COLOR,
-} from '../src/shared/lenses.js';
-import type { BreadboardPin, CustomCommunityScheme, ProjectedGraph } from '../src/shared/types.js';
+} from '@breadboard/core';
+import type { BreadboardPin, CustomCommunityScheme, ProjectedGraph } from '@breadboard/core';
 
 const temporaryDirectories: string[] = [];
 

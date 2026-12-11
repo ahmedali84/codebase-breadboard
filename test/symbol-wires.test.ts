@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   hiddenRailAnchorId,
   symbolAnchorId,
-} from '../src/client/canvas/layout.js';
+} from '@breadboard/ui/logic';
 import {
   applyConnectedSymbolsAction,
   buildSymbolWireSelection,
@@ -11,15 +11,15 @@ import {
   directOwnerChildSymbolIds,
   directPinChildSymbolIds,
   toggleSymbolSelection,
-} from '../src/client/canvas/symbol-wires.js';
+} from '@breadboard/ui/logic';
 import type {
   BreadboardEdge,
   BreadboardGraphUiState,
   BreadboardPin,
   BreadboardSymbol,
   BreadboardSymbolEdge,
-} from '../src/shared/types.js';
-import { emptyGraphUiState } from '../src/shared/types.js';
+} from '@breadboard/core';
+import { emptyGraphUiState } from '@breadboard/core';
 
 function symbol(id: string): BreadboardSymbol {
   return {

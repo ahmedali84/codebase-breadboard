@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { applyDiffOverlay, classifySymbolDiff } from '../src/host/diff-overlay.js';
-import type { GitDiffHunk } from '../src/host/git-diff.js';
-import { projectCbmGraph } from '../src/host/projection.js';
-import type { BreadboardPin, ProjectedGraph } from '../src/shared/types.js';
+import { applyDiffOverlay, classifySymbolDiff } from '@breadboard/core';
+import type { GitDiffHunk } from '@breadboard/core';
+import { projectCbmGraph } from '@breadboard/core';
+import type { BreadboardPin, ProjectedGraph } from '@breadboard/core';
 
 const rawGraph = {
   builtAtCommit: 'abc123',

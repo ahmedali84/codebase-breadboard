@@ -12,19 +12,19 @@ import {
   pruneFocusSession,
   pushFocusHistory,
   resolveVisibleFocusInspect,
-} from '../src/client/canvas/focus.js';
+} from '@breadboard/ui/logic';
 import {
   buildRailViews,
   hiddenRailAnchorId,
   hiddenSectionAnchorId,
-} from '../src/client/canvas/layout.js';
+} from '@breadboard/ui/logic';
 import type {
   BreadboardPin,
   BreadboardRail,
   BreadboardSymbol,
   ProjectedGraph,
-} from '../src/shared/types.js';
-import { emptyGraphUiState } from '../src/shared/types.js';
+} from '@breadboard/core';
+import { emptyGraphUiState } from '@breadboard/core';
 
 function makeSymbol(id: string, overrides: Partial<BreadboardSymbol> = {}): BreadboardSymbol {
   return {

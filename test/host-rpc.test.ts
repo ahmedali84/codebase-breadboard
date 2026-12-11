@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BREADBOARD_API_PATH } from '../src/shared/types.js';
-import { parseGitRecencyLogZ } from '../src/host/git-diff.js';
-import { apply } from '../src/host/index.js';
+import { parseGitRecencyLogZ } from '@breadboard/core';
+import { BREADBOARD_API_PATH } from '../hosts/dsh/src/constants.js';
+import { apply } from '../hosts/dsh/src/host.js';
 
 interface RegisteredRoute {
   readonly path: string;

@@ -12,7 +12,7 @@ if ! command -v bun >/dev/null 2>&1; then
 fi
 
 # The build reads the working tree; warn when that differs from the index.
-if [ -n "$(git diff --name-only -- src scripts locale package.json 2>/dev/null)" ]; then
+if [ -n "$(git diff --name-only -- packages hosts scripts package.json 2>/dev/null)" ]; then
   printf '%s\n' "[breadboard] note: verifying the working tree (you also have unstaged changes)." >&2
 fi
 

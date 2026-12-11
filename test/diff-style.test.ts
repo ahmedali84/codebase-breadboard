@@ -12,8 +12,8 @@ import {
   pinTone,
   summarizeDiffPins,
   symbolTone,
-} from '../src/client/canvas/diff.js';
-import type { BreadboardDiffStatus, BreadboardPin, BreadboardSymbol } from '../src/shared/types.js';
+} from '@breadboard/ui/logic';
+import type { BreadboardDiffStatus, BreadboardPin, BreadboardSymbol } from '@breadboard/core';
 
 function pin(diffStatus?: BreadboardDiffStatus, isOrphan = false): BreadboardPin {
   return {

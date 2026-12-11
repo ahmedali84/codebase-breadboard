@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { clampMenuPosition } from '../src/client/menu.js';
+import { clampMenuPosition } from '@breadboard/ui/logic';
 
 const container = { width: 320, height: 500 };
 const menu = { width: 200, height: 180 };

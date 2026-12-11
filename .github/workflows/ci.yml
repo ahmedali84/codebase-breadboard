@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build plugin bundles
+    name: Build and verify monorepo bundles
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +19,14 @@ jobs:
         with:
           bun-version: latest
 
-      # Build plus the same artifact assertions the pre-commit hook runs.
-      # dist/ is not committed, so this is the only signal CI can give.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      # Build plus the same tests & artifact assertions the pre-commit hook runs.
+      # dist/ directories are not committed, so this is the only signal CI can give.
       - name: Build and verify
         run: bun run verify

@@ -65,12 +65,13 @@ Everything lives inside one side-panel tab — no separate main-panel manager or
 
 ---
 
-## 3. Tech Stack
+## 3. Tech Stack & Monorepo Structure
 
-- **Core (`src/shared/` + engine modules in `src/host/`):** Harness-agnostic TypeScript for CBM indexing, SQLite graph projection, Git diff/recency overlays, deterministic Leiden clustering, built-in & custom community lenses, and canvas layout/wire geometry.
-- **DSH Host Adapter (`src/host/index.ts` → `dist/index.js`):** Compiled with Bun to zero-dependency Node ESM. Uses Cordis `connection.fetch` (`/api/breadboard`), `commands`, `tools`, `workingDirectory`, the `codebase-memory-mcp` CLI binary, and built-in `node:sqlite` (with a `bun:sqlite` shim for `bun test`).
-- **DSH Client Adapter (`src/client/` → `dist/client.js`):** TypeScript + TSX bundled with esbuild into DSH’s `window.__ModuleLoader__.load` format, using DSH’s injected `React` and `--dsw-alias-*` theme tokens exclusively (no imports of internal DSH UI packages).
-- **Graph Rendering:** Hybrid HTML/CSS flex rails + single `pointer-events: none` SVG Bézier wire overlay.
+- **Core (`packages/core` — `@breadboard/core`, `@breadboard/core/shared`):** Harness-agnostic TypeScript for CBM indexing, SQLite graph projection (`node:sqlite` in Node / `bun:sqlite` in tests), Git diff/recency overlays, deterministic Leiden clustering, built-in & custom community lenses, parameterized isolated per-harness storage (`dataRoot`), and unified `BreadboardService` (UI RPCs + 4 LLM agent tools).
+- **Canvas UI (`packages/ui` — `@breadboard/ui`, `@breadboard/ui/logic`):** Host-agnostic React canvas (`<BreadboardApp host={BreadboardHost} />`), hybrid HTML/CSS flex rails + single `pointer-events: none` SVG Bézier wire overlay, and 17 semantic `--bb-*` CSS theme tokens bridged to each host's palette.
+- **MCP App (`packages/mcp-app` — `@breadboard/mcp-app`):** Reusable MCP Apps (`@modelcontextprotocol/ext-apps`) stdio server + single-file HTML bundle (`ui://breadboard/app.html`) exposing `open_breadboard` (with Antigravity's `com.google.antigravity/ui` `aux_pane` entrypoint), the 4 model-visible tools, and 10 `visibility: ["app"]` UI RPC tools.
+- **DSH Host (`hosts/dsh` — `dsh-breadboard-graph`):** Zero-runtime-dependency Cordis host (`dist/index.js`) + native React client (`dist/client.js` in DSH's `window.__ModuleLoader__.load` format, using host-injected React and `.bb-theme-dsh` → `--dsw-alias-*` tokens).
+- **Antigravity Host (`hosts/antigravity`):** Self-contained Antigravity plugin (`plugin.json`, `mcp_config.json`, `skills/breadboard/SKILL.md`, `dist/server.mjs` + `dist/app.html`) storing isolated workspace data under `${PLUGIN_DATA}`.
 
 ---
 
@@ -113,6 +114,6 @@ Everything lives inside one side-panel tab — no separate main-panel manager or
 6. **Phase 6 — Polish, Testing & Bug Fixes** *(Current)*
    - Stabilize the feature-complete panel through focused polishing, regression testing, and bug fixes.
    - Candidate polish ideas: hover wire previews, off-screen wire jump indicators, additional keyboard shortcuts (beyond `/`, `Ctrl+F`, `c`, `n`/`Shift+N`, `Esc`), and debounced working-tree diff auto-refresh.
-7. **Phase 7 — Multi-Harness Support** *(Planned)*
-   - Decouple Breadboard’s core engine and React canvas UI from DSH-specific host/client APIs (Cordis RPC, DSH CSS tokens, preview/session hooks) behind clean host and client adapter interfaces, keeping everything inside the same self-contained panel model (with an MCP server / local bridge where needed).
-   - Extend support to additional desktop coding harnesses: **OpenCode**, **Antigravity**, **Claude**, and **Codex**.
+7. **Phase 7 — Multi-Harness Support** *(In progress)*
+   - **7A (done):** Bun workspaces monorepo (`packages/core`, `packages/ui`, `packages/mcp-app`, `hosts/dsh`, `hosts/antigravity`), isolated per-harness storage (`dataRoot`), unified `BreadboardService`, `BreadboardHost` + `--bb-*` CSS token layer, DSH native adapter migration, and Antigravity Desktop MCP App right-side panel (`aux_pane`) support.
+   - **7B (planned):** Extend to **OpenCode Desktop** (`hosts/opencode` via `./gui-experimental` `region: "side"` SolidJS panel hosting `AppBridge` + `iframe` with `@breadboard/mcp-app`), and future desktop harnesses (**Claude**, **Codex**) as persistent side-panel surfaces mature.

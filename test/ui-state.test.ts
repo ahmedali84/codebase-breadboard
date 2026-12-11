@@ -6,8 +6,8 @@ import {
   readGraphUiState,
   sanitizeGraphUiState,
   writeGraphUiState,
-} from '../src/host/ui-state.js';
-import { emptyGraphUiState } from '../src/shared/types.js';
+} from '@breadboard/core';
+import { emptyGraphUiState } from '@breadboard/core';
 
 const temporaryDirectories: string[] = [];
 

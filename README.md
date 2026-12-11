@@ -1,6 +1,7 @@
-# dsh-breadboard-graph (Breadboard)
+# Breadboard — Codebase Visualizer
 
-A DeepSeek Harness plugin that visualizes a workspace codebase as a vertical
+A multi-harness desktop coding plugin (**DSH** and **Antigravity Desktop**, with
+OpenCode Desktop planned) that visualizes a workspace codebase as a vertical
 electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp)
@@ -48,31 +49,57 @@ identity unambiguous.
 
 ## Install locally
 
-The package is `private: true` and is meant to be linked from a checkout:
+First install workspace dependencies and build all host bundles from the repo root:
 
 ```sh
-dsh plugin --profile web add /path/to/breadboard
+bun install
+bun run verify
 ```
 
-or, with the agent's `plugin_manager`, install the absolute package directory as
+### DeepSeek Harness (DSH)
+
+The DSH package lives in [`hosts/dsh`](hosts/dsh) (`private: true`, zero runtime
+dependencies) and is meant to be linked from a checkout:
+
+```sh
+dsh plugin --profile web add /path/to/breadboard/hosts/dsh
+```
+
+or, with the agent's `plugin_manager`, install `/path/to/breadboard/hosts/dsh` as
 a bundle. DSH appends `dsh-breadboard-graph` to the profile's bundle list because
 the manifest declares `dsh.bundle`.
 
 Restart `dsh web` (or let HMR recompose) and open the Breadboard tab from the
 right sidebar, or run `/breadboard` in a session.
 
+### Antigravity Desktop
+
+The Antigravity plugin lives in [`hosts/antigravity`](hosts/antigravity) and
+renders in Antigravity's right-side auxiliary pane (`aux_pane`) via MCP Apps:
+
+```sh
+mkdir -p ~/.gemini/config/plugins
+ln -sfn /path/to/breadboard/hosts/antigravity ~/.gemini/config/plugins/breadboard
+```
+
+Open **Breadboard** from the right-side panel `+` menu or ask the agent to open
+Breadboard for your workspace. See [`hosts/antigravity/README.md`](hosts/antigravity/README.md)
+for rebuild/refresh and Antigravity smoke-test details.
+
 ## Develop
 
 ```sh
+bun install             # install workspace dependencies (MCP SDK + React for mcp-app)
 bun run hooks:install   # once per clone: pre-commit build check
-bun test                # geometry, layout, symbol-wire, selection, preview, projection, diff and UI-state tests
-bun run build           # dist/index.js + dist/client.js
-bun run verify          # tests + build + artifact and identity assertions
+bun test                # core, UI logic, DSH RPC, and MCP App protocol tests
+bun run build           # build hosts/dsh/dist and hosts/antigravity/dist
+bun run verify          # tests + builds + artifact & live Node stdio checks
 ```
 
-`dist/` is gitignored and loaded live through the profile's `link:` dependency.
-The pre-commit hook and CI only prove that the bundle builds; they do not prove
-that the tab renders or that CBM indexing works.
+Each `hosts/*/dist/` directory is gitignored build output. Each harness keeps
+its own isolated data directory (CBM SQLite cache, `ui-state.json`,
+`communities.json`): `$DSH_PROFILE_DIR/data/breadboard/` for DSH and
+`${PLUGIN_DATA}` for Antigravity.
 
 ## Manual smoke test
 

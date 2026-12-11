@@ -1,53 +1,19 @@
 {
-  "name": "dsh-breadboard-graph",
+  "name": "breadboard-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "Visualize workspace codebases as vertical breadboard graphs powered by codebase-memory-mcp (CBM).",
+  "description": "Multi-harness Breadboard codebase visualizer monorepo powered by codebase-memory-mcp (CBM).",
   "type": "module",
-  "main": "./dist/index.js",
-  "exports": {
-    ".": "./dist/index.js",
-    "./client": "./dist/client.js",
-    "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
-  },
-  "files": [
-    "dist/index.js",
-    "dist/client.js",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg",
-    "README.md"
-  ],
-  "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0"
-  },
-  "keywords": [
-    "dsh-plugin",
-    "deepseek-harness",
-    "codebase-memory-mcp",
-    "codebase-visualization"
+  "workspaces": [
+    "packages/*",
+    "hosts/dsh"
   ],
   "scripts": {
     "build": "bun scripts/build.mjs",
+    "build:dsh": "bun scripts/build.mjs dsh",
+    "build:antigravity": "bun scripts/build.mjs antigravity",
+    "test": "bun test",
     "verify": "bun test && bun scripts/build.mjs && bun scripts/verify-dist.mjs",
-    "hooks:install": "git config core.hooksPath .githooks",
-    "test": "bun test"
-  },
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-sidebar-right",
-        "@deepseek-ai/dsh-client-ui-session",
-        "@deepseek-ai/dsh-client-connection",
-        "@deepseek-ai/dsh-client-ui-commands"
-      ]
-    }
+    "hooks:install": "git config core.hooksPath .githooks"
   }
 }

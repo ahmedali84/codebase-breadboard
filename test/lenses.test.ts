@@ -11,14 +11,14 @@ import {
   resolvePinCommunityLabel,
   UNCLUSTERED_COLOR,
   withLensPreference,
-} from '../src/shared/lenses.js';
+} from '@breadboard/core';
 import {
   emptyGraphUiState,
   type BreadboardEdge,
   type BreadboardPin,
   type ProjectedGraph,
   type WorkspaceGitRecencyResponse,
-} from '../src/shared/types.js';
+} from '@breadboard/core';
 
 function makePin(
   id: string,

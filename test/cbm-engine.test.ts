@@ -3,15 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { BreadboardEngine, CBM_INSTALL_COMMAND } from '../src/host/cbm-runner.js';
+import { BreadboardEngine, CBM_INSTALL_COMMAND } from '@breadboard/core';
 
 const temporaryDirectories: string[] = [];
-const previousProfile = process.env.DSH_PROFILE_DIR;
 
 afterEach(() => {
-  if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR;
-  else process.env.DSH_PROFILE_DIR = previousProfile;
-
   for (const directory of temporaryDirectories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -45,7 +41,7 @@ function makeTempGitRepo(): { repo: string; profile: string } {
 
 describe('BreadboardEngine (CBM integration)', () => {
   test('indexes a workspace into isolated plugin storage, filters to code files, excludes Variable, and hydrates from SQLite', async () => {
-    const probeEngine = new BreadboardEngine();
+    const probeEngine = new BreadboardEngine({ dataRoot: join(tmpdir(), 'breadboard-probe') });
     const env = await probeEngine.checkEnvironment();
     probeEngine.dispose();
     if (!env.cbmAvailable) {
@@ -54,9 +50,9 @@ describe('BreadboardEngine (CBM integration)', () => {
     }
 
     const { repo, profile } = makeTempGitRepo();
-    process.env.DSH_PROFILE_DIR = profile;
+    const dataRoot = join(profile, 'data', 'breadboard');
 
-    const engine1 = new BreadboardEngine();
+    const engine1 = new BreadboardEngine({ dataRoot });
     try {
       const state = await engine1.getWorkspaceState(repo, { wait: true });
       expect(state.status).toBe('ready');
@@ -86,7 +82,7 @@ describe('BreadboardEngine (CBM integration)', () => {
     }
 
     // A brand-new engine instance should hydrate directly from the cached CBM SQLite DB without re-indexing.
-    const engine2 = new BreadboardEngine();
+    const engine2 = new BreadboardEngine({ dataRoot });
     try {
       const hydrated = await engine2.getWorkspaceState(repo, { autoIndex: false, wait: false });
       expect(hydrated.status).toBe('ready');
@@ -98,6 +94,7 @@ describe('BreadboardEngine (CBM integration)', () => {
 
     // If CBM later disappears, refreshing reports missing_cbm while keeping the last hydrated graph visible.
     const engineMissingAfterCache = new BreadboardEngine({
+      dataRoot,
       detectEnvironment: async () => ({
         cbmPath: null,
         cbmAvailable: false,
@@ -123,10 +120,11 @@ describe('BreadboardEngine (CBM integration)', () => {
 
   test('reports missing_cbm when codebase-memory-mcp is not installed and recovers on refresh', async () => {
     const { repo, profile } = makeTempGitRepo();
-    process.env.DSH_PROFILE_DIR = profile;
+    const dataRoot = join(profile, 'data', 'breadboard');
 
     let probeCount = 0;
     const engine = new BreadboardEngine({
+      dataRoot,
       detectEnvironment: async () => {
         probeCount += 1;
         return {
@@ -158,7 +156,7 @@ describe('BreadboardEngine (CBM integration)', () => {
   });
 
   test('nests Python class methods under their owning class via CBM DEFINES_METHOD', async () => {
-    const probeEngine = new BreadboardEngine();
+    const probeEngine = new BreadboardEngine({ dataRoot: join(tmpdir(), 'breadboard-probe') });
     const env = await probeEngine.checkEnvironment();
     probeEngine.dispose();
     if (!env.cbmAvailable) {
@@ -168,7 +166,7 @@ describe('BreadboardEngine (CBM integration)', () => {
     const repo = mkdtempSync(join(tmpdir(), 'breadboard-cbm-py-'));
     const profile = mkdtempSync(join(tmpdir(), 'breadboard-cbm-py-profile-'));
     temporaryDirectories.push(repo, profile);
-    process.env.DSH_PROFILE_DIR = profile;
+    const dataRoot = join(profile, 'data', 'breadboard');
 
     writeFileSync(
       join(repo, 'ops.py'),
@@ -192,7 +190,7 @@ describe('BreadboardEngine (CBM integration)', () => {
       ].join('\n'),
     );
 
-    const engine = new BreadboardEngine();
+    const engine = new BreadboardEngine({ dataRoot });
     try {
       const state = await engine.getWorkspaceState(repo, { wait: true });
       expect(state.status).toBe('ready');
@@ -215,7 +213,7 @@ describe('BreadboardEngine (CBM integration)', () => {
   });
 
   test('attributes per-symbol diff statuses and auto-refreshes CBM when working-tree files drift', async () => {
-    const probeEngine = new BreadboardEngine();
+    const probeEngine = new BreadboardEngine({ dataRoot: join(tmpdir(), 'breadboard-probe') });
     const env = await probeEngine.checkEnvironment();
     probeEngine.dispose();
     if (!env.cbmAvailable) {
@@ -223,7 +221,7 @@ describe('BreadboardEngine (CBM integration)', () => {
     }
 
     const { repo, profile } = makeTempGitRepo();
-    process.env.DSH_PROFILE_DIR = profile;
+    const dataRoot = join(profile, 'data', 'breadboard');
 
     const initialMath = [
       'export function add(a: number, b: number): number {',
@@ -239,7 +237,7 @@ describe('BreadboardEngine (CBM integration)', () => {
     execFileSync('git', ['add', 'src/math.ts'], { cwd: repo });
     execFileSync('git', ['commit', '-q', '-m', 'add sub'], { cwd: repo });
 
-    const engine = new BreadboardEngine();
+    const engine = new BreadboardEngine({ dataRoot });
     try {
       // Initial Map index on clean HEAD.
       const mapState = await engine.getWorkspaceState(repo, { wait: true });

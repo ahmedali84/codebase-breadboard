@@ -12,7 +12,7 @@ import {
   parseGitLogZ,
   parseNameStatusZ,
   parseUnifiedHunks,
-} from '../src/host/git-diff.js';
+} from '@breadboard/core';
 
 const gitAvailable = (() => {
   try {

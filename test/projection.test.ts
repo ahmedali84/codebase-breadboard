@@ -10,8 +10,8 @@ import {
   projectCbmGraph,
   type CbmEdgeRow,
   type CbmNodeRow,
-} from '../src/host/projection.js';
-import { symbolDisplayName } from '../src/shared/types.js';
+} from '@breadboard/core';
+import { symbolDisplayName } from '@breadboard/core';
 
 const temporaryDirectories: string[] = [];
 
