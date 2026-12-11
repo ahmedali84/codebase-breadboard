@@ -5,16 +5,22 @@ electronic breadboard: top-level directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp)
 index, so no manual CBM setup is required beyond having the binary installed. Pins
-expand inline to show selectable symbols,
-with a right-click menu, Collapse All, and DSH preview.
-Selecting a symbol draws symbol-level wires; inferred edges are dashed. Long rails
-can be widened into file columns; subfolder sections fold individually or all at
-once from the rail header, and rails hide into compact `+` anchors. Rail and pin
-order, column counts, folds and hidden rails persist per workspace and graph. A
-**Map / Diff** switch overlays Git status on the same canvas
-(`HEAD → working tree` or a custom `base..target` range): additions are green,
-modifications red, deletions hollow dashed red, and unchanged pins muted grey,
-with `+A ~M -D` and the range in the status bar.
+and owner classes expand inline to show selectable symbols, with a right-click
+menu, `Expand/Collapse connected`, **Focus mode**, **two-stage Graph Search**
+(`/` / `Ctrl+F`) with `c` Center, Collapse All, and DSH preview. Selecting a
+symbol draws symbol-level wires; inferred edges are dashed. Long rails can be
+widened into file columns; subfolder sections fold individually or all at once
+from the rail header, and rails hide into compact `+` anchors. Rail and pin
+order, column counts, folds, hidden rails, expanded nodes/symbols, and the active
+lens persist per workspace and graph. In **Map** mode, a bottom-right **Community
+Legend** switches between built-in lenses (`Coupling` Leiden with tunable
+resolution, `Role`, `Recency` Git heatmap, `Off`), supports community color
+isolation, and renders AI-created **Custom Community Schemes** with staleness
+tracking and 1-click Refresh. A **Map / Diff** switch overlays Git status on the
+same canvas (`HEAD → working tree`, `Last commit`, or a custom commit range via
+searchable comboboxes): additions are green, modifications red, deletions hollow
+dashed red, and unchanged pins muted grey, with `+A ~M -D` and the range in the
+status bar.
 
 Product design and the UX contract live in [PLAN.md](PLAN.md).
 
@@ -31,8 +37,9 @@ The plugin uses one identity string everywhere DSH resolves a package:
 
 `bun run verify` enforces these invariants. The shorter user-facing names stay
 stable: the display title is **Breadboard**, the right-sidebar tab kind is
-`breadboard`, the command is `/breadboard`, and the agent tool is
-`breadboard_index`.
+`breadboard`, the command is `/breadboard`, and the agent tools are
+`breadboard_index`, `breadboard_graph_summary`,
+`breadboard_save_community_scheme`, and `breadboard_manage_community_schemes`.
 
 The unscoped npm name `dsh-breadboard` is deliberately not used: an unrelated
 embedded-hardware DSH plugin already publishes as `@noob-stupid/dsh-breadboard`.
@@ -99,17 +106,20 @@ that the tab renders or that CBM indexing works.
    pin and, when symbols were selected, selects their parent file(s).
 8. Expand a file and click a symbol row. The symbol becomes selected and its
    incident declaration edges draw at the symbol marker. `Ctrl+Click` another
-   symbol to add it. A remote symbol whose row is visible draws symbol-to-symbol;
-   if its file is collapsed, its symbol row is capped, or its section/rail is
-   folded/hidden, one wire aggregates onto the file pin or `+` anchor with a
-   count. Inferred edges are dashed. Right-click a symbol and choose **Preview**
-   to open its parent file at that symbol's source line. Click the file row to
-   return to file-level wires. Use the Active Node Bar **Connections** list to
-   reveal/unfold/expand a dense target file.
+   symbol to add it. Owner classes expand/collapse their nested member rows via
+   double-click or their disclosure caret (`▸`/`▾`). A remote symbol whose row
+   is visible draws symbol-to-symbol; if its file is collapsed, its symbol row
+   is capped, or its section/rail is folded/hidden, one wire aggregates onto the
+   file pin or `+` anchor with a count. Inferred edges are dashed. Use **Expand
+   connected** / **Collapse connected** in the Active Node Bar or context menu
+   to reveal and expand connected targets; right-click a symbol and choose
+   **Preview** to open its parent file at that symbol's source line. Click the
+   file row to return to file-level wires.
 9. Right-click a pin. The menu appears at the pointer, stays inside the panel,
    disables actions that do not apply, and closes on Escape or an outside click.
-   Exercise **Copy filepath**, **Expand**, **Collapse**, and **Preview** (the file
-   opens in a DSH preview tab).
+   Exercise **Copy filepath**, **Expand**, **Collapse**, **Select children**,
+   **Expand connected** / **Collapse connected**, **Focus**, **Isolate** *(Map
+   mode)*, and **Preview** (the file opens in a DSH preview tab).
 10. With a pin selected, click **Preview** in the Active Node Bar: the file opens
     in a DSH preview tab beside Breadboard, not in place of it. With a symbol
     selected, Preview opens at that symbol's source line and the preview highlights
@@ -139,11 +149,12 @@ that the tab renders or that CBM indexing works.
     count. Click the `+` to restore the rail at its old order slot, and reload to
     confirm the hidden set persists. Hiding the rail containing the active pin
     clears the selection.
-15. Expand a few pins, use **Collapse All**, reorder, then reload DSH; the saved
-    expansion and order must come back. Corrupt or delete
+15. Expand a few pins (and an owner class), use **Collapse All**, reorder, then
+    reload DSH; the saved expansion and order must come back. Corrupt or delete
     `.../ui-state.json` and reload: the canvas falls back to the deterministic
-    default state instead of failing. An existing version-1 file migrates to
-    version 2 with default columns, folds and hidden rails.
+    default state instead of failing. Existing version-1 or version-2 files
+    migrate cleanly to version 3 with defaults for columns, folds, hidden rails,
+    `symbolStates`, and `lens`.
 16. Click **Refresh**. The canvas stays visible with an indexing banner;
     selection and node expansion state survive for files that still exist. Switch
     workspace and confirm the canvas and viewport reset and the other workspace's
@@ -159,19 +170,40 @@ that the tab renders or that CBM indexing works.
     status badge and marker. Hide a rail or fold a section
     containing changes: its collapsed `+` carries a status-colored cue (counts
     for a folded section) that clears when it is opened.
-18. Choose **Last commit**, then **Custom range…** and enter `HEAD~1..HEAD`.
-    Confirm the canvas updates; an invalid revision shows a recoverable error card.
-    Confirm a deleted pin cannot be previewed and that selecting a pin still draws
-    its current wires.
+18. Choose **Last commit**, then **Custom range…** and pick an older Base commit
+    and a newer Target commit (or `Working tree`) from the two searchable commit
+    comboboxes. Confirm the canvas updates, deleted pins cannot be previewed,
+    and selecting a pin still draws its current wires.
 19. Switch to a non-git workspace and confirm **Diff** is disabled with a guard
     tooltip. In a Git workspace, commit a change, click **Refresh**, and confirm
     the index syncs and the diff recomputes. Reorder/fold in Diff, switch to Map
     and back, then reload; the two layouts must persist independently.
-20. Run `/breadboard status` and `/breadboard refresh`; call the
-    `breadboard_index` tool with `status` and `refresh`; confirm the Plugins page
-    lists bundle `dsh-breadboard-graph` with the **Breadboard** title.
+20. Select a pin or symbol and click **Focus**: dimmed pins and empty
+    sections/rails hide, wires stay frozen on the violet seed, and the Focus bar
+    shows `showing X of Y files`. Click a connected visible node to inspect it,
+    click **Refocus here**, verify **← Back** steps back, and exit with **Exit
+    Focus** or `Esc`.
+21. Click inside the Breadboard pane and press `/` or `Ctrl+F` (or click the Top
+    Bar search button). Type a file or symbol query, filter with `All · Folders
+    · Files · Symbols` (or `@`), press `Enter` to enter the Stage 2 pill, step
+    with `n`/`Shift+N` (confirming ephemeral peek restores collapsed containers
+    when stepping away), press `c` with an active pin to center it, and dismiss
+    with `Esc`.
+22. In **Map** mode, open the bottom-right **Community Legend** pill. Switch
+    between `Coupling` (adjusting resolution presets/`γ`), `Role`, `Recency`
+    (adjusting band count), and `Off`. Click a community row (or the Active Node
+    Bar community badge) to isolate it in color while others turn hollow grey,
+    then clear isolation. Reload DSH and confirm the lens preference persists.
+23. Run `/breadboard status` and `/breadboard refresh`; call `breadboard_index`,
+    `breadboard_graph_summary`, `breadboard_save_community_scheme`, and
+    `breadboard_manage_community_schemes` from chat. Confirm a saved custom
+    scheme auto-activates and live-syncs into the Legend, shows staleness cues
+    and 1-click **Refresh** after workspace drift, and can be deleted inline.
+    Confirm the Plugins page lists bundle `dsh-breadboard-graph` with the
+    **Breadboard** title.
 
-Plugin data, including the isolated CBM SQLite cache and `ui-state.json`, is stored under
+Plugin data, including the isolated CBM SQLite cache, `ui-state.json`, and
+`communities.json`, is stored under
 `$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the
 package identity.
 

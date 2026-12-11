@@ -1,8 +1,8 @@
-# Breadboard — DeepSeek Harness Codebase Visualizer
+# Breadboard — Codebase Visualizer
 
-Breadboard is a workspace-agnostic DeepSeek Harness (DSH) plugin that visualizes any codebase as a **vertically aligned electronic breadboard**, powered by an automatically managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp) index.
+Breadboard visualizes any codebase as a **vertically aligned electronic breadboard**, powered by an automatically managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp) index. It currently ships as a workspace-agnostic DeepSeek Harness (DSH) right-sidebar plugin, designed to stay self-contained in a single portrait side panel so the core can extend to additional desktop coding harnesses.
 
-Instead of circular force-directed hairballs that waste vertical space and force constant zoom/pan, Breadboard maps directories to **vertical rails**, files/symbols to **equally spaced pins**, and dependencies to **on-demand directed jumper wires** — tailored to DSH’s portrait right-side panel.
+Instead of circular force-directed hairballs that waste vertical space and force constant zoom/pan, Breadboard maps directories to **vertical rails**, files/symbols to **equally spaced pins**, and dependencies to **on-demand directed jumper wires** — tailored to a portrait side panel alongside an AI coding session.
 
 ---
 
@@ -10,7 +10,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
 
 ### Visual Model
 - **Default granularity:** Top-level directories = **vertical rails**; subdirectories = inline **section headers** inside a rail; files = **pins**.
-- **Order stability:** Deterministic default order (matching `graph_folder_view.py`’s clean root-first / alphabetical ordering) to preserve spatial memory across sessions. Manual drag-and-drop reordering (rails, and pins inside their path-derived section) persists per graph. Popularity sorting is intentionally deferred: degree sizing already surfaces popularity without moving anything.
+- **Order stability:** Deterministic root-first / alphabetical default ordering preserves spatial memory across sessions. Manual drag-and-drop reordering (rails, and pins inside their path-derived section) persists per graph.
 - **Pin encoding:**
   - **Color:** Active Community Lens color in `Map` graphs (`Coupling` via deterministic Leiden with tunable resolution, `Role` topology, `Recency` thermal Git heatmap with 2–6 adaptive timeframes, or `Off` monochrome); Git diff status (`A` green, `M` red, `D` hollow dashed red, unchanged muted grey) in `Diff` graphs.
   - **Size:** Normalized connection degree (clamped so god-nodes preserve uniform vertical spacing).
@@ -19,17 +19,17 @@ Instead of circular force-directed hairballs that waste vertical space and force
   - Rendered as curved SVG jumper-wire arcs over the DOM rails, ending in a solid dot at the target (half cyan/amber when both directions land there).
   - **Fixed binary direction colors** (outgoing = blue/cyan, incoming = amber/orange); the color, not an arrowhead, keeps direction readable even when the remote endpoint is off-screen.
 
-### Surfaces inside DSH
-1. **Right Side-Panel Tab (`sidebar.right.pane.tab`, kind `breadboard`)**:
-   - Lives inside every chat session alongside the conversation — no need to open the main panel to view or switch graphs.
-   - Triggered from the right-sidebar Guide (`+`) or via `/breadboard` in chat.
-   - **Top Bar:** Active graph name (quick-switcher dropdown) · Collapse All · Refresh · Manage Graphs.
-   - **Canvas:** Breadboard rails + SVG jumper wires.
-   - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: clickable node title & Center icon (`c`), community/status badge, in/out degree, Copy filepath, Expand / Collapse, Expand/Collapse connected, Focus / Refocus here, Open in DSH preview.
-   - **Status Bar:** Node stats (total / files / symbols; in Diff mode `+A ~M -D` + git range) · CBM sync badge · Zoom controls (`- 100% + Fit`).
-2. **Main Plugin Manager (`sidebar.panellist` + main panel)** *(Phase 5)*:
-   - Unified graph list (`Map` / `Diff` badges + filter pills), active indicator, git-unavailable guard.
-   - Create from prompt (LLM), create Diff graph, duplicate, edit instructions/spec, delete, refresh index.
+### Surface (Single Self-Contained Side Panel)
+Everything lives inside one side-panel tab — no separate main-panel manager or secondary sidebar surface — keeping the UI compact and reducing coupling to any one host harness.
+
+- **Right Side-Panel Tab (`sidebar.right.pane.tab`, kind `breadboard` in DSH)**:
+  - Lives inside every chat session alongside the conversation, triggered from the right-sidebar Guide (`+`) or via `/breadboard` in chat.
+  - **Top Bar:** Active graph title (`Standard`) · `Map / Diff` view switch · CBM sync badge · Search button (`/` or `Ctrl+F`) · Collapse All · Refresh (replaced by a violet `Exit Focus` pill in Focus mode).
+  - **Diff Bar** *(in Diff mode)*: `Working tree` / `Last commit` / `Custom range…` presets, with searchable `older → newer` commit comboboxes in Custom mode.
+  - **Focus Bar** *(in Focus mode)*: `← Back` history, clickable focus target (centers on canvas), and `showing X of Y files` counter.
+  - **Canvas:** Breadboard rails + SVG jumper wires + floating Search overlay + bottom-right Community Legend & Lenses pill *(Map mode)*.
+  - **Active Node Bar** *(tracks last selected node when ≥1 node selected)*: clickable node title & Center icon (`c`), community/status badge, in/out degree, Copy filepath, Expand / Collapse, Expand/Collapse connected, Focus / Refocus here, Open in preview.
+  - **Status Bar:** CBM sync status · graph stats (`files · symbols`, `wires · orphans`; in Diff mode `+A ~M -D` + git range; full totals in hover tooltip) · Zoom controls (`− 100% + Fit`).
 
 ### Interaction Contract
 - `Click` node → select single node (becomes active node).
@@ -55,21 +55,21 @@ Instead of circular force-directed hairballs that waste vertical space and force
 ## 2. Managed CBM Engine & Storage
 
 - **Zero user CBM commands:** The Host automatically locates the `codebase-memory-mcp` binary (`CBM_BIN` / `PATH` / `~/.local/bin`), runs `codebase-memory-mcp cli index_repository` on first open, reads the resulting SQLite graph (`node:sqlite` in DSH / `bun:sqlite` in tests), runs deterministic Leiden community clustering in TypeScript, and watches `.git/HEAD` (and active ref) to run silent background refreshes after commits/checkouts — never modifying `.git/hooks`.
-- **Clean target repos:** All CBM SQLite caches (`CBM_CACHE_DIR`), custom graph recipes, and persisted UI states live in DSH’s plugin storage directory (`$DSH_PROFILE_DIR/data/breadboard/<workspace-hash>/`), keeping `git status` untouched in every workspace.
-- **Two graph kinds:**
+- **Clean target repos:** All CBM SQLite caches (`CBM_CACHE_DIR`), persisted UI states (`ui-state.json`), and saved AI custom community schemes (`communities.json`) live in the host’s plugin storage directory (`$DSH_PROFILE_DIR/data/breadboard/<workspace-hash>/` in DSH), keeping `git status` untouched in every workspace.
+- **Two graph views:**
   - **`Map`:** Structural / architectural view (code files only by default) with switchable Community Lenses (Leiden coupling, topology role, Git recency heatmap, monochrome, or custom AI schemes).
   - **`Diff`:** Git comparison overlay (`HEAD → working tree` or `base..target`) layered over the current CBM projection; unavailable in non-git workspaces.
-- **LLM-parameterized custom graphs (Recipes):**
-  - Ships with a locked **Standard** `Map` graph (duplicatable).
-  - Custom graphs are declarative **Graph Recipes** evaluated over the real CBM graph (scoping globs / N-hop blast radius, clustering resolution, custom LLM category/layer classification, custom rail axis such as Architectural Layers, Hop Distance, Entrypoint-to-Core, Coupling/Cycles, Test-to-Code, Docs-to-Code).
-  - Host registers Agent Tools so the LLM inspects the real CBM topology and creates/updates validated recipes without hallucinating nodes or edges.
+- **Community Lenses & AI Custom Community Schemes:**
+  - Built-in lenses (`Coupling`, `Role`, `Recency`, `Off`) and AI-authored custom community schemes live inside the same side panel via the Community Legend popover — replacing the need for a separate multi-graph manager.
+  - Host registers Agent Tools (`breadboard_index`, `breadboard_graph_summary`, `breadboard_save_community_scheme`, `breadboard_manage_community_schemes`) so the LLM inspects the real CBM graph and creates, updates, activates, or deletes validated custom community schemes without hallucinating file paths, with honest staleness tracking and 1-click Refresh.
 
 ---
 
 ## 3. Tech Stack
 
-- **Host (`src/host/` → `dist/index.js`):** TypeScript compiled with Bun to zero-dependency Node ESM. Uses Cordis `connection.fetch` (`/api/breadboard`), `commands`, `tools`, `workingDirectory`, the `codebase-memory-mcp` CLI binary, and built-in `node:sqlite` (with a `bun:sqlite` shim for `bun test`).
-- **Client (`src/client/` → `dist/client.js`):** TypeScript + TSX bundled with esbuild into DSH’s `window.__ModuleLoader__.load` format, using DSH’s injected `React` and `--dsw-alias-*` theme tokens exclusively (no imports of internal DSH UI packages).
+- **Core (`src/shared/` + engine modules in `src/host/`):** Harness-agnostic TypeScript for CBM indexing, SQLite graph projection, Git diff/recency overlays, deterministic Leiden clustering, built-in & custom community lenses, and canvas layout/wire geometry.
+- **DSH Host Adapter (`src/host/index.ts` → `dist/index.js`):** Compiled with Bun to zero-dependency Node ESM. Uses Cordis `connection.fetch` (`/api/breadboard`), `commands`, `tools`, `workingDirectory`, the `codebase-memory-mcp` CLI binary, and built-in `node:sqlite` (with a `bun:sqlite` shim for `bun test`).
+- **DSH Client Adapter (`src/client/` → `dist/client.js`):** TypeScript + TSX bundled with esbuild into DSH’s `window.__ModuleLoader__.load` format, using DSH’s injected `React` and `--dsw-alias-*` theme tokens exclusively (no imports of internal DSH UI packages).
 - **Graph Rendering:** Hybrid HTML/CSS flex rails + single `pointer-events: none` SVG Bézier wire overlay.
 
 ---
@@ -78,7 +78,7 @@ Instead of circular force-directed hairballs that waste vertical space and force
 
 1. **Phase 1 — Plugin Shell + Managed Index Engine** *(Done; migrated from Graphify to CBM)*
    - DSH plugin package (`dsh-breadboard-graph`), build pipeline, right-sidebar tab registration, `/breadboard` command, Host RPC + `breadboard_index` tool.
-   - Auto-detected `codebase-memory-mcp` runner, SQLite projection + local deterministic Louvain clustering, external plugin data storage (`CBM_CACHE_DIR`), `.git/HEAD` watcher, and initial folder/file/edge projection.
+   - Auto-detected `codebase-memory-mcp` runner, SQLite projection + local deterministic clustering (originally Louvain, later upgraded to deterministic Leiden in `src/shared/leiden.ts`), external plugin data storage (`CBM_CACHE_DIR`), `.git/HEAD` watcher, and initial folder/file/edge projection.
    - Phase 1 side-panel tab displaying live indexing progress, environment diagnostics, projected rail/file summary, and status bar.
 2. **Phase 2 — Core Breadboard Canvas (`Standard` Map Graph)** *(Done)*
    - Interactive vertical folder rails, subdir sections, community-colored & degree-sized pins, orphan cue.
@@ -96,21 +96,23 @@ Instead of circular force-directed hairballs that waste vertical space and force
      - Expanding a file reveals its symbols but leaves the file-level wires unchanged. Selecting a file row shows file wires; selecting a symbol row switches to symbol wires. There is no file→all-symbols fan-out toggle: expansion never silently re-points wires, and the symbol row is the explicit drill-down.
      - Symbols are selectable (`Ctrl+Click` for multiple). Only one selection kind is active at a time; a file click clears symbols and a symbol click clears files.
      - A visible remote symbol row draws symbol-to-symbol. A collapsed file, capped symbol row, folded section, or hidden rail aggregates to its file pin or hidden `+` anchor — one wire per remote file/anchor with a count. Inferred edges are dashed; extracted/unknown are solid. The wire fan-out keeps the existing cap and reports hidden links.
-     - The Active Node Bar shows the active symbol's name, kind, parent file and symbol degrees, retains file actions, and adds a compact **Connections** list for dense files grouped by remote file with relation counts; clicking a row reveals, unfolds, expands and selects the target file. This is the escape hatch when wires would become a hairball.
+     - The Active Node Bar shows the active symbol's name, kind, parent file and symbol degrees, retains file actions, and provides `Expand/Collapse connected` (alongside Focus mode in Phase 5) to cut through dense graphs without hairballs.
      - Project only workspace declaration-to-declaration dependency edges (`CALLS`, `CALL_REFERENCE`, `ASYNC_CALLS`, `HTTP_CALLS`, `USAGE`, `INHERITS`, `IMPLEMENTS`, etc.); exclude `DEFINES`, `CONTAINS_*`, `FILE_CHANGES_WITH`, `MENTIONS`, `REFERENCES_FILE`, and file `IMPORTS` from symbol wires (while still aggregating `IMPORTS` into file wires). Edge confidence maps numeric/heuristic CBM scores into `EXTRACTED`/`INFERRED`.
      - Symbol-level wire routing uses symbol-row anchors, a selection kind, endpoint aggregation, and cap/overflow handling. Data volume is manageable; lazy per-file edge loading remains an option if payloads grow.
 4. **Phase 4 — Diff Graphs** *(Done)*
    - **4A (done):** Host Git comparison engine. Resolved-SHA `git diff --name-status -z --no-renames --relative` over `HEAD → working tree` or `base..target`, plus untracked additions, an unborn-HEAD fallback, workspace-relative paths when the workspace is a repo subdirectory, rename-as-delete+add, structured errors, and a 2,000-file cap. Commands run through `execFile` with no shell and never modify the repository.
    - **4B (done):** Diff projection overlay. Every pin gets `added | modified | deleted | unchanged`; changed paths missing from the AST index (deleted files, docs/configs, files added after the last index) become symbol-less pins. Rail/section ordering stays deterministic and stats are recomputed. Diff layout persists separately under graph id `diff`; `ui-state` stays version 2.
-   - **4C (done):** UI: Map/Diff switch, `Working tree` / `Last commit` / `Custom range…` controls, `A` green / `M` red / `D` hollow dashed red / unchanged muted grey file pins, `+A ~M -D` plus range in the status bar, Active Node Bar status badge, deleted-file Preview guard, truncation warning, and non-git/invalid-revision guards. Expanded symbols in Diff view reflect hunk-attributed Git status using CBM's `start_line`..`end_line` spans + `git diff -U0 --diff-algorithm=histogram` (`added` green for symbols in added files or fully covered by pure-insertion hunks, `modified` red for overlapping edits/interior deletions or owners with changed members, `unchanged` muted grey; no ghost deleted symbols, matching Git/IDE outline conventions). Hidden rails and folded sections aggregate their changed files onto the collapsed `+` as a status-colored border plus an A/M/D micro-bar or compact counts, clearing when the rail/section is opened. Post-commit refresh reuses the existing HEAD watcher and stale auto-index; working-tree Diff requests also check CBM's `file_hashes` for changed code files and auto-refresh CBM when the working tree drifts from the cached index. Overlays always reflect the current AST index, not a historical checkout; live file-watcher working-tree auto-refresh remains Phase 6.
-5. **Phase 5 — Multi-Graph Manager + LLM Custom Graphs** *(Next)*
-   - Main Panel (`sidebar.panellist`) with unified graph list, duplicate/edit/delete, active graph sync with side view.
-   - Graph Recipe engine (custom scopes, rail axes, category classifications, clustering resolution) + Host LLM tools + optional doc/coupling overlays from CBM.
-6. **Phase 6 — Polish**
-   - Hover wire previews, search/filter bar, off-screen wire jump indicators, keyboard shortcuts, and debounced working-tree diff auto-refresh.
-
----
-
-## Deferred by design
-
-- **Popularity sorting modes (left / middle / right):** intentionally not planned. Deterministic order plus manual reordering preserves spatial memory; a live popularity mode would reshuffle on every index and compete with manual order. Degree sizing already surfaces popularity without moving anything. If revisited, make it a one-shot **Arrange by popularity** action with an explicit **Reset order**, never a persistent mode.
+   - **4C (done):** UI: Map/Diff switch, `Working tree` / `Last commit` / `Custom range…` controls (with searchable `older → newer` commit comboboxes), `A` green / `M` red / `D` hollow dashed red / unchanged muted grey file pins, `+A ~M -D` plus range in the status bar, Active Node Bar status badge, deleted-file Preview guard, truncation warning, and non-git/invalid-revision guards. Expanded symbols in Diff view reflect hunk-attributed Git status using CBM's `start_line`..`end_line` spans + `git diff -U0 --diff-algorithm=histogram` (`added` green for symbols in added files or fully covered by pure-insertion hunks, `modified` red for overlapping edits/interior deletions or owners with changed members, `unchanged` muted grey; no ghost deleted symbols, matching Git/IDE outline conventions). Hidden rails and folded sections aggregate their changed files onto the collapsed `+` as a status-colored border plus an A/M/D micro-bar or compact counts, clearing when the rail/section is opened. Post-commit refresh reuses the existing HEAD watcher and stale auto-index; working-tree Diff requests also check CBM's `file_hashes` for changed code files and auto-refresh CBM when the working tree drifts from the cached index. Overlays always reflect the current AST index, not a historical checkout; live file-watcher working-tree auto-refresh remains Phase 6.
+5. **Phase 5 — Focus, Search, Community Lenses & AI Custom Schemes** *(Done)*
+   - Replaced the originally planned second sidebar panel / Graph Recipes manager so everything stays contained inside the single Breadboard side panel.
+   - Nested owner-class member expansion, clickable disclosure carets, `Select children`, and `Expand/Collapse connected` across files and symbols.
+   - **Focus mode** with frozen seed wires, hop-by-hop `Refocus here`, `← Back` history, and in-focus expand/collapse.
+   - **Two-stage Graph Search** (`/`, `Ctrl+F`) with smart client-side matching, match badges on collapsed containers, Stage 2 pill (`n`/`Shift+N`) with non-destructive ephemeral peek, and **`Center` (`c`)** with arrival pulse.
+   - **Community Legend & Lenses:** `Coupling` (deterministic Leiden with presets + fine `γ` resolution stepper), `Role` topology, `Recency` thermal Git heatmap (`2–6` adaptive bands + `Uncommitted`), `Off` monochrome, and ephemeral community isolation.
+   - **AI Custom Community Schemes:** Persisted in `communities.json` via Host Agent Tools (`breadboard_graph_summary`, `breadboard_save_community_scheme`, `breadboard_manage_community_schemes`), auto-activating and live-syncing into the open panel with honest staleness detection and 1-click **`Refresh`**; `ui-state` schema upgraded to v3 (`symbolStates` + sparse `lens` preference, migrating v1/v2 cleanly).
+6. **Phase 6 — Polish, Testing & Bug Fixes** *(Current)*
+   - Stabilize the feature-complete panel through focused polishing, regression testing, and bug fixes.
+   - Candidate polish ideas: hover wire previews, off-screen wire jump indicators, additional keyboard shortcuts (beyond `/`, `Ctrl+F`, `c`, `n`/`Shift+N`, `Esc`), and debounced working-tree diff auto-refresh.
+7. **Phase 7 — Multi-Harness Support** *(Planned)*
+   - Decouple Breadboard’s core engine and React canvas UI from DSH-specific host/client APIs (Cordis RPC, DSH CSS tokens, preview/session hooks) behind clean host and client adapter interfaces, keeping everything inside the same self-contained panel model (with an MCP server / local bridge where needed).
+   - Extend support to additional desktop coding harnesses: **OpenCode**, **Antigravity**, **Claude**, and **Codex**.
