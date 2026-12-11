@@ -16,7 +16,8 @@
       "@breadboard/core/shared": ["./packages/core/src/shared.ts"],
       "@breadboard/ui": ["./packages/ui/src/index.ts"],
       "@breadboard/ui/logic": ["./packages/ui/src/logic.ts"],
-      "@breadboard/mcp-app": ["./packages/mcp-app/src/index.ts"]
+      "@breadboard/mcp-app": ["./packages/mcp-app/src/index.ts"],
+      "@breadboard/mcp-app/bridge": ["./packages/mcp-app/src/bridge-protocol.ts"]
     }
   },
   "include": [
@@ -25,6 +26,7 @@
     "packages/*/test/**/*.ts",
     "hosts/*/src/**/*.ts",
     "hosts/*/src/**/*.tsx",
+    "hosts/*/test/**/*.ts",
     "test/**/*.ts"
   ]
 }

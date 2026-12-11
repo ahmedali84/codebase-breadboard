@@ -1,0 +1,23 @@
+{
+  "name": "opencode-breadboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Breadboard codebase visualizer plugin for OpenCode Desktop (right-side panel + agent tools).",
+  "type": "module",
+  "exports": {
+    ".": "./dist/server.js",
+    "./server": "./dist/server.js",
+    "./rpc": "./dist/rpc.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.5.1"
+  },
+  "devDependencies": {
+    "@breadboard/core": "workspace:*",
+    "@breadboard/mcp-app": "workspace:*",
+    "@breadboard/ui": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "solid-js": "^1.9.10"
+  }
+}

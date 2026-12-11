@@ -27,10 +27,28 @@ import {
   type BreadboardRpc,
   type GraphViewOptions,
 } from '@breadboard/ui';
+import {
+  BREADBOARD_BRIDGE_METHODS,
+  type BreadboardBridgeHostCapabilities,
+  type BreadboardBridgeHostContext,
+} from './bridge-protocol.js';
 
 const ToggleAuxPaneResultSchema = z
   .object({
     isError: z.boolean().optional(),
+  })
+  .loose();
+
+const BridgeOpenFileResultSchema = z
+  .object({
+    opened: z.boolean().optional(),
+    error: z.string().optional(),
+  })
+  .loose();
+
+const BridgeCopyTextResultSchema = z
+  .object({
+    copied: z.boolean().optional(),
   })
   .loose();
 
@@ -240,10 +258,25 @@ function BreadboardMcpAppRoot() {
   const [connected, setConnected] = React.useState(false);
   const [connectError, setConnectError] = React.useState<string | null>(null);
   const [capabilities, setCapabilities] = React.useState<McpUiHostCapabilities | undefined>();
+  const [hostVisible, setHostVisible] = React.useState(true);
+  const [bridgeHostCaps, setBridgeHostCaps] = React.useState<
+    BreadboardBridgeHostCapabilities | undefined
+  >();
   const [workspacePath, setWorkspacePath] = React.useState<string | undefined>();
   const [availableWorkspaces, setAvailableWorkspaces] = React.useState<readonly string[]>([]);
   const workspaceRef = React.useRef<string | undefined>(undefined);
   workspaceRef.current = workspacePath;
+
+  const syncBreadboardHostContext = React.useCallback((ctx: McpUiHostContext | undefined) => {
+    if (!ctx) return;
+    const extended = ctx as BreadboardBridgeHostContext;
+    if (typeof extended.breadboardVisible === 'boolean') {
+      setHostVisible(extended.breadboardVisible);
+    }
+    if (extended.breadboardHost && typeof extended.breadboardHost === 'object') {
+      setBridgeHostCaps(extended.breadboardHost);
+    }
+  }, []);
 
   const adoptWorkspaces = React.useCallback(
     (payload: ResolvedWorkspacesPayload | null | undefined, options?: { onlyIfUnset?: boolean }) => {
@@ -285,6 +318,7 @@ function BreadboardMcpAppRoot() {
 
     const onHostContextChanged = (ctx: McpUiHostContext) => {
       applyHostContextTheme(ctx);
+      syncBreadboardHostContext(ctx);
     };
 
     // Register listeners BEFORE connect() so initial notifications are never missed.
@@ -296,7 +330,9 @@ function BreadboardMcpAppRoot() {
       .connect()
       .then(async () => {
         if (disposed) return;
-        applyHostContextTheme(app.getHostContext());
+        const initialHostContext = app.getHostContext();
+        applyHostContextTheme(initialHostContext);
+        syncBreadboardHostContext(initialHostContext);
         setCapabilities(app.getHostCapabilities());
         setConnected(true);
 
@@ -321,7 +357,7 @@ function BreadboardMcpAppRoot() {
       app.removeEventListener('toolresult', onToolResult);
       app.removeEventListener('hostcontextchanged', onHostContextChanged);
     };
-  }, [app, rpc, adoptWorkspaces]);
+  }, [app, rpc, adoptWorkspaces, syncBreadboardHostContext]);
 
   const handleSelectWorkspace = React.useCallback(
     (selected: string) => {
@@ -361,7 +397,35 @@ function BreadboardMcpAppRoot() {
 
   const openFile = React.useMemo<BreadboardHost['openFile']>(() => {
     if (!workspacePath) return undefined;
-    return async (filePath: string): Promise<BreadboardOpenFileResult> => {
+    return async (
+      filePath: string,
+      options?: { readonly line?: number },
+    ): Promise<BreadboardOpenFileResult> => {
+      if (bridgeHostCaps?.openFile) {
+        try {
+          const result = await app.request(
+            {
+              method: BREADBOARD_BRIDGE_METHODS.openFile,
+              params: {
+                workspacePath,
+                filePath,
+                ...(options?.line !== undefined ? { line: options.line } : {}),
+              },
+            } as any,
+            BridgeOpenFileResultSchema as any,
+          );
+          const payload = result as { opened?: boolean; error?: string } | undefined;
+          if (payload?.opened === false) {
+            return { opened: false, error: payload.error || 'Host could not open this file.' };
+          }
+          return { opened: true };
+        } catch (err) {
+          return {
+            opened: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
       try {
         const uri = toFileUri(workspacePath, filePath);
         const result = await app.request(
@@ -386,20 +450,49 @@ function BreadboardMcpAppRoot() {
         };
       }
     };
-  }, [app, workspacePath]);
+  }, [app, workspacePath, bridgeHostCaps]);
+
+  const copyText = React.useMemo<BreadboardHost['copyText']>(() => {
+    if (!bridgeHostCaps?.copyText) return undefined;
+    return async (text: string): Promise<boolean> => {
+      try {
+        const result = await app.request(
+          {
+            method: BREADBOARD_BRIDGE_METHODS.copyText,
+            params: { text },
+          } as any,
+          BridgeCopyTextResultSchema as any,
+        );
+        return Boolean((result as { copied?: boolean } | undefined)?.copied);
+      } catch {
+        return false;
+      }
+    };
+  }, [app, bridgeHostCaps]);
 
   const host = React.useMemo<BreadboardHost>(
     () => ({
       rpc,
       workspacePath,
-      visible: connected,
+      visible: connected && hostVisible,
       themeClassName: 'bb-theme-mcp',
       openFile,
       sendPrompt,
+      copyText,
       availableWorkspaces,
       onSelectWorkspace: handleSelectWorkspace,
     }),
-    [rpc, workspacePath, connected, openFile, sendPrompt, availableWorkspaces, handleSelectWorkspace],
+    [
+      rpc,
+      workspacePath,
+      connected,
+      hostVisible,
+      openFile,
+      sendPrompt,
+      copyText,
+      availableWorkspaces,
+      handleSelectWorkspace,
+    ],
   );
 
   if (connectError) {
