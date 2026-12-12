@@ -206,7 +206,7 @@ export function buildOpenCodeHostContext(input: {
 
 function okToolResult(value: unknown) {
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+    content: [] as Array<{ type: 'text'; text: string }>,
     structuredContent:
       value && typeof value === 'object' ? (value as Record<string, unknown>) : { value },
   };

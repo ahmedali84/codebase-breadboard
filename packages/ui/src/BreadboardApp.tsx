@@ -631,9 +631,9 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
   }, [diffPreset, commits, diffBase, diffTarget, matchingBaseCommit, matchingTargetCommit]);
 
   // Poll while indexing; selection, node expansion and viewport survive the graph
-  // replacement.
+  // replacement. Pause polling if an RPC error occurs so the user can retry cleanly.
   React.useEffect(() => {
-    if (!cwd || !visible || state?.status !== 'indexing') return;
+    if (!cwd || !visible || state?.status !== 'indexing' || rpcError) return;
     const controller = new AbortController();
     const timer = window.setInterval(() => {
       void fetchState(false, controller.signal);
@@ -642,7 +642,7 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [cwd, visible, state?.status, fetchState]);
+  }, [cwd, visible, state?.status, rpcError, fetchState]);
 
   const pinsById = React.useMemo(() => {
     const pins = new Map<string, BreadboardPin>();
@@ -2201,7 +2201,7 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
 
   const previewAvailable = typeof openFile === 'function';
   const canPreview = previewAvailable && barPin?.diffStatus !== 'deleted';
-  const isIndexing = state?.status === 'indexing' || loading;
+  const isIndexing = (!rpcError && state?.status === 'indexing') || loading;
   const isViewPending = Boolean(state && state.graphKind !== view);
   const diffDisabled = state?.isGitRepo === false;
   const diffDisabledReason =

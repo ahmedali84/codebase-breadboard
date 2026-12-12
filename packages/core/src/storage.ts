@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 export type DataRootInput = string | (() => string);
@@ -137,4 +146,71 @@ export function readWorkspaceMeta(paths: WorkspaceStoragePaths): PersistedWorksp
 export function writeWorkspaceMeta(paths: WorkspaceStoragePaths, meta: PersistedWorkspaceMeta): void {
   ensureWorkspaceStorageDirs(paths);
   writeFileSync(paths.metaJsonPath, JSON.stringify(meta, null, 2), 'utf-8');
+}
+
+function isExistingDirectory(candidate: string): boolean {
+  try {
+    return existsSync(candidate) && statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Scan `<dataRoot>/workspaces/<key>/meta.json` and return previously indexed
+ * workspaces whose directories still exist on disk, sorted most-recently
+ * indexed first.
+ */
+export function listCachedWorkspaces(dataRoot: DataRootInput): PersistedWorkspaceMeta[] {
+  let workspacesDir: string;
+  try {
+    workspacesDir = join(resolveDataRoot(dataRoot), 'workspaces');
+  } catch {
+    return [];
+  }
+  if (!isExistingDirectory(workspacesDir)) return [];
+
+  let entries;
+  try {
+    entries = readdirSync(workspacesDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const byCanonicalPath = new Map<string, PersistedWorkspaceMeta>();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const metaPath = join(workspacesDir, entry.name, 'meta.json');
+    if (!existsSync(metaPath)) continue;
+    try {
+      const raw = readFileSync(metaPath, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceMeta>;
+      if (typeof parsed.workspacePath !== 'string' || typeof parsed.lastIndexedAt !== 'string') {
+        continue;
+      }
+      const trimmed = parsed.workspacePath.trim();
+      if (!trimmed || !isExistingDirectory(trimmed)) continue;
+      const canonical = canonicalWorkspacePath(trimmed);
+      const record: PersistedWorkspaceMeta = {
+        workspacePath: canonical,
+        lastIndexedAt: parsed.lastIndexedAt,
+        indexedCommit: typeof parsed.indexedCommit === 'string' ? parsed.indexedCommit : null,
+        durationMs: typeof parsed.durationMs === 'number' ? parsed.durationMs : 0,
+        empty: Boolean(parsed.empty),
+        detectedCodeFiles: typeof parsed.detectedCodeFiles === 'number' ? parsed.detectedCodeFiles : 0,
+      };
+      const existing = byCanonicalPath.get(canonical);
+      if (!existing || record.lastIndexedAt.localeCompare(existing.lastIndexedAt) > 0) {
+        byCanonicalPath.set(canonical, record);
+      }
+    } catch {
+      // Ignore corrupt or unreadable meta.json files.
+    }
+  }
+
+  return [...byCanonicalPath.values()].sort(
+    (a, b) =>
+      b.lastIndexedAt.localeCompare(a.lastIndexedAt) ||
+      a.workspacePath.localeCompare(b.workspacePath),
+  );
 }

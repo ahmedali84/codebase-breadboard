@@ -269,7 +269,7 @@ function buildGraphSummaryResult(
  *
  * Owns one isolated `dataRoot`, a `BreadboardEngine` instance, and live
  * scheme-sync revisions, serving both UI RPC requests and LLM agent tools
- * from any desktop harness (DSH, Antigravity MCP App, OpenCode, etc.).
+ * from any desktop harness (DSH, OpenCode, MCP App hosts, etc.).
  */
 export class BreadboardService {
   readonly engine: BreadboardEngine;

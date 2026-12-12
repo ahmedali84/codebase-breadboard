@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -7,6 +8,7 @@ import {
   BreadboardServiceError,
   canonicalWorkspacePath,
   DEFAULT_SUMMARY_MAX_EDGES,
+  listCachedWorkspaces,
   MAX_SUMMARY_EDGES,
   type BreadboardEngineOptions,
   type BreadboardRpcPayload,
@@ -19,6 +21,12 @@ import {
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import {
+  ChunkTransferStore,
+  DEFAULT_CHUNK_SIZE_BYTES,
+  DEFAULT_MAX_INLINE_PAYLOAD_BYTES,
+  utf8ByteLength,
+} from './chunking.js';
 
 export const BREADBOARD_APP_RESOURCE_URI = 'ui://breadboard/app.html';
 export const BREADBOARD_MCP_SERVER_NAME = 'breadboard';
@@ -27,6 +35,7 @@ export const BREADBOARD_MCP_SERVER_VERSION = '0.1.0';
 export const BREADBOARD_APP_TOOLS = {
   open: 'open_breadboard',
   resolveWorkspaces: 'breadboard_app_resolve_workspaces',
+  readChunk: 'breadboard_app_read_chunk',
   checkEnvironment: 'breadboard_app_check_environment',
   getWorkspaceState: 'breadboard_app_get_workspace_state',
   refreshWorkspace: 'breadboard_app_refresh_workspace',
@@ -40,9 +49,8 @@ export const BREADBOARD_APP_TOOLS = {
 
 export interface BreadboardMcpServerOptions {
   /**
-   * Isolated data directory for this MCP server instance (for example,
-   * `${PLUGIN_DATA}` in Antigravity). Never shared with other harnesses unless
-   * explicitly configured by the caller.
+   * Isolated data directory for this MCP server instance. Never shared with
+   * other harnesses unless explicitly configured by the caller.
    */
   readonly dataRoot: BreadboardEngineOptions['dataRoot'];
   /** Optional environment detector override (useful for deterministic tests). */
@@ -51,6 +59,16 @@ export interface BreadboardMcpServerOptions {
   readonly loadAppHtml?: () => string;
   /** Optional default workspace fallback when the client advertises no roots. */
   readonly defaultWorkspacePath?: string;
+  /**
+   * Maximum serialized UTF-8 payload bytes returned inline by an app-only tool
+   * before switching to chunked transfer (default 512 KiB).
+   */
+  readonly maxInlinePayloadBytes?: number;
+  /**
+   * Maximum UTF-8 bytes per chunk when an app-only tool payload is split across
+   * `breadboard_app_read_chunk` calls (default 384 KiB).
+   */
+  readonly chunkSizeBytes?: number;
 }
 
 export interface BreadboardMcpServerHandle {
@@ -98,13 +116,13 @@ function defaultLoadAppHtml(): string {
   }
 
   throw new Error(
-    `Breadboard MCP App HTML bundle not found. Checked: ${candidates.join(', ')}. Run "bun run build:antigravity".`,
+    `Breadboard MCP App HTML bundle not found. Checked: ${candidates.join(', ')}. Run "bun run build".`,
   );
 }
 
-function okAppResult<T extends object>(value: T) {
+function okStructuredAppResult<T extends object>(value: T) {
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+    content: [] as Array<{ type: 'text'; text: string }>,
     structuredContent: value as unknown as Record<string, unknown>,
   };
 }
@@ -130,6 +148,26 @@ export function createBreadboardMcpServer(
     detectEnvironment: options.detectEnvironment,
   });
   const loadAppHtml = options.loadAppHtml ?? defaultLoadAppHtml;
+  const maxInlinePayloadBytes = Math.max(
+    64,
+    Math.trunc(options.maxInlinePayloadBytes ?? DEFAULT_MAX_INLINE_PAYLOAD_BYTES),
+  );
+  const chunkSizeBytes = Math.max(
+    32,
+    Math.trunc(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES),
+  );
+  const chunkStore = new ChunkTransferStore({
+    createTransferId: () => randomUUID(),
+  });
+
+  const okAppResult = <T extends object>(value: T) => {
+    const serialized = JSON.stringify(value);
+    if (utf8ByteLength(serialized) <= maxInlinePayloadBytes) {
+      return okStructuredAppResult(value);
+    }
+    const firstChunk = chunkStore.create(serialized, chunkSizeBytes);
+    return okStructuredAppResult(firstChunk);
+  };
 
   const server = new McpServer(
     {
@@ -185,15 +223,19 @@ export function createBreadboardMcpServer(
   }> => {
     const clientRoots = await listClientRootDirectories();
     const explicit = rememberWorkspace(explicitWorkspacePath);
+    const cachedWorkspaces = listCachedWorkspaces(options.dataRoot).map(
+      (meta) => meta.workspacePath,
+    );
 
     const available: string[] = [];
-    const pushUnique = (dir: string | null) => {
+    const pushUnique = (dir: string | null | undefined) => {
       if (dir && !available.includes(dir)) available.push(dir);
     };
 
     pushUnique(explicit);
     for (const root of clientRoots) pushUnique(root);
     for (const recent of recentWorkspaces) pushUnique(recent);
+    for (const cached of cachedWorkspaces) pushUnique(cached);
 
     const primary = explicit ?? clientRoots[0] ?? recentWorkspaces[0] ?? null;
     if (primary) rememberWorkspace(primary);
@@ -250,9 +292,8 @@ export function createBreadboardMcpServer(
     }),
   );
 
-  // 2. Entrypoint Tool: opens/updates Breadboard in the right-side auxiliary pane
-  //    Keeps CallToolResult tiny (< 1 KiB) so it stays well below Antigravity's 1 MiB
-  //    trajectory step cap; the app fetches the full graph via app-only tools.
+  // 2. Entrypoint Tool: opens/updates Breadboard for the active workspace.
+  //    Keeps CallToolResult compact (< 1 KiB); the app fetches the full graph via app-only tools.
   registerAppTool(
     server,
     BREADBOARD_APP_TOOLS.open,
@@ -272,9 +313,6 @@ export function createBreadboardMcpServer(
         ui: {
           resourceUri: BREADBOARD_APP_RESOURCE_URI,
           visibility: ['model', 'app'],
-        },
-        'com.google.antigravity/ui': {
-          entrypoints: [{ type: 'aux_pane', title: 'Breadboard' }],
         },
       },
     },
@@ -554,6 +592,37 @@ export function createBreadboardMcpServer(
 
   registerAppTool(
     server,
+    BREADBOARD_APP_TOOLS.readChunk,
+    {
+      title: 'Read Chunk (App)',
+      description: 'Fetch a subsequent chunk of a large chunked Breadboard app RPC payload.',
+      inputSchema: {
+        transferId: z.string(),
+        chunkIndex: z.number().int().nonnegative(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const chunk = chunkStore.read(args.transferId, args.chunkIndex);
+        if (!chunk) {
+          return errorToolResult(
+            new BreadboardServiceError(
+              'chunk_not_found',
+              'Chunked response expired or was not found. Retry the request.',
+              410,
+            ),
+          );
+        }
+        return okStructuredAppResult(chunk);
+      } catch (err) {
+        return errorToolResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
     BREADBOARD_APP_TOOLS.checkEnvironment,
     {
       title: 'Check Environment (App)',
@@ -679,6 +748,7 @@ export function createBreadboardMcpServer(
     server,
     service,
     async close() {
+      chunkStore.clear();
       service.dispose();
       await server.close();
     },

@@ -1,8 +1,8 @@
 # Breadboard — Codebase Visualizer
 
-A multi-harness desktop coding plugin (**DSH**, **Antigravity Desktop**, and
-**OpenCode Desktop**) that visualizes a workspace codebase as a vertical
-electronic breadboard: top-level directories are rails, files are pins, and
+A multi-harness desktop coding plugin (**DSH** and **OpenCode Desktop**) that
+visualizes a workspace codebase as a vertical electronic breadboard: top-level
+directories are rails, files are pins, and
 dependencies are directed jumper wires drawn on selection. The graph comes from
 a managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp)
 index, so no manual CBM setup is required beyond having the binary installed. Pins
@@ -72,20 +72,6 @@ the manifest declares `dsh.bundle`.
 Restart `dsh web` (or let HMR recompose) and open the Breadboard tab from the
 right sidebar, or run `/breadboard` in a session.
 
-### Antigravity Desktop
-
-The Antigravity plugin lives in [`hosts/antigravity`](hosts/antigravity) and
-renders in Antigravity's right-side auxiliary pane (`aux_pane`) via MCP Apps:
-
-```sh
-mkdir -p ~/.gemini/config/plugins
-ln -sfn /path/to/breadboard/hosts/antigravity ~/.gemini/config/plugins/breadboard
-```
-
-Open **Breadboard** from the right-side panel `+` menu or ask the agent to open
-Breadboard for your workspace. See [`hosts/antigravity/README.md`](hosts/antigravity/README.md)
-for rebuild/refresh and Antigravity smoke-test details.
-
 ### OpenCode Desktop
 
 The OpenCode plugin lives in [`hosts/opencode`](hosts/opencode) and embeds the
@@ -114,15 +100,15 @@ for isolated storage configuration and OpenCode smoke-test details.
 bun install             # install workspace dependencies (MCP SDK, React, OpenCode plugin SDK)
 bun run hooks:install   # once per clone: pre-commit build check
 bun test                # core, UI logic, DSH RPC, MCP App, and OpenCode bridge tests
-bun run build           # build hosts/dsh, hosts/antigravity, and hosts/opencode dist/
-bun run verify          # tests + builds + artifact, sandbox VM & live Node stdio checks
+bun run build           # build hosts/dsh and hosts/opencode dist/
+bun run verify          # tests + builds + artifact & sandbox VM checks
 ```
 
 Each `hosts/*/dist/` directory is gitignored build output. Each harness keeps
 its own isolated data directory (CBM SQLite cache, `ui-state.json`,
-`communities.json`): `$DSH_PROFILE_DIR/data/breadboard/` for DSH,
-`${PLUGIN_DATA}` for Antigravity, and `${XDG_DATA_HOME:-~/.local/share}/opencode/breadboard`
-(overridable via `BREADBOARD_OPENCODE_DATA_DIR` or `options.dataDir`) for OpenCode.
+`communities.json`): `$DSH_PROFILE_DIR/data/breadboard/` for DSH and
+`${XDG_DATA_HOME:-~/.local/share}/opencode/breadboard` (overridable via
+`BREADBOARD_OPENCODE_DATA_DIR` or `options.dataDir`) for OpenCode.
 
 ## Manual smoke test
 

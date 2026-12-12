@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rawTargets = process.argv.slice(2);
 const targets =
-  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'antigravity', 'opencode']);
+  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode']);
 
 let cachedMcpAppHtml = null;
 
@@ -114,33 +114,6 @@ ${rawClient}
   console.log('Built hosts/dsh/dist/index.js and hosts/dsh/dist/client.js');
 }
 
-async function buildAntigravity() {
-  const mcpAppDir = resolve(rootDir, 'packages/mcp-app');
-  const agyDir = resolve(rootDir, 'hosts/antigravity');
-  const distDir = resolve(agyDir, 'dist');
-  mkdirSync(distDir, { recursive: true });
-
-  const html = await buildMcpAppHtml();
-  writeFileSync(resolve(distDir, 'app.html'), html, 'utf-8');
-
-  // Self-contained Node ESM MCP server (loads ./app.html beside itself or via BREADBOARD_APP_HTML)
-  const serverBuild = await Bun.build({
-    entrypoints: [resolve(mcpAppDir, 'src/server.ts')],
-    outdir: distDir,
-    naming: 'server.mjs',
-    target: 'node',
-    format: 'esm',
-    sourcemap: 'none',
-  });
-
-  if (!serverBuild.success) {
-    for (const log of serverBuild.logs) console.error(log);
-    process.exit(1);
-  }
-
-  console.log('Built hosts/antigravity/dist/app.html and hosts/antigravity/dist/server.mjs');
-}
-
 async function buildOpencode() {
   const ocDir = resolve(rootDir, 'hosts/opencode');
   const distDir = resolve(ocDir, 'dist');
@@ -228,8 +201,6 @@ async function buildOpencode() {
 for (const target of targets) {
   if (target === 'dsh') {
     await buildDsh();
-  } else if (target === 'antigravity') {
-    await buildAntigravity();
   } else if (target === 'opencode') {
     await buildOpencode();
   } else {

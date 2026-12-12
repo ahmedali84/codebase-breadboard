@@ -786,7 +786,7 @@ export function projectCbmGraph(
         const props = parseJsonObject(edge.properties);
         const confidence = inferEdgeConfidence(edgeType, props);
         symbolEdges.push({
-          id: `${symA}->${symB}:${relation}:${edge.id ?? index}`,
+          id: `e:${edge.id ?? index}`,
           source: symA,
           target: symB,
           relation,

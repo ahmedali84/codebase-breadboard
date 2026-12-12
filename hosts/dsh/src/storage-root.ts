@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 /**
  * Isolated Breadboard data root for the DeepSeek Harness (DSH) plugin.
- * Kept strictly independent from other harnesses (Antigravity, OpenCode, etc.).
+ * Kept strictly independent from other harnesses (OpenCode, etc.).
  */
 export function getDshPluginDataRoot(): string {
   const profileDir = process.env.DSH_PROFILE_DIR?.trim();

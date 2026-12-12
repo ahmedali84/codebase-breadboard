@@ -5,18 +5,17 @@
 // dist/ directories are not committed, so nothing else would catch it. Run by
 // `bun run verify` (also used by the pre-commit hook and CI).
 
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rawTargets = process.argv.slice(2);
 const targets =
-  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'antigravity', 'opencode']);
+  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode']);
 const failures = [];
 
 function readProjectFile(relativePath) {
@@ -122,90 +121,6 @@ function verifyMcpAppHtmlExecutesInStrictVm(relativePath) {
   }
 }
 
-async function smokeTestAntigravityNodeServer(useSymlinkPluginDir = false) {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'breadboard-verify-agy-'));
-  const tempDataDir = join(tempRoot, 'data');
-  let serverPath = resolve(rootDir, 'hosts/antigravity/dist/server.mjs');
-  if (useSymlinkPluginDir) {
-    const linkedPluginDir = join(tempRoot, 'breadboard-plugin');
-    symlinkSync(resolve(rootDir, 'hosts/antigravity'), linkedPluginDir, 'dir');
-    serverPath = join(linkedPluginDir, 'dist', 'server.mjs');
-  }
-  const child = spawn('node', [serverPath, `--data-dir=${tempDataDir}`], {
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-
-  try {
-    const responses = new Map();
-    const waiters = new Map();
-    let stdoutBuf = '';
-    let stderrBuf = '';
-
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => {
-      stderrBuf += chunk;
-    });
-    child.stdout.on('data', (chunk) => {
-      stdoutBuf += chunk;
-      const lines = stdoutBuf.split(/\r?\n/);
-      stdoutBuf = lines.pop() ?? '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const msg = JSON.parse(trimmed);
-        if (msg.id !== undefined) {
-          responses.set(msg.id, msg);
-          const waiter = waiters.get(msg.id);
-          if (waiter) {
-            waiters.delete(msg.id);
-            waiter(msg);
-          }
-        }
-      }
-    });
-
-    const request = (id, method, params = {}) =>
-      new Promise((resolveReq, rejectReq) => {
-        const timer = setTimeout(() => {
-          rejectReq(new Error(`Timeout waiting for ${method} (stderr: ${stderrBuf.trim()})`));
-        }, 5000);
-        waiters.set(id, (msg) => {
-          clearTimeout(timer);
-          resolveReq(msg);
-        });
-        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-      });
-
-    const init = await request(1, 'initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'verify-dist', version: '1.0.0' },
-    });
-    if (init.error || !init.result?.capabilities?.resources || !init.result?.capabilities?.tools) {
-      throw new Error(`unexpected initialize response: ${JSON.stringify(init)}`);
-    }
-    child.stdin.write(
-      `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`,
-    );
-
-    const toolsRes = await request(2, 'tools/list');
-    const openTool = toolsRes.result?.tools?.find((t) => t.name === 'open_breadboard');
-    if (!openTool?._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.type) {
-      throw new Error('open_breadboard missing aux_pane entrypoint over live Node stdio');
-    }
-
-    const readRes = await request(3, 'resources/read', { uri: 'ui://breadboard/app.html' });
-    const content = readRes.result?.contents?.[0];
-    if (content?.mimeType !== 'text/html;profile=mcp-app' || !content?.text?.includes('<div id="root"></div>')) {
-      throw new Error('ui://breadboard/app.html did not return valid MCP App HTML over live Node stdio');
-    }
-  } finally {
-    child.kill('SIGTERM');
-    rmSync(tempRoot, { recursive: true, force: true });
-  }
-}
-
 function verifyDsh() {
   const pkg = JSON.parse(readProjectFile('hosts/dsh/package.json'));
   const clientSource = () => readProjectFile('hosts/dsh/dist/client.js');
@@ -278,80 +193,6 @@ function verifyDsh() {
       throw new Error('hosts/dsh/locale/en.json is missing meta.title or meta.description');
     }
   });
-}
-
-async function verifyAntigravity() {
-  const MAX_MCP_APP_HTML_BYTES = 10 * 1024 * 1024; // Antigravity 10 MiB resource cap
-
-  check('hosts/antigravity/dist/server.mjs is a non-empty MCP server bundle', () =>
-    assertNonEmpty('hosts/antigravity/dist/server.mjs', 1024),
-  );
-  check('hosts/antigravity/dist/app.html is a self-contained MCP App HTML under 10 MiB', () =>
-    verifyMcpAppHtmlArtifact('hosts/antigravity/dist/app.html', MAX_MCP_APP_HTML_BYTES),
-  );
-  check('hosts/antigravity/dist/app.html inline script executes cleanly in a strict browser VM', () =>
-    verifyMcpAppHtmlExecutesInStrictVm('hosts/antigravity/dist/app.html'),
-  );
-  check('hosts/antigravity/plugin.json is valid with only supported top-level fields', () => {
-    const allowed = new Set([
-      'name',
-      'displayName',
-      'description',
-      'logo',
-      'suggestedPrompts',
-      'version',
-      'author',
-      'homepage',
-      'repository',
-      'disabled',
-    ]);
-    const manifest = JSON.parse(readProjectFile('hosts/antigravity/plugin.json'));
-    if (!manifest.name || !manifest.description) {
-      throw new Error('plugin.json requires name and description');
-    }
-    for (const key of Object.keys(manifest)) {
-      if (!allowed.has(key)) {
-        throw new Error(`unexpected top-level field in plugin.json: ${key}`);
-      }
-    }
-    if (manifest.logo && !existsSync(resolve(rootDir, 'hosts/antigravity', manifest.logo))) {
-      throw new Error(`plugin.json logo does not exist: ${manifest.logo}`);
-    }
-  });
-  check('hosts/antigravity/mcp_config.json configures portable PLUGIN_ROOT and PLUGIN_DATA', () => {
-    const config = JSON.parse(readProjectFile('hosts/antigravity/mcp_config.json'));
-    const server = config?.mcpServers?.breadboard;
-    if (!server) {
-      throw new Error('mcp_config.json must declare mcpServers.breadboard');
-    }
-    const argsJoined = Array.isArray(server.args) ? server.args.join(' ') : '';
-    if (!argsJoined.includes('${PLUGIN_ROOT}/dist/server.mjs')) {
-      throw new Error('mcp_config.json must launch ${PLUGIN_ROOT}/dist/server.mjs');
-    }
-    if (!argsJoined.includes('${PLUGIN_DATA}')) {
-      throw new Error('mcp_config.json must pass isolated ${PLUGIN_DATA} directory');
-    }
-  });
-  check('hosts/antigravity/dist/server.mjs declares aux_pane entrypoint and ui:// resource', () => {
-    const serverSrc = readProjectFile('hosts/antigravity/dist/server.mjs');
-    if (!serverSrc.includes('ui://breadboard/app.html')) {
-      throw new Error('server.mjs missing ui://breadboard/app.html');
-    }
-    if (!serverSrc.includes('com.google.antigravity/ui')) {
-      throw new Error('server.mjs missing com.google.antigravity/ui aux_pane metadata');
-    }
-    if (!serverSrc.includes('aux_pane')) {
-      throw new Error('server.mjs missing aux_pane entrypoint');
-    }
-  });
-  await checkAsync(
-    'hosts/antigravity/dist/server.mjs completes live Node.js MCP stdio handshake',
-    () => smokeTestAntigravityNodeServer(false),
-  );
-  await checkAsync(
-    'hosts/antigravity/dist/server.mjs completes live Node.js MCP stdio handshake via symlinked plugin dir',
-    () => smokeTestAntigravityNodeServer(true),
-  );
 }
 
 async function verifyOpencode() {
@@ -556,7 +397,6 @@ async function verifyOpencode() {
 
 for (const target of targets) {
   if (target === 'dsh') verifyDsh();
-  else if (target === 'antigravity') await verifyAntigravity();
   else if (target === 'opencode') await verifyOpencode();
   else {
     console.error(`Unknown verify target: ${target}`);

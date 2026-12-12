@@ -4,9 +4,8 @@ import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps';
  * Optional JSON-RPC extension methods handled by Breadboard-aware `AppBridge`
  * hosts (such as OpenCode Desktop) when embedding `app.html` in an iframe.
  *
- * Hosts that do not advertise `breadboardHost` in `hostContext` (such as
- * Antigravity) never receive these methods and continue using their native
- * MCP Apps protocol paths unchanged.
+ * Hosts that do not advertise `breadboardHost` in `hostContext` never receive
+ * these methods and continue using standard MCP Apps protocol paths unchanged.
  */
 export const BREADBOARD_BRIDGE_METHODS = {
   openFile: 'breadboard/open-file',

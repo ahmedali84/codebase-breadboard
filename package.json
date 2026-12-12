@@ -12,7 +12,6 @@
   "scripts": {
     "build": "bun scripts/build.mjs",
     "build:dsh": "bun scripts/build.mjs dsh",
-    "build:antigravity": "bun scripts/build.mjs antigravity",
     "build:opencode": "bun scripts/build.mjs opencode",
     "test": "bun test",
     "verify": "bun test && bun scripts/build.mjs && bun scripts/verify-dist.mjs",

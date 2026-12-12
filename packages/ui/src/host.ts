@@ -82,7 +82,7 @@ export interface BreadboardOpenFileResult {
 
 /**
  * Host contract injected into `<BreadboardApp />` by each desktop harness
- * adapter (DSH native React, Antigravity MCP App, OpenCode GUI panel, etc.).
+ * adapter (DSH native React, OpenCode GUI panel, MCP App hosts, etc.).
  */
 export interface BreadboardHost {
   readonly rpc: BreadboardRpc;

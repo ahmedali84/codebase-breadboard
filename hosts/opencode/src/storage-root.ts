@@ -4,8 +4,8 @@ import { join, resolve } from 'node:path';
 /**
  * Resolve the isolated on-disk storage directory for the OpenCode Breadboard
  * host. Never shares CBM SQLite caches, `ui-state.json`, or `communities.json`
- * with DSH or Antigravity unless the user explicitly points them at the same
- * path.
+ * with DSH or other harnesses unless the user explicitly points them at the
+ * same path.
  *
  * Resolution order:
  * 1. `BREADBOARD_OPENCODE_DATA_DIR` environment variable

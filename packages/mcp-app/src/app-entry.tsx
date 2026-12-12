@@ -32,12 +32,11 @@ import {
   type BreadboardBridgeHostCapabilities,
   type BreadboardBridgeHostContext,
 } from './bridge-protocol.js';
-
-const ToggleAuxPaneResultSchema = z
-  .object({
-    isError: z.boolean().optional(),
-  })
-  .loose();
+import {
+  CHUNK_READ_CONCURRENCY,
+  isBreadboardChunkEnvelope,
+  type BreadboardChunkEnvelope,
+} from './chunking.js';
 
 const BridgeOpenFileResultSchema = z
   .object({
@@ -81,21 +80,6 @@ function decodeToolPayload<T>(result: CallToolResult, toolName: string): T {
   throw new Error(`MCP tool "${toolName}" returned an empty payload.`);
 }
 
-function toFileUri(workspacePath: string, relativeFilePath: string): string {
-  const cleanRoot = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '');
-  const cleanRel = relativeFilePath.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
-  const fullPath = `${cleanRoot}/${cleanRel}`;
-  const encoded = fullPath
-    .split('/')
-    .map((segment, index) => {
-      // Preserve Windows drive letter colon (e.g. `C:`)
-      if (index === 0 && /^[A-Za-z]:$/.test(segment)) return segment;
-      return encodeURIComponent(segment);
-    })
-    .join('/');
-  return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
-}
-
 function applyHostContextTheme(ctx: McpUiHostContext | undefined): void {
   if (!ctx) return;
   if (ctx.theme) {
@@ -119,7 +103,64 @@ class McpAppBreadboardRpc implements BreadboardRpc {
       { name, arguments: args },
       signal ? { signal } : undefined,
     );
-    return decodeToolPayload<T>(result, name);
+    const decoded = decodeToolPayload<T | BreadboardChunkEnvelope>(result, name);
+    if (!isBreadboardChunkEnvelope(decoded)) {
+      return decoded;
+    }
+    return this.assembleChunkedPayload<T>(decoded, name, signal);
+  }
+
+  private async assembleChunkedPayload<T>(
+    first: BreadboardChunkEnvelope,
+    toolName: string,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (first.chunkIndex !== 0) {
+      throw new Error(
+        `MCP tool "${toolName}" returned unexpected initial chunk index ${first.chunkIndex}.`,
+      );
+    }
+    const parts: string[] = new Array<string>(first.totalChunks);
+    parts[0] = first.data;
+
+    let nextIndex = 1;
+    const workerCount = Math.min(CHUNK_READ_CONCURRENCY, Math.max(0, first.totalChunks - 1));
+    const runWorker = async (): Promise<void> => {
+      while (nextIndex < first.totalChunks) {
+        if (signal?.aborted) {
+          throw new Error('Request aborted');
+        }
+        const chunkIndex = nextIndex;
+        nextIndex += 1;
+        const chunkRes = await this.app.callServerTool(
+          {
+            name: 'breadboard_app_read_chunk',
+            arguments: { transferId: first.transferId, chunkIndex },
+          },
+          signal ? { signal } : undefined,
+        );
+        const envelope = decodeToolPayload<BreadboardChunkEnvelope>(
+          chunkRes,
+          'breadboard_app_read_chunk',
+        );
+        if (
+          !isBreadboardChunkEnvelope(envelope) ||
+          envelope.transferId !== first.transferId ||
+          envelope.chunkIndex !== chunkIndex
+        ) {
+          throw new Error(
+            `MCP tool "${toolName}" returned an invalid chunk envelope for index ${chunkIndex}.`,
+          );
+        }
+        parts[chunkIndex] = envelope.data;
+      }
+    };
+
+    if (workerCount > 0) {
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    }
+
+    return JSON.parse(parts.join('')) as T;
   }
 
   resolveWorkspaces(workspacePath?: string, signal?: AbortSignal): Promise<ResolvedWorkspacesPayload> {
@@ -396,54 +437,29 @@ function BreadboardMcpAppRoot() {
   }, [app, capabilities]);
 
   const openFile = React.useMemo<BreadboardHost['openFile']>(() => {
-    if (!workspacePath) return undefined;
+    if (!workspacePath || !bridgeHostCaps?.openFile) return undefined;
     return async (
       filePath: string,
       options?: { readonly line?: number },
     ): Promise<BreadboardOpenFileResult> => {
-      if (bridgeHostCaps?.openFile) {
-        try {
-          const result = await app.request(
-            {
-              method: BREADBOARD_BRIDGE_METHODS.openFile,
-              params: {
-                workspacePath,
-                filePath,
-                ...(options?.line !== undefined ? { line: options.line } : {}),
-              },
-            } as any,
-            BridgeOpenFileResultSchema as any,
-          );
-          const payload = result as { opened?: boolean; error?: string } | undefined;
-          if (payload?.opened === false) {
-            return { opened: false, error: payload.error || 'Host could not open this file.' };
-          }
-          return { opened: true };
-        } catch (err) {
-          return {
-            opened: false,
-            error: err instanceof Error ? err.message : String(err),
-          };
-        }
-      }
       try {
-        const uri = toFileUri(workspacePath, filePath);
         const result = await app.request(
           {
-            method: 'com.google.antigravity/toggle-aux-pane',
-            params: { tabType: 'fileView', uri },
+            method: BREADBOARD_BRIDGE_METHODS.openFile,
+            params: {
+              workspacePath,
+              filePath,
+              ...(options?.line !== undefined ? { line: options.line } : {}),
+            },
           } as any,
-          ToggleAuxPaneResultSchema as any,
+          BridgeOpenFileResultSchema as any,
         );
-        if ((result as { isError?: boolean } | undefined)?.isError) {
-          return { opened: false, error: 'Host could not open this file in the side pane.' };
+        const payload = result as { opened?: boolean; error?: string } | undefined;
+        if (payload?.opened === false) {
+          return { opened: false, error: payload.error || 'Host could not open this file.' };
         }
         return { opened: true };
       } catch (err) {
-        const code = (err as { code?: number } | null)?.code;
-        if (code === -32601) {
-          return { opened: false, error: 'File preview is not supported by this MCP host.' };
-        }
         return {
           opened: false,
           error: err instanceof Error ? err.message : String(err),

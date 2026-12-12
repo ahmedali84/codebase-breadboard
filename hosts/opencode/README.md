@@ -42,7 +42,7 @@ Restart or reload OpenCode Desktop so it picks up the server (`./dist/server.js`
 
 ## Isolated Data Directory
 
-OpenCode stores its CBM SQLite caches, `ui-state.json`, and `communities.json` strictly isolated from DSH and Antigravity:
+OpenCode stores its CBM SQLite caches, `ui-state.json`, and `communities.json` strictly isolated from DSH and other harnesses:
 
 1. `BREADBOARD_OPENCODE_DATA_DIR` environment variable (if set)
 2. Plugin option `dataDir` in `opencode.json` (if configured)
