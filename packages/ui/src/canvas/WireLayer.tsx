@@ -47,60 +47,106 @@ function WireDotShape({ x, y, directions }: { readonly x: number; readonly y: nu
 }
 
 /**
- * One SVG overlay above the rails. Only the selected pins' incident edges are
- * painted, and geometry is supplied by the canvas in content coordinates.
- * Each wire ends in a solid dot at its target; direction is carried by the
- * binary wire color, not by arrowheads.
+ * Split SVG wire layers in canvas content coordinates:
+ *
+ * 1. Underlay (`bb-wires-underlay`, `z-index: -1`): curved Bézier strokes sit
+ *    behind the rails so pin/symbol text always paints on top and tight label
+ *    veils softly dim only the overlapping stroke segments, while resting row
+ *    backgrounds (`z-index: -2`) stay behind curves so marker wires remain
+ *    unbroken.
+ * 2. Overlay (`bb-wires-overlay`, `z-index: 2`): solid target landing dots and
+ *    multi-edge count badges stay crisp above markers and hover surfaces.
+ *
+ * Only the selected nodes' incident edges are painted; direction is carried by
+ * the binary wire color, not by arrowheads.
  */
 export function WireLayer({ wires, anchors, width, height }: WireLayerProps) {
   if (wires.length === 0 || width <= 0 || height <= 0) return null;
 
   let sameRailLane = 0;
+  const renderedWires: Array<{
+    readonly id: string;
+    readonly path: string;
+    readonly className: string;
+    readonly count: number;
+    readonly to: Point;
+    readonly showCount: boolean;
+  }> = [];
+
+  for (const wire of wires) {
+    const from = anchors.get(wire.from);
+    const to = anchors.get(wire.to);
+    if (!from || !to) continue;
+
+    const lane = Math.abs(to.x - from.x) < 28 ? sameRailLane++ : 0;
+    const path = buildWirePath(from, to, wire.direction, lane % 4);
+    const className = [
+      'bb-wire',
+      `bb-wire-${wire.direction}`,
+      wire.inferred ? 'bb-wire-inferred' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    renderedWires.push({
+      id: wire.id,
+      path,
+      className,
+      count: wire.count,
+      to,
+      showCount: wire.count > 1 && !isHiddenAnchorId(wire.to),
+    });
+  }
+
+  if (renderedWires.length === 0) return null;
+
   const dots = wireDots(
     wires
       .filter((wire) => !isHiddenAnchorId(wire.to))
       .map((wire) => ({ source: wire.from, target: wire.to, direction: wire.direction })),
     anchors,
   );
+  const countLabels = renderedWires.filter((wire) => wire.showCount);
+  const viewBox = `0 0 ${width} ${height}`;
 
   return (
-    <svg
-      className="bb-wires"
-      width={width}
-      height={height}
-      viewBox={`0 0 ${width} ${height}`}
-      aria-hidden="true"
-      focusable="false"
-    >
-      {wires.map((wire) => {
-        const from = anchors.get(wire.from);
-        const to = anchors.get(wire.to);
-        if (!from || !to) return null;
-
-        const lane = Math.abs(to.x - from.x) < 28 ? sameRailLane++ : 0;
-        const path = buildWirePath(from, to, wire.direction, lane % 4);
-        const className = [
-          'bb-wire',
-          `bb-wire-${wire.direction}`,
-          wire.inferred ? 'bb-wire-inferred' : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
-
-        return (
-          <g key={wire.id}>
-            <path className={className} d={path} />
-            {wire.count > 1 && !isHiddenAnchorId(wire.to) ? (
-              <text className="bb-wire-count-label" x={to.x + 6} y={to.y - 5}>
-                {wire.count}
-              </text>
-            ) : null}
-          </g>
-        );
-      })}
-      {dots.map((dot) => (
-        <WireDotShape key={dot.key} x={dot.x} y={dot.y} directions={dot.directions} />
-      ))}
-    </svg>
+    <>
+      <svg
+        className="bb-wires bb-wires-underlay"
+        width={width}
+        height={height}
+        viewBox={viewBox}
+        aria-hidden="true"
+        focusable="false"
+      >
+        {renderedWires.map((wire) => (
+          <path key={wire.id} className={wire.className} d={wire.path} />
+        ))}
+      </svg>
+      {dots.length > 0 || countLabels.length > 0 ? (
+        <svg
+          className="bb-wires bb-wires-overlay"
+          width={width}
+          height={height}
+          viewBox={viewBox}
+          aria-hidden="true"
+          focusable="false"
+        >
+          {dots.map((dot) => (
+            <WireDotShape key={dot.key} x={dot.x} y={dot.y} directions={dot.directions} />
+          ))}
+          {countLabels.map((wire) => (
+            <text
+              key={wire.id}
+              className="bb-wire-count-label"
+              x={wire.to.x + 6}
+              y={wire.to.y - 5}
+            >
+              {wire.count}
+            </text>
+          ))}
+        </svg>
+      ) : null}
+    </>
   );
 }

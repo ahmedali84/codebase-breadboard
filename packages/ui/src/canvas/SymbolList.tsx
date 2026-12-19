@@ -209,6 +209,7 @@ export function SymbolList({
               onContextMenu(symbol.id, event);
             }}
           >
+            <span className="bb-row-bg" aria-hidden="true" />
             {!isMember ? <DisclosureCaret visible={isExpandable} interactive={canToggle} /> : null}
             <span className="bb-symbol-name">
               {labelRanges.length > 0 ? (

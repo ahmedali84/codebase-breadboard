@@ -195,7 +195,8 @@ function verticalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition
 /**
  * Rails, subdir sections and pins in content coordinates. The parent owns the
  * scroll viewport and zoom; this component measures pin and hidden-`+` anchors
- * for the current wires and paints the overlay above the rails.
+ * for the current wires and paints the split wire underlay/overlay around the
+ * rails.
  *
  * The view array is part of the anchor effect dependencies: a reorder, resize,
  * expansion or fold can move pins without changing the content size, and stale

@@ -267,6 +267,7 @@ const PinRow = React.memo(function PinRow({
           onContextMenu(pin.id, event);
         }}
       >
+        <span className="bb-row-bg" aria-hidden="true" />
         <DisclosureCaret visible={isExpandable} interactive={canTogglePin} />
         <span className="bb-pin-label">
           {labelRanges.length > 0 ? (

@@ -17,11 +17,17 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   --bb-focus-soft: rgba(124, 58, 237, 0.10);
   --bb-focus-soft-strong: rgba(124, 58, 237, 0.18);
   --bb-focus-border: rgba(124, 58, 237, 0.42);
+  --bb-focus-surface: var(--bb-bg-layer-2);
+  --bb-focus-surface: color-mix(in srgb, var(--bb-focus-accent) 10%, var(--bb-bg-base));
   --bb-search-accent: #eab308;
   --bb-search-mark: rgba(234, 179, 8, 0.30);
   --bb-search-soft: rgba(234, 179, 8, 0.14);
+  --bb-search-surface: var(--bb-bg-layer-2);
+  --bb-search-surface: color-mix(in srgb, var(--bb-search-accent) 14%, var(--bb-bg-base));
   --bb-search-border: rgba(234, 179, 8, 0.65);
   --bb-search-peek-border: rgba(234, 179, 8, 0.45);
+  --bb-pin-hover-bg: var(--bb-bg-layer-2);
+  --bb-pin-hover-bg: color-mix(in srgb, var(--bb-label-primary) 9%, var(--bb-bg-base));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -837,15 +843,15 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   width: max-content;
   padding: 16px 48px 40px 16px;
   will-change: transform;
+  isolation: isolate;
 }
 
-/* Rails */
+/* Rails (no z-index stacking context so hovered nodes and row backgrounds layer cleanly with split wires) */
 .bb-rails {
   display: flex;
   align-items: flex-start;
   gap: 28px;
   position: relative;
-  z-index: 1;
 }
 
 .bb-rail {
@@ -881,6 +887,7 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-rail-head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -888,6 +895,11 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   padding: 0 2px 7px;
   margin-bottom: 7px;
   border-bottom: 1px solid var(--bb-border-l1);
+  background: color-mix(in srgb, var(--bb-bg-base) 78%, transparent);
+}
+
+.bb-rail-head:hover {
+  background: var(--bb-bg-base);
 }
 
 .bb-rail-grip {
@@ -1115,11 +1127,16 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-section-label {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  padding: 0 3px 0 2px;
+  margin: 0 auto 0 -2px;
+  border-radius: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  background: color-mix(in srgb, var(--bb-bg-base) 74%, transparent);
+  box-shadow: 0 0 4px 1px color-mix(in srgb, var(--bb-bg-base) 54%, transparent);
 }
 
 .bb-section-count {
@@ -1180,10 +1197,19 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-pin-unit.bb-muted:hover > .bb-pin,
-.bb-pin-unit.bb-muted:hover > .bb-symbols,
-.bb-pin-unit.bb-muted:focus-within > .bb-pin,
-.bb-pin-unit.bb-muted:focus-within > .bb-symbols {
+.bb-pin-unit.bb-muted:focus-within > .bb-pin {
   opacity: 0.9;
+}
+
+/* Keep the parent symbols wrapper at opacity 1 while hovered so the active hovered child can lift above wires. */
+.bb-pin-unit.bb-muted:hover > .bb-symbols,
+.bb-pin-unit.bb-muted:focus-within > .bb-symbols {
+  opacity: 1;
+}
+
+.bb-pin-unit.bb-muted:hover > .bb-symbols > .bb-symbol:not(:hover):not(:focus-visible),
+.bb-pin-unit.bb-muted:focus-within > .bb-symbols > .bb-symbol:not(:hover):not(:focus-visible) {
+  opacity: 0.85;
 }
 
 .bb-pin-unit.bb-dragging.bb-muted > .bb-pin,
@@ -1217,6 +1243,9 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-pin {
+  --bb-row-surface: transparent;
+  --bb-row-ring: none;
+  --bb-label-veil: var(--bb-bg-base);
   position: relative;
   display: flex;
   align-items: center;
@@ -1231,6 +1260,24 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/*
+ * Row surface layer shared by pins and symbols.
+ * On resting unmuted rows this sits at z-index -2 (behind wire curves at -1)
+ * so wires leaving/entering the right-hand marker stay unbroken. When a muted
+ * row lifts to z-index 1 on hover/focus, this surface lifts with it above the
+ * wire curves to make obscured rows cleanly readable.
+ */
+.bb-row-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--bb-row-surface);
+  box-shadow: var(--bb-row-ring);
+  pointer-events: none;
+  z-index: -2;
+  transition: background 120ms ease, box-shadow 120ms ease;
 }
 
 .bb-caret {
@@ -1277,20 +1324,23 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-pin:hover {
-  background: var(--bb-interactive-hover);
+  --bb-row-surface: var(--bb-pin-hover-bg);
+  --bb-label-veil: var(--bb-pin-hover-bg);
 }
 
 .bb-pin[aria-pressed="true"] {
-  background: var(--bb-bg-layer-2);
+  --bb-row-surface: var(--bb-bg-layer-2);
+  --bb-label-veil: var(--bb-bg-layer-2);
 }
 
 .bb-pin[data-bb-active="true"] {
-  box-shadow: inset 0 0 0 1px var(--bb-brand-primary);
+  --bb-row-ring: inset 0 0 0 1px var(--bb-brand-primary);
 }
 
 .bb-pin[data-bb-focus-seed="true"] {
-  background: var(--bb-focus-soft);
-  box-shadow: inset 0 0 0 1.5px var(--bb-focus-accent);
+  --bb-row-surface: var(--bb-focus-surface);
+  --bb-label-veil: var(--bb-focus-surface);
+  --bb-row-ring: inset 0 0 0 1.5px var(--bb-focus-accent);
 }
 
 .bb-pin[data-bb-focus-seed="true"] .bb-pin-label {
@@ -1299,8 +1349,9 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-pin[data-bb-inspected="true"]:not([data-bb-focus-seed="true"]) {
-  background: var(--bb-bg-layer-2);
-  box-shadow: inset 0 0 0 1px var(--bb-brand-primary);
+  --bb-row-surface: var(--bb-bg-layer-2);
+  --bb-label-veil: var(--bb-bg-layer-2);
+  --bb-row-ring: inset 0 0 0 1px var(--bb-brand-primary);
 }
 
 .bb-pin:focus-visible {
@@ -1309,13 +1360,24 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-pin-label {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  padding: 1px 3px 1px 2px;
+  margin: -1px auto -1px -2px;
+  border-radius: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   color: var(--bb-label-primary);
+  background: color-mix(in srgb, var(--bb-label-veil) 74%, transparent);
+  box-shadow: 0 0 5px 1px color-mix(in srgb, var(--bb-label-veil) 56%, transparent);
+}
+
+.bb-pin:hover > .bb-pin-label,
+.bb-pin:focus-visible > .bb-pin-label {
+  background: var(--bb-label-veil);
+  box-shadow: 0 0 2px 0 var(--bb-label-veil);
 }
 
 .bb-pin-orphan .bb-pin-label {
@@ -1385,6 +1447,9 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-symbol {
+  --bb-row-surface: transparent;
+  --bb-row-ring: none;
+  --bb-label-veil: var(--bb-bg-base);
   position: relative;
   display: flex;
   align-items: center;
@@ -1400,7 +1465,7 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: opacity 120ms ease, background 120ms ease;
+  transition: opacity 120ms ease;
 }
 
 .bb-symbols-inline .bb-symbol {
@@ -1432,20 +1497,23 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-symbol:hover {
-  background: var(--bb-interactive-hover);
+  --bb-row-surface: var(--bb-pin-hover-bg);
+  --bb-label-veil: var(--bb-pin-hover-bg);
 }
 
 .bb-symbol[aria-pressed="true"] {
-  background: var(--bb-bg-layer-2);
+  --bb-row-surface: var(--bb-bg-layer-2);
+  --bb-label-veil: var(--bb-bg-layer-2);
 }
 
 .bb-symbol[data-bb-active="true"] {
-  box-shadow: inset 0 0 0 1px var(--bb-brand-primary);
+  --bb-row-ring: inset 0 0 0 1px var(--bb-brand-primary);
 }
 
 .bb-symbol[data-bb-focus-seed="true"] {
-  background: var(--bb-focus-soft);
-  box-shadow: inset 0 0 0 1.5px var(--bb-focus-accent);
+  --bb-row-surface: var(--bb-focus-surface);
+  --bb-label-veil: var(--bb-focus-surface);
+  --bb-row-ring: inset 0 0 0 1.5px var(--bb-focus-accent);
 }
 
 .bb-symbol[data-bb-focus-seed="true"] .bb-symbol-name {
@@ -1454,8 +1522,9 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-symbol[data-bb-inspected="true"]:not([data-bb-focus-seed="true"]) {
-  background: var(--bb-bg-layer-2);
-  box-shadow: inset 0 0 0 1px var(--bb-brand-primary);
+  --bb-row-surface: var(--bb-bg-layer-2);
+  --bb-label-veil: var(--bb-bg-layer-2);
+  --bb-row-ring: inset 0 0 0 1px var(--bb-brand-primary);
 }
 
 .bb-symbol[data-bb-inspected="true"]:not([data-bb-focus-seed="true"]) .bb-symbol-name {
@@ -1476,19 +1545,50 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   opacity: 0.45;
 }
 
+/* Lift hovered/focused muted rows above wire curves with an opaque elevated surface. */
+.bb-pin-unit.bb-muted > .bb-pin:hover,
+.bb-pin-unit.bb-muted > .bb-pin:focus-visible,
+.bb-pin-unit.bb-muted > .bb-symbols > .bb-symbol:hover,
+.bb-pin-unit.bb-muted > .bb-symbols > .bb-symbol:focus-visible,
 .bb-symbol.bb-symbol-muted:hover,
 .bb-symbol.bb-symbol-muted:focus-visible {
-  opacity: 0.9;
+  opacity: 1;
+  z-index: 1;
+  --bb-row-surface: var(--bb-pin-hover-bg);
+  --bb-row-ring: 0 1px 6px var(--bb-bg-mask), inset 0 0 0 1px var(--bb-border-l1);
+  --bb-label-veil: var(--bb-pin-hover-bg);
 }
 
 .bb-symbol-name {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  padding: 0 3px 0 2px;
+  margin: 0 auto 0 -2px;
+  border-radius: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11.5px;
   color: var(--bb-label-secondary);
+  background: color-mix(in srgb, var(--bb-label-veil) 74%, transparent);
+  box-shadow: 0 0 4px 1px color-mix(in srgb, var(--bb-label-veil) 54%, transparent);
+}
+
+.bb-symbol:hover > .bb-symbol-name,
+.bb-symbol:focus-visible > .bb-symbol-name {
+  background: var(--bb-label-veil);
+  box-shadow: 0 0 2px 0 var(--bb-label-veil);
+}
+
+/* Lifted muted rows already sit on an opaque surface above wires, so clear inner label halos. */
+.bb-pin-unit.bb-muted > .bb-pin:hover > .bb-pin-label,
+.bb-pin-unit.bb-muted > .bb-pin:focus-visible > .bb-pin-label,
+.bb-pin-unit.bb-muted > .bb-symbols > .bb-symbol:hover > .bb-symbol-name,
+.bb-pin-unit.bb-muted > .bb-symbols > .bb-symbol:focus-visible > .bb-symbol-name,
+.bb-symbol.bb-symbol-muted:hover > .bb-symbol-name,
+.bb-symbol.bb-symbol-muted:focus-visible > .bb-symbol-name {
+  background: transparent;
+  box-shadow: none;
 }
 
 .bb-symbol[data-bb-diff="added"] .bb-symbol-name,
@@ -1548,9 +1648,16 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 2;
   pointer-events: none;
   overflow: visible;
+}
+
+.bb-wires-underlay {
+  z-index: -1;
+}
+
+.bb-wires-overlay {
+  z-index: 2;
 }
 
 .bb-wire {
@@ -2422,12 +2529,12 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 
 .bb-rail-head[data-bb-search-match="true"] {
   border-radius: 4px;
-  background: var(--bb-search-soft);
+  background: var(--bb-search-surface);
 }
 
 .bb-rail-head[data-bb-search-current="true"] {
   border-radius: 4px;
-  background: var(--bb-search-soft);
+  background: var(--bb-search-surface);
   outline: 1.5px solid var(--bb-search-accent);
   outline-offset: 1px;
 }
@@ -2440,14 +2547,20 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 
 .bb-section-head[data-bb-search-match="true"] {
   border-radius: 4px;
-  background: var(--bb-search-soft);
+  background: var(--bb-search-surface);
 }
 
 .bb-section-head[data-bb-search-current="true"] {
   border-radius: 4px;
-  background: var(--bb-search-soft);
+  background: var(--bb-search-surface);
   outline: 1.5px solid var(--bb-search-accent);
   outline-offset: -1px;
+}
+
+.bb-section-head[data-bb-search-match="true"] .bb-section-label,
+.bb-section-head[data-bb-search-current="true"] .bb-section-label {
+  background: transparent;
+  box-shadow: none;
 }
 
 .bb-pin-unit[data-bb-search-peek="true"] {
@@ -2457,7 +2570,8 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-pin[data-bb-search-match="true"]:not([aria-pressed="true"]):not([data-bb-focus-seed="true"]) {
-  background: var(--bb-search-soft);
+  --bb-row-surface: var(--bb-search-surface);
+  --bb-label-veil: var(--bb-search-surface);
 }
 
 .bb-pin[data-bb-search-current="true"] {
@@ -2466,7 +2580,8 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 }
 
 .bb-symbol[data-bb-search-match="true"]:not([aria-pressed="true"]):not([data-bb-focus-seed="true"]) {
-  background: var(--bb-search-soft);
+  --bb-row-surface: var(--bb-search-surface);
+  --bb-label-veil: var(--bb-search-surface);
 }
 
 .bb-symbol[data-bb-search-peek="true"] {
