@@ -2,22 +2,24 @@
   "name": "opencode-breadboard",
   "version": "0.1.0",
   "private": true,
-  "description": "Breadboard codebase visualizer plugin for OpenCode Desktop (right-side panel + agent tools).",
+  "description": "Breadboard codebase visualizer plugin for OpenCode Desktop Rune >= 2.6.4 (Psychoscript right-side panel + agent tools).",
   "type": "module",
   "exports": {
     ".": "./dist/server.js",
     "./server": "./dist/server.js",
     "./rpc": "./dist/rpc.js",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.5.1"
+    "@opencode/plugin": "^2.6.4"
+  },
+  "peerDependencies": {
+    "effect": "^4.0.0"
   },
   "devDependencies": {
     "@breadboard/core": "workspace:*",
     "@breadboard/mcp-app": "workspace:*",
     "@breadboard/ui": "workspace:*",
-    "@modelcontextprotocol/ext-apps": "^1.0.0",
-    "solid-js": "^1.9.10"
+    "@modelcontextprotocol/ext-apps": "^1.0.0"
   }
 }

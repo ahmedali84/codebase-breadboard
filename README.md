@@ -72,15 +72,17 @@ the manifest declares `dsh.bundle`.
 Restart `dsh web` (or let HMR recompose) and open the Breadboard tab from the
 right sidebar, or run `/breadboard` in a session.
 
-### OpenCode Desktop
+### OpenCode Desktop (Rune `>= 2.6.4`)
 
-The OpenCode plugin lives in [`hosts/opencode`](hosts/opencode) and embeds the
-shared Breadboard MCP App inside OpenCode's native right-side panel
-(`region: "side"`) using `@opencode/plugin/gui` + `AppBridge` + `iframe`, while
+The OpenCode plugin lives in [`hosts/opencode`](hosts/opencode) and pairs an
+OpenCode server plugin (`dist/server.js`, `dist/rpc.js`, `dist/app.html`) with a
+native **Rune Psychoscript** GUI plugin (`gui/plugin.toml`, `gui/init.js`,
+`gui/bridge.js`, `gui/icons/breadboard.svg`) that embeds the shared Breadboard
+MCP App inside OpenCode's right-side panel (`pane: "side"`) via `ui.embed`, while
 registering the 4 Breadboard agent tools on the OpenCode server.
 
-Add the local plugin path to `~/.config/opencode/opencode.jsonc` (or a project
-`opencode.jsonc`):
+Add the local plugin path to your **global** `~/.config/opencode/opencode.jsonc`
+(Rune Desktop intentionally restricts GUI plugin discovery to global config):
 
 ```jsonc
 {
@@ -90,9 +92,11 @@ Add the local plugin path to `~/.config/opencode/opencode.jsonc` (or a project
 }
 ```
 
-Restart/reload OpenCode Desktop and open **Breadboard** from the side-panel `+`
-menu or `/breadboard`. See [`hosts/opencode/README.md`](hosts/opencode/README.md)
-for isolated storage configuration and OpenCode smoke-test details.
+Restart OpenCode Desktop (`>= 2.6.4`), approve the first-run capability prompt
+(`embeds`, `server-write`), and open **Breadboard** from the side-panel `+` menu
+or `/breadboard`. See [`hosts/opencode/README.md`](hosts/opencode/README.md) for
+isolated storage configuration, `--plugin-dir` dev reload tips, and OpenCode
+smoke-test details.
 
 ## Develop
 

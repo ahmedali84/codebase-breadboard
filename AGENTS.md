@@ -22,9 +22,9 @@ A passing build is not "tested". Before handing work back:
 - Bun workspaces monorepo + TypeScript:
   - `packages/core` (`@breadboard/core` + `@breadboard/core/shared`): harness-agnostic CBM engine, SQLite projection, Git diff/recency, Leiden/lenses, isolated per-harness storage, and `BreadboardService`.
   - `packages/ui` (`@breadboard/ui` + `@breadboard/ui/logic`): host-agnostic React canvas UI (`<BreadboardApp host={BreadboardHost} />`) and `--bb-*` CSS theme tokens.
-  - `packages/mcp-app` (`@breadboard/mcp-app` + `@breadboard/mcp-app/bridge`): shared MCP Apps server (`ui://breadboard/app.html`, `open_breadboard`, 4 model tools, 11 app-only RPC tools), optional `AppBridge` host capability protocol, and single-file browser entry.
+  - `packages/mcp-app` (`@breadboard/mcp-app` + `@breadboard/mcp-app/bridge` + `@breadboard/mcp-app/chunking`): shared MCP Apps server (`ui://breadboard/app.html`, `open_breadboard`, 4 model tools, 11 app-only RPC tools), optional host capability protocol, `OpencodeEmbedTransport` (for top-level Rune `ui.embed` surfaces), and single-file browser entry.
   - `hosts/dsh` (`dsh-breadboard-graph`): DSH native Cordis/React plugin (`hosts/dsh/dist/`, loaded live by DSH through a `link:` dependency).
-  - `hosts/opencode` (`opencode-breadboard`): OpenCode Desktop plugin (`hosts/opencode/dist/server.js`, `rpc.js`, `gui-experimental.cjs`, `app.html`; right-side `Panel` hosting `AppBridge` + `iframe`).
+  - `hosts/opencode` (`opencode-breadboard`): OpenCode Desktop **Rune** (`>= 2.6.4`) plugin (`hosts/opencode/dist/server.js`, `rpc.js`, `app.html`, plus Psychoscript GUI in `hosts/opencode/gui/plugin.toml`, `init.js`, `bridge.js`, `icons/breadboard.svg`; right-side panel hosting `@breadboard/mcp-app` inside Rune `ui.embed`).
 - `bun run build` / `bun run build:dsh` / `bun run build:opencode` / `bun run verify` (tests + builds + [`scripts/verify-dist.mjs`](scripts/verify-dist.mjs)).
 - Hooks live in [`.githooks/`](.githooks/) via `core.hooksPath`; a fresh clone needs `bun install && bun run hooks:install`.
 - The pre-commit hook only proves the bundle builds — it cannot prove the feature works.

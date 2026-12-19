@@ -37,6 +37,7 @@ import {
   isBreadboardChunkEnvelope,
   type BreadboardChunkEnvelope,
 } from './chunking.js';
+import { OpencodeEmbedTransport } from './embed-transport.js';
 
 const BridgeOpenFileResultSchema = z
   .object({
@@ -367,8 +368,15 @@ function BreadboardMcpAppRoot() {
     app.addEventListener('toolresult', onToolResult);
     app.addEventListener('hostcontextchanged', onHostContextChanged);
 
-    void app
-      .connect()
+    // Inside OpenCode Desktop Rune `ui.embed`, Breadboard runs as the top-level
+    // document of an isolated CEF tab (`window.parent === window`) and talks to
+    // the Psychoscript host via `opencode:message` / `window.opencode.postMessage`.
+    // In standard iframe MCP App hosts (`window.parent !== window`), keep the
+    // default `PostMessageTransport(window.parent, window.parent)`.
+    const isTopLevelEmbed = typeof window !== 'undefined' && window.parent === window;
+    const embedTransport = isTopLevelEmbed ? new OpencodeEmbedTransport() : undefined;
+
+    void (embedTransport ? app.connect(embedTransport) : app.connect())
       .then(async () => {
         if (disposed) return;
         const initialHostContext = app.getHostContext();
@@ -397,6 +405,9 @@ function BreadboardMcpAppRoot() {
       app.removeEventListener('toolinput', onToolInput);
       app.removeEventListener('toolresult', onToolResult);
       app.removeEventListener('hostcontextchanged', onHostContextChanged);
+      if (embedTransport) {
+        void embedTransport.close();
+      }
     };
   }, [app, rpc, adoptWorkspaces, syncBreadboardHostContext]);
 

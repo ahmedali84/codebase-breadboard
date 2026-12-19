@@ -6,7 +6,8 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./bridge": "./src/bridge-protocol.ts"
+    "./bridge": "./src/bridge-protocol.ts",
+    "./chunking": "./src/chunking.ts"
   },
   "dependencies": {
     "@breadboard/core": "workspace:*",

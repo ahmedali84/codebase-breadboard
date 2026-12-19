@@ -13,11 +13,20 @@ export const BREADBOARD_BRIDGE_METHODS = {
 } as const;
 
 /**
+ * Control-message key sent by a Rune Psychoscript host via `Embeds.PostMessage`
+ * right after `Embeds.CreateAsync` so the top-level embed document knows Rune's
+ * `window.opencode.postMessage` bridge has finished installing and flushes any
+ * queued JSON-RPC frames (such as `ui/initialize`).
+ */
+export const BREADBOARD_EMBED_HOST_READY_KEY = '__breadboardHostReady' as const;
+
+/**
  * Mapping between Breadboard's app-only MCP tool names and `BreadboardService`
- * RPC endpoint names. Used by `AppBridge` hosts that forward tool calls over a
- * host-native RPC channel instead of a stdio MCP server.
+ * RPC endpoint names. Used by `AppBridge` / embed hosts that forward tool calls
+ * over a host-native RPC channel instead of a stdio MCP server.
  */
 export const BREADBOARD_APP_TOOL_TO_RPC_ENDPOINT: Readonly<Record<string, string>> = {
+  breadboard_app_read_chunk: 'readChunk',
   breadboard_app_check_environment: 'checkEnvironment',
   breadboard_app_get_workspace_state: 'getWorkspaceState',
   breadboard_app_refresh_workspace: 'refresh',

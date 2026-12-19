@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,10 @@ import {
   type BreadboardEngineOptions,
   type BreadboardRpcPayload,
 } from '@breadboard/core';
+import {
+  ChunkTransferStore,
+  utf8ByteLength,
+} from '@breadboard/mcp-app/chunking';
 import { Plugin } from '@opencode/plugin';
 import {
   BREADBOARD_OPENCODE_PLUGIN_ID,
@@ -22,6 +27,21 @@ import { resolveOpencodeDataRoot } from './storage-root.js';
 export { BREADBOARD_OPENCODE_PLUGIN_ID, BreadboardOpenCodeRpc } from './rpc.js';
 export { resolveOpencodeDataRoot } from './storage-root.js';
 
+/**
+ * Rune-tuned chunking thresholds for OpenCode Desktop `ui.embed` replies.
+ *
+ * Every RPC response crosses `Server.RpcAsync` (which materializes both `json`
+ * and `text` in Psychoscript's 64 MiB heap / 250 ms slice VM), `Embeds.PostMessage`
+ * (`Data::from_val` capped at `65_536` values and `1 MiB` serialized JSON), and
+ * CDP `Runtime.evaluate` JSON escaping. Keeping inline replies `<= 96 KiB` keeps
+ * small status/UI-state calls single-roundtrip while sending full projected graphs
+ * as flat 5-field chunk envelopes (`~110 KiB` JSON per frame).
+ */
+export const OPENCODE_MAX_INLINE_PAYLOAD_BYTES = 96 * 1024;
+export const OPENCODE_CHUNK_SIZE_BYTES = 96 * 1024;
+const OPENCODE_CHUNK_TTL_MS = 120_000;
+const OPENCODE_MAX_STORED_TRANSFERS = 64;
+
 export interface BreadboardOpenCodeServerOverrides {
   /** Override the isolated data directory (useful in tests). */
   readonly dataRoot?: BreadboardEngineOptions['dataRoot'];
@@ -29,6 +49,13 @@ export interface BreadboardOpenCodeServerOverrides {
   readonly detectEnvironment?: BreadboardEngineOptions['detectEnvironment'];
   /** Override single-file MCP App HTML loading (useful in tests). */
   readonly loadAppHtml?: () => string;
+  /**
+   * Maximum serialized UTF-8 payload bytes returned inline by `dispatch` before
+   * switching to chunked transfer (default 96 KiB for Rune `ui.embed` headroom).
+   */
+  readonly maxInlinePayloadBytes?: number;
+  /** Maximum UTF-8 bytes per chunk when splitting large payloads (default 96 KiB). */
+  readonly chunkSizeBytes?: number;
 }
 
 function defaultLoadOpencodeAppHtml(): string {
@@ -79,6 +106,31 @@ export function createBreadboardOpenCodePlugin(
         detectEnvironment: overrides.detectEnvironment,
       });
 
+      const maxInlinePayloadBytes = Math.max(
+        64,
+        Math.trunc(overrides.maxInlinePayloadBytes ?? OPENCODE_MAX_INLINE_PAYLOAD_BYTES),
+      );
+      const chunkSizeBytes = Math.max(
+        32,
+        Math.trunc(overrides.chunkSizeBytes ?? OPENCODE_CHUNK_SIZE_BYTES),
+      );
+      const chunkStore = new ChunkTransferStore({
+        ttlMs: OPENCODE_CHUNK_TTL_MS,
+        maxTransfers: OPENCODE_MAX_STORED_TRANSFERS,
+        createTransferId: () => randomUUID(),
+      });
+
+      const maybeChunkDispatchData = (value: unknown): unknown => {
+        if (value === undefined || value === null || typeof value !== 'object') {
+          return value;
+        }
+        const serialized = JSON.stringify(value);
+        if (utf8ByteLength(serialized) <= maxInlinePayloadBytes) {
+          return value;
+        }
+        return chunkStore.create(serialized, chunkSizeBytes);
+      };
+
       const loadHtml = overrides.loadAppHtml ?? defaultLoadOpencodeAppHtml;
       let cachedHtml: string | null = null;
       const getAppHtml = (): string => {
@@ -95,7 +147,11 @@ export function createBreadboardOpenCodePlugin(
         async dispatch(rawInput, callCtx) {
           const input = (rawInput ?? {}) as BreadboardRpcDispatchInput;
           const endpoint = typeof input.endpoint === 'string' ? input.endpoint.trim() : '';
-          const payload = (input.payload ?? {}) as BreadboardRpcPayload & { force?: boolean };
+          const payload = (input.payload ?? {}) as BreadboardRpcPayload & {
+            force?: boolean;
+            transferId?: unknown;
+            chunkIndex?: unknown;
+          };
 
           if (!endpoint) {
             return callCtx.error('service_error', 'RPC endpoint is required.', {
@@ -105,12 +161,25 @@ export function createBreadboardOpenCodePlugin(
           }
 
           try {
+            if (endpoint === 'readChunk') {
+              const transferId = typeof payload.transferId === 'string' ? payload.transferId : '';
+              const chunkIndex = typeof payload.chunkIndex === 'number' ? payload.chunkIndex : -1;
+              const chunk = chunkStore.read(transferId, chunkIndex);
+              if (!chunk) {
+                return callCtx.error(
+                  'service_error',
+                  'Chunked response expired or was not found. Retry the request.',
+                  { code: 'chunk_not_found', status: 410 },
+                );
+              }
+              return { data: chunk } satisfies BreadboardRpcDispatchOutput;
+            }
             if (endpoint === 'checkEnvironment') {
               const data = await service.checkEnvironment(Boolean(payload.force));
-              return { data } satisfies BreadboardRpcDispatchOutput;
+              return { data: maybeChunkDispatchData(data) } satisfies BreadboardRpcDispatchOutput;
             }
             const data = await service.dispatchRpc(endpoint, payload);
-            return { data } satisfies BreadboardRpcDispatchOutput;
+            return { data: maybeChunkDispatchData(data) } satisfies BreadboardRpcDispatchOutput;
           } catch (err) {
             if (err instanceof BreadboardServiceError) {
               return callCtx.error('service_error', err.message, {
@@ -400,6 +469,7 @@ export function createBreadboardOpenCodePlugin(
       });
 
       return async () => {
+        chunkStore.clear();
         service.dispose();
         await Promise.allSettled([rpcRegistration.dispose(), toolRegistration.dispose()]);
       };

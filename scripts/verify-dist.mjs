@@ -6,8 +6,7 @@
 // `bun run verify` (also used by the pre-commit hook and CI).
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
-import { isBuiltin } from 'node:module';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
@@ -67,7 +66,7 @@ function verifyMcpAppHtmlArtifact(relativePath, maxBytes) {
   }
 }
 
-function verifyMcpAppHtmlExecutesInStrictVm(relativePath) {
+function verifyMcpAppHtmlExecutesInStrictVm(relativePath, mode = 'iframe') {
   const html = readProjectFile(relativePath);
   const scriptMatch = html.match(/<script>([\s\S]*)<\/script>/);
   if (!scriptMatch) {
@@ -86,13 +85,16 @@ function verifyMcpAppHtmlExecutesInStrictVm(relativePath) {
     console,
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
     queueMicrotask,
     performance: { now: () => 0 },
     navigator: { userAgent: 'verify-dist' },
-    location: { href: 'https://sandbox.invalid/' },
+    location: { href: mode === 'embed' ? 'about:blank' : 'https://sandbox.invalid/' },
     parent: { postMessage: noop },
     addEventListener: noop,
     removeEventListener: noop,
+    dispatchEvent: () => true,
     document: {
       documentElement: {
         setAttribute: noop,
@@ -111,13 +113,16 @@ function verifyMcpAppHtmlExecutesInStrictVm(relativePath) {
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
+  if (mode === 'embed') {
+    sandbox.parent = sandbox;
+  }
 
   const context = vm.createContext(sandbox, {
     codeGeneration: { strings: false, wasm: false },
   });
-  vm.runInContext(scriptBody, context, { filename: relativePath });
+  vm.runInContext(scriptBody, context, { filename: `${relativePath} (${mode})` });
   if (queriedRootId !== 'root') {
-    throw new Error(`expected inline script to mount on #root, saw ${JSON.stringify(queriedRootId)}`);
+    throw new Error(`expected inline script to mount on #root in ${mode} mode, saw ${JSON.stringify(queriedRootId)}`);
   }
 }
 
@@ -196,14 +201,11 @@ function verifyDsh() {
 }
 
 async function verifyOpencode() {
-  const MAX_MCP_APP_HTML_BYTES = 10 * 1024 * 1024;
+  // Matches Rune's `MAX_INLINE_HTML_BYTES = 4 * 1024 * 1024` in `embeds/machine.rs`.
+  const MAX_RUNE_INLINE_HTML_BYTES = 4 * 1024 * 1024;
   const ocDir = resolve(rootDir, 'hosts/opencode');
+  const guiDir = resolve(ocDir, 'gui');
   const pkg = JSON.parse(readProjectFile('hosts/opencode/package.json'));
-
-  const { pluginSharedModules, pluginWindowModules } = await import(
-    resolve(ocDir, 'node_modules/@opencode/plugin/dist/gui/modules.js')
-  );
-  const allowedGuiExternals = new Set([...pluginSharedModules, ...pluginWindowModules, 'electron']);
 
   check('hosts/opencode/dist/server.js is a non-empty server bundle', () =>
     assertNonEmpty('hosts/opencode/dist/server.js', 1024),
@@ -211,27 +213,33 @@ async function verifyOpencode() {
   check('hosts/opencode/dist/rpc.js is a non-empty RPC contract bundle', () =>
     assertNonEmpty('hosts/opencode/dist/rpc.js', 128),
   );
-  check('hosts/opencode/dist/gui-experimental.cjs is a non-empty CommonJS GUI bundle', () =>
-    assertNonEmpty('hosts/opencode/dist/gui-experimental.cjs', 1024),
+  check('hosts/opencode/dist/app.html is a self-contained MCP App HTML under Rune 4 MiB cap', () =>
+    verifyMcpAppHtmlArtifact('hosts/opencode/dist/app.html', MAX_RUNE_INLINE_HTML_BYTES),
   );
-  check('hosts/opencode/dist/app.html is a self-contained MCP App HTML under 10 MiB', () =>
-    verifyMcpAppHtmlArtifact('hosts/opencode/dist/app.html', MAX_MCP_APP_HTML_BYTES),
-  );
-  check('hosts/opencode/dist/app.html inline script executes cleanly in a strict browser VM', () =>
-    verifyMcpAppHtmlExecutesInStrictVm('hosts/opencode/dist/app.html'),
-  );
-  check('OpenCode package exports point at dist artifacts', () => {
-    for (const entry of ['.', './server', './rpc', './gui-experimental']) {
+  check('hosts/opencode/dist/app.html inline script executes cleanly in iframe and Rune embed VMs', () => {
+    verifyMcpAppHtmlExecutesInStrictVm('hosts/opencode/dist/app.html', 'iframe');
+    verifyMcpAppHtmlExecutesInStrictVm('hosts/opencode/dist/app.html', 'embed');
+  });
+  check('OpenCode package exports target dist server/rpc and Rune Psychoscript gui/plugin.toml', () => {
+    for (const entry of ['.', './server', './rpc']) {
       if (!pkg.exports?.[entry]?.startsWith('./dist/')) {
         throw new Error(`exports["${entry}"] does not resolve into dist/`);
       }
     }
-    if (!/\.c?js$/.test(pkg.exports['./gui-experimental'])) {
-      throw new Error('exports["./gui-experimental"] must end in .cjs or .js');
+    if (pkg.exports?.['./gui-experimental'] !== './gui/plugin.toml') {
+      throw new Error(
+        `exports["./gui-experimental"] must be "./gui/plugin.toml", got ${JSON.stringify(pkg.exports?.['./gui-experimental'])}`,
+      );
+    }
+    if (!pkg.peerDependencies?.effect) {
+      throw new Error('hosts/opencode/package.json should declare peerDependencies.effect');
+    }
+    if (pkg.dependencies?.['solid-js'] || pkg.devDependencies?.['solid-js']) {
+      throw new Error('legacy solid-js dependency should be removed for Rune');
     }
   });
   check(
-    'OpenCode official Host.resolve (Node/Electron) resolves server, rpc, and gui entrypoints',
+    'OpenCode official Host.resolve (@opencode/plugin >= 2.6.4) resolves server, rpc, and psychoscript GUI manifest',
     () => {
       const hostModuleUrl = pathToFileURL(
         resolve(ocDir, 'node_modules/@opencode/plugin/dist/host.js'),
@@ -245,17 +253,82 @@ async function verifyOpencode() {
         { encoding: 'utf8' },
       );
       const resolved = JSON.parse(raw.trim());
+      if (resolved.guiError) {
+        throw new Error(`Host.resolve reported guiError: ${resolved.guiError}`);
+      }
       if (!resolved.server || !resolved.server.endsWith('/dist/server.js')) {
         throw new Error(`expected server entrypoint, got ${JSON.stringify(resolved.server)}`);
       }
       if (!resolved.rpc || !resolved.rpc.endsWith('/dist/rpc.js')) {
         throw new Error(`expected rpc entrypoint, got ${JSON.stringify(resolved.rpc)}`);
       }
-      if (!resolved.gui || !resolved.gui.endsWith('/dist/gui-experimental.cjs')) {
-        throw new Error(`expected gui entrypoint, got ${JSON.stringify(resolved.gui)}`);
+      if (
+        !resolved.gui ||
+        resolved.gui.format !== 'psychoscript' ||
+        typeof resolved.gui.manifest !== 'string' ||
+        !resolved.gui.manifest.endsWith('/gui/plugin.toml')
+      ) {
+        throw new Error(`expected psychoscript GUI manifest, got ${JSON.stringify(resolved.gui)}`);
       }
     },
   );
+  check('hosts/opencode/gui/plugin.toml conforms to @opencode/plugin plugin.schema.json', () => {
+    const schema = JSON.parse(
+      readFileSync(
+        resolve(ocDir, 'node_modules/@opencode/plugin/gui-experimental/plugin.schema.json'),
+        'utf8',
+      ),
+    );
+    const manifest = Bun.TOML.parse(readProjectFile('hosts/opencode/gui/plugin.toml'));
+    const allowedProps = new Set(Object.keys(schema.properties ?? {}));
+    for (const key of Object.keys(manifest)) {
+      if (!allowedProps.has(key)) {
+        throw new Error(`unexpected plugin.toml property: ${key}`);
+      }
+    }
+    for (const req of schema.required ?? []) {
+      if (typeof manifest[req] !== 'string' || manifest[req].length === 0) {
+        throw new Error(`missing required plugin.toml property: ${req}`);
+      }
+    }
+    for (const field of ['id', 'version', 'contract', 'entry']) {
+      if (manifest[field] === undefined) continue;
+      const pattern = schema.properties?.[field]?.pattern;
+      if (pattern && !new RegExp(pattern).test(String(manifest[field]))) {
+        throw new Error(`plugin.toml "${field}"=${JSON.stringify(manifest[field])} fails pattern ${pattern}`);
+      }
+    }
+    const allowedCaps = new Set(schema.properties?.capabilities?.items?.enum ?? []);
+    if (!Array.isArray(manifest.capabilities)) {
+      throw new Error('plugin.toml must declare capabilities array');
+    }
+    for (const cap of manifest.capabilities) {
+      if (!allowedCaps.has(cap)) {
+        throw new Error(`unknown plugin.toml capability: ${JSON.stringify(cap)}`);
+      }
+    }
+    for (const requiredCap of ['embeds', 'server-write']) {
+      if (!manifest.capabilities.includes(requiredCap)) {
+        throw new Error(`plugin.toml missing required capability: ${requiredCap}`);
+      }
+    }
+    const entryFile = resolve(guiDir, manifest.entry ?? 'init.js');
+    if (!existsSync(entryFile)) {
+      throw new Error(`plugin.toml entry file not found: ${entryFile}`);
+    }
+  });
+  check('hosts/opencode/gui/icons/breadboard.svg satisfies Rune icon contract', () => {
+    const svg = readProjectFile('hosts/opencode/gui/icons/breadboard.svg');
+    if (!svg.includes('<svg') || !svg.includes('viewBox="0 0 16 16"') || !svg.includes('currentColor')) {
+      throw new Error('icons/breadboard.svg must be a 16x16 currentColor SVG document');
+    }
+    if (/\bid\s*=/.test(svg)) {
+      throw new Error('icons/breadboard.svg must not contain id attributes');
+    }
+    if (/<(script|style|foreignObject)\b|\bon[a-z]+\s*=/i.test(svg)) {
+      throw new Error('icons/breadboard.svg contains disallowed active SVG elements or handlers');
+    }
+  });
   check('hosts/opencode/dist/server.js keeps @opencode/plugin host modules external', () => {
     const serverSrc = readProjectFile('hosts/opencode/dist/server.js');
     if (!serverSrc.includes('@opencode/plugin')) {
@@ -265,124 +338,207 @@ async function verifyOpencode() {
       throw new Error('server.js should import host-provided @opencode/plugin/rpc externally');
     }
   });
-  check(
-    'hosts/opencode/dist/gui-experimental.cjs only requires host-provided OpenCode GUI modules',
-    () => {
-      const guiSrc = readProjectFile('hosts/opencode/dist/gui-experimental.cjs');
-      const found = new Set();
-      const requireRegex = /\brequire\(\s*["']([^"']+)["']\s*\)/g;
-      for (const match of guiSrc.matchAll(requireRegex)) {
-        const spec = match[1];
-        found.add(spec);
-        if (!allowedGuiExternals.has(spec) && !isBuiltin(spec)) {
-          throw new Error(
-            `disallowed external require("${spec}") in gui-experimental.cjs (allowed: ${[...allowedGuiExternals].join(', ')})`,
-          );
-        }
-      }
-      for (const expected of ['@opencode/plugin/gui', '@opencode/plugin/rpc', 'solid-js']) {
-        if (!found.has(expected)) {
-          throw new Error(`expected gui-experimental.cjs to require("${expected}") externally`);
-        }
-      }
-    },
-  );
-  check(
-    'hosts/opencode/dist/gui-experimental.cjs evaluates cleanly in main-process and window CJS sandboxes',
-    () => {
-      const guiSrc = readProjectFile('hosts/opencode/dist/gui-experimental.cjs');
+  check('hosts/opencode/gui/*.js use CommonJS only and initialize cleanly in a Rune Psychoscript sandbox', () => {
+    const initSrc = readProjectFile('hosts/opencode/gui/init.js');
+    const bridgeSrc = readProjectFile('hosts/opencode/gui/bridge.js');
 
-      const evalGui = (mode) => {
-        const registries = {
-          Panel: Symbol('Panel'),
-          MenuItem: Symbol('MenuItem'),
-          Command: Symbol('Command'),
-        };
-        const moduleObj = { exports: {} };
-        const fakeRequire = (spec) => {
-          if (spec === '@opencode/plugin/gui') {
-            return {
-              ...registries,
-              Plugin: { define: (def) => def },
-              usePanel: () => ({ visible: () => true }),
-            };
-          }
-          if (spec === '@opencode/plugin/rpc') {
-            return { Rpc: { define: (def) => def } };
-          }
-          if (spec === 'solid-js') {
-            // In main process OpenCode injects inert placeholders for window modules
-            return mode === 'main'
-              ? {}
-              : { createEffect: () => {}, onCleanup: () => {}, onMount: () => {} };
-          }
-          if (allowedGuiExternals.has(spec)) return {};
-          throw new Error(`Unexpected require("${spec}") during ${mode} sandbox eval`);
-        };
-        const sandbox = {
-          module: moduleObj,
-          exports: moduleObj.exports,
-          require: fakeRequire,
-          console,
-          setTimeout,
-          clearTimeout,
-          AbortController,
-          URL,
-          TextEncoder,
-          TextDecoder,
-        };
-        const ctx = vm.createContext(sandbox);
-        vm.runInContext(guiSrc, ctx, { filename: 'hosts/opencode/dist/gui-experimental.cjs' });
-        return { exports: moduleObj.exports, registries };
+    for (const [name, src] of [
+      ['hosts/opencode/gui/init.js', initSrc],
+      ['hosts/opencode/gui/bridge.js', bridgeSrc],
+    ]) {
+      if (/^\s*(?:import\s+[\s\S]*?\s+from\s+|export\s+(?:default|const|function|class|\{))/m.test(src)) {
+        throw new Error(`${name} must use CommonJS (require/module.exports), not ESM import/export`);
+      }
+    }
+
+    const runCjs = (filename, source, customRequire, globals = {}) => {
+      const moduleObj = { exports: {} };
+      const sandbox = {
+        module: moduleObj,
+        exports: moduleObj.exports,
+        require: customRequire,
+        console,
+        Map,
+        Set,
+        Promise,
+        Object,
+        Array,
+        Error,
+        Number,
+        String,
+        Boolean,
+        RegExp,
+        JSON,
+        ...globals,
       };
+      const ctx = vm.createContext(sandbox);
+      vm.runInContext(source, ctx, { filename });
+      return moduleObj.exports;
+    };
 
-      // 1. Electron main-process evaluation (no window/document, inert solid-js)
-      const mainResult = evalGui('main');
-      const mainDef = mainResult.exports.default;
-      if (!mainDef || typeof mainDef.setup !== 'function') {
-        throw new Error('gui-experimental.cjs default export missing setup() in main sandbox');
-      }
+    const bridgeExports = runCjs('hosts/opencode/gui/bridge.js', bridgeSrc, (spec) => {
+      throw new Error(`Unexpected require("${spec}") inside bridge.js`);
+    });
 
-      // 2. Renderer window evaluation + setup(ctx) registration check
-      const winResult = evalGui('window');
-      const winDef = winResult.exports.default;
-      const svg = winDef.icons?.breadboard;
-      if (typeof svg !== 'string' || !svg.includes('<svg') || !svg.includes('currentColor')) {
-        throw new Error('gui-experimental.cjs icons.breadboard must be a currentColor SVG document');
-      }
-      if (/\bid\s*=/.test(svg)) {
-        throw new Error('gui-experimental.cjs icons.breadboard SVG must not contain conflicting id attributes');
-      }
+    const noopSignal = () => ({
+      Connect: () => ({ Disconnect: () => {} }),
+      Once: () => ({ Disconnect: () => {} }),
+    });
 
-      const added = [];
-      winDef.setup({
-        id: 'breadboard',
-        icons: { breadboard: 'breadboard:breadboard' },
-        add: (registry, entry) => added.push({ registry, entry }),
-        sessions: { current: () => undefined },
-        layout: { open: () => {}, toggle: () => {}, state: () => 'closed' },
-        appearance: { mode: () => 'dark', font: () => 'monospace' },
-        links: { open: () => true },
-        system: { copy: async () => {} },
-      });
+    const uiProxy = {
+      col: (props, children) => ({ kind: 'col', props, children }),
+      row: (props, children) => ({ kind: 'row', props, children }),
+      text: (content, props) => ({ kind: 'text', content, props }),
+      icon: (name, props) => ({ kind: 'icon', name, props }),
+      button: (props) => ({ kind: 'button', props }),
+      loader: (props) => ({ kind: 'loader', props }),
+      embed: (props) => ({ kind: 'embed', props }),
+    };
 
-      const panelEntry = added.find((item) => item.registry === winResult.registries.Panel)?.entry;
-      const menuEntry = added.find((item) => item.registry === winResult.registries.MenuItem)?.entry;
-      const cmdEntry = added.find((item) => item.registry === winResult.registries.Command)?.entry;
+    const initDef = runCjs(
+      'hosts/opencode/gui/init.js',
+      initSrc,
+      (spec) => {
+        if (spec === '@opencode/plugin') return { defineWindow: (setup) => ({ half: 'window', setup }) };
+        if (spec === '@opencode/ui') return uiProxy;
+        if (spec === './bridge.js') return bridgeExports;
+        throw new Error(`Unexpected require("${spec}") inside init.js`);
+      },
+      {
+        task: {
+          spawn: () => ({}),
+          defer: () => ({}),
+          delay: () => ({}),
+          wait: async () => 0,
+          cancel: () => {},
+        },
+      },
+    );
 
-      if (!panelEntry || panelEntry.region !== 'side' || panelEntry.id !== 'main') {
-        throw new Error('GUI setup did not register a side Panel with id "main"');
-      }
-      const resolvedMenu = typeof menuEntry === 'function' ? menuEntry() : menuEntry;
-      if (!resolvedMenu || resolvedMenu.menu !== 'session.panel') {
-        throw new Error('GUI setup did not register a session.panel MenuItem');
-      }
-      const resolvedCmd = typeof cmdEntry === 'function' ? cmdEntry() : cmdEntry;
-      if (!resolvedCmd || resolvedCmd.slash?.name !== 'breadboard') {
-        throw new Error('GUI setup did not register /breadboard Command');
-      }
-    },
-  );
+    if (!initDef || initDef.half !== 'window' || typeof initDef.setup !== 'function') {
+      throw new Error('gui/init.js must export plugin.defineWindow(setup)');
+    }
+
+    const panels = [];
+    const menus = [];
+    const commands = [];
+    const disposeListeners = [];
+    const services = {
+      Layout: {
+        OpenPanel: () => {},
+        TogglePanel: () => {},
+        PanelState: () => 'closed',
+      },
+      Sessions: {
+        Get: () => null,
+        List: () => [],
+        Routed: () => null,
+        RoutedChanged: noopSignal(),
+      },
+      Server: {
+        RpcAsync: async () => ({ ok: true, status: 200, json: { output: { html: '<!DOCTYPE html><div id="root"></div>' } }, text: '' }),
+        RequestAsync: async () => ({ ok: true, status: 200, json: {}, text: '' }),
+        EncodeUri: (s) => encodeURIComponent(s),
+        Connected: noopSignal(),
+      },
+      Servers: { Current: () => 'local' },
+      Theme: {
+        IsDark: () => true,
+        Resolve: () => '#112233ff',
+        Font: () => 'monospace',
+        Changed: noopSignal(),
+      },
+      System: { CopyText: () => {} },
+      Workspace: { Relative: (p) => p, OpenFile: () => {} },
+      Links: { Open: () => true },
+      Embeds: {
+        Available: () => true,
+        CreateAsync: async () => 'embed-1',
+        Close: () => {},
+        State: () => ({ status: 'ready', url: 'about:srcdoc', title: 'Breadboard', loading: false, canGoBack: false, canGoForward: false }),
+        PostMessage: () => true,
+        Changed: noopSignal(),
+        Message: noopSignal(),
+      },
+      Browser: {
+        Available: () => true,
+        Engine: () => ({ state: 'ready', downloads: true, policy: true }),
+        Prepare: () => {},
+        OpenAsync: async () => null,
+        Changed: noopSignal(),
+      },
+    };
+
+    initDef.setup({
+      id: 'breadboard',
+      GetService: (name) => {
+        if (!services[name]) throw new Error(`Unknown service requested: ${name}`);
+        return services[name];
+      },
+      CreateSignal: () => {
+        let ver = 0;
+        return {
+          Fire: () => {
+            ver += 1;
+          },
+          Version: () => ver,
+        };
+      },
+      Disposing: {
+        Connect: (fn) => {
+          disposeListeners.push(fn);
+          return { Disconnect: () => {} };
+        },
+      },
+      AddPanel: (spec) => {
+        panels.push(spec);
+        return { Withdraw: () => {} };
+      },
+      AddMenuItem: (spec) => {
+        menus.push(spec);
+        return { Withdraw: () => {} };
+      },
+      AddCommand: (spec) => {
+        commands.push(spec);
+        return { Withdraw: () => {} };
+      },
+    });
+
+    const panel = panels.find((p) => p.id === 'main');
+    if (!panel || panel.pane !== 'side' || panel.icon !== 'breadboard' || panel.launcher !== false) {
+      throw new Error('gui/init.js did not register side Panel("main") with icon "breadboard" and launcher: false');
+    }
+    const menu = menus.find((m) => m.menu === 'session.panel');
+    if (!menu || menu.icon !== 'breadboard') {
+      throw new Error('gui/init.js did not register session.panel MenuItem with icon "breadboard"');
+    }
+    const cmd = commands.find((c) => c.id === 'toggle');
+    if (!cmd || cmd.slash?.name !== 'breadboard') {
+      throw new Error('gui/init.js did not register /breadboard Command');
+    }
+
+    let memoUsed = false;
+    const rendered = panel.render(
+      {
+        Memo: (_key, _ver, fn) => {
+          memoUsed = true;
+          return fn();
+        },
+        Handler: (fn) => fn,
+      },
+      { sessionId: 's1', directory: '/tmp/ws', active: true, placement: 'side', width: 480, height: 640 },
+    );
+    if (!rendered || typeof rendered !== 'object') {
+      throw new Error('gui/init.js panel.render did not return a UI node');
+    }
+    if (memoUsed) {
+      throw new Error(
+        'gui/init.js must not wrap ui.embed inside view.Memo (causes Rune EmbedSurfaceGuard to evict active embeds on memo hits)',
+      );
+    }
+
+    for (const fn of disposeListeners) fn();
+  });
   await checkAsync(
     'hosts/opencode/dist/server.js imports cleanly and exports Plugin.define({ id: "breadboard" })',
     async () => {

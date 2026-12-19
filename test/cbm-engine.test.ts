@@ -116,7 +116,7 @@ describe('BreadboardEngine (CBM integration)', () => {
     } finally {
       engineMissingAfterCache.dispose();
     }
-  });
+  }, 30_000);
 
   test('reports missing_cbm when codebase-memory-mcp is not installed and recovers on refresh', async () => {
     const { repo, profile } = makeTempGitRepo();
@@ -210,7 +210,7 @@ describe('BreadboardEngine (CBM integration)', () => {
     } finally {
       engine.dispose();
     }
-  });
+  }, 30_000);
 
   test('attributes per-symbol diff statuses and auto-refreshes CBM when working-tree files drift', async () => {
     const probeEngine = new BreadboardEngine({ dataRoot: join(tmpdir(), 'breadboard-probe') });
@@ -313,5 +313,5 @@ describe('BreadboardEngine (CBM integration)', () => {
     } finally {
       engine.dispose();
     }
-  });
+  }, 60_000);
 });

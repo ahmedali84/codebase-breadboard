@@ -17,14 +17,17 @@ import {
 import {
   BREADBOARD_APP_RESOURCE_URI,
   BREADBOARD_APP_TOOLS,
+  BREADBOARD_EMBED_HOST_READY_KEY,
   ChunkTransferStore,
   createBreadboardMcpServer,
   isBreadboardChunkEnvelope,
   isDirectCliExecution,
+  OpencodeEmbedTransport,
   sliceUtf8SafeChunks,
   utf8ByteLength,
   wrapMcpAppHtml,
   type BreadboardChunkEnvelope,
+  type OpencodeEmbedWindowLike,
 } from '@breadboard/mcp-app';
 
 const temporaryDirectories: string[] = [];
@@ -539,5 +542,73 @@ describe('@breadboard/mcp-app server protocol', () => {
       await client.close();
       await handle.close();
     }
+  });
+
+  test('OpencodeEmbedTransport buffers early messages until Rune bridge installs and forwards JSON-RPC', async () => {
+    const listeners = new Map<string, Set<(event: Event) => void>>();
+    const postedToHost: unknown[] = [];
+    const receivedFromHost: unknown[] = [];
+
+    const mockWindow: OpencodeEmbedWindowLike & {
+      opencode?: { postMessage?: (payload: unknown) => void };
+    } = {
+      addEventListener(type, listener) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(listener);
+      },
+      removeEventListener(type, listener) {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+
+    const emitHostEvent = (detail: unknown) => {
+      for (const fn of listeners.get('opencode:message') ?? []) {
+        fn({ detail } as unknown as Event);
+      }
+    };
+
+    const transport = new OpencodeEmbedTransport(mockWindow);
+    transport.onmessage = (msg) => {
+      receivedFromHost.push(msg);
+    };
+
+    await transport.start();
+
+    // Outbound message sent before Rune installs `window.opencode.postMessage` stays buffered.
+    const initReq = { jsonrpc: '2.0' as const, id: 1, method: 'ui/initialize', params: {} };
+    await transport.send(initReq);
+    expect(postedToHost).toEqual([]);
+
+    // Rune's `sync_ready_embed` installs `window.opencode.postMessage` then emits host-ready.
+    mockWindow.opencode = {
+      postMessage: (payload) => {
+        postedToHost.push(payload);
+      },
+    };
+    emitHostEvent({ [BREADBOARD_EMBED_HOST_READY_KEY]: true });
+    expect(postedToHost).toEqual([initReq]);
+
+    // Non-JSON-RPC control payloads are ignored while valid JSON-RPC frames reach onmessage.
+    emitHostEvent({ unrelated: true });
+    const initResp = { jsonrpc: '2.0' as const, id: 1, result: { ok: true } };
+    emitHostEvent(initResp);
+    expect(receivedFromHost).toEqual([initResp]);
+
+    // Subsequent messages post immediately without buffering.
+    const nextNote = { jsonrpc: '2.0' as const, method: 'ui/notifications/initialized' };
+    await transport.send(nextNote);
+    expect(postedToHost).toEqual([initReq, nextNote]);
+
+    let closed = false;
+    transport.onclose = () => {
+      closed = true;
+    };
+    await transport.close();
+    expect(closed).toBe(true);
+    expect(listeners.get('opencode:message')?.size ?? 0).toBe(0);
   });
 });

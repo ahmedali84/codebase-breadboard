@@ -552,8 +552,11 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
   React.useEffect(() => {
     if (!cwd || !visible || view !== 'map') return;
     let disposed = false;
+    let inFlight = false;
 
     const syncSchemes = async (forceFull: boolean) => {
+      if (inFlight && !forceFull) return;
+      inFlight = true;
       try {
         const sinceRevision =
           forceFull || schemeRevisionRef.current === null ? undefined : schemeRevisionRef.current;
@@ -587,6 +590,8 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
         }
       } catch {
         // Silent background sync: do not spam banners on transient transport blips.
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -631,16 +636,26 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
   }, [diffPreset, commits, diffBase, diffTarget, matchingBaseCommit, matchingTargetCommit]);
 
   // Poll while indexing; selection, node expansion and viewport survive the graph
-  // replacement. Pause polling if an RPC error occurs so the user can retry cleanly.
+  // replacement. Serialize polls with chained setTimeout so a slow/chunked ready
+  // graph response over a remote server never triggers overlapping poll storms.
+  // Pause polling if an RPC error occurs so the user can retry cleanly.
   React.useEffect(() => {
     if (!cwd || !visible || state?.status !== 'indexing' || rpcError) return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      void fetchState(false, controller.signal);
-    }, 900);
+    let timer: number | null = null;
+    const schedule = () => {
+      if (controller.signal.aborted) return;
+      timer = window.setTimeout(async () => {
+        timer = null;
+        if (controller.signal.aborted) return;
+        await fetchState(false, controller.signal);
+        schedule();
+      }, 900);
+    };
+    schedule();
     return () => {
-      window.clearInterval(timer);
       controller.abort();
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [cwd, visible, state?.status, rpcError, fetchState]);
 

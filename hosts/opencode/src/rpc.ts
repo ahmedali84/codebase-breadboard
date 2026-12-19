@@ -22,8 +22,8 @@ export interface BreadboardRpcServiceErrorData {
 
 /**
  * Shared OpenCode plugin RPC contract between `hosts/opencode/src/server.ts`
- * and `hosts/opencode/src/gui.ts`. Uses portable JSON Schema definitions so
- * neither the server nor the GUI bundle needs extra schema runtime libraries.
+ * and the Rune Psychoscript GUI plugin (`hosts/opencode/gui/`). Uses portable
+ * JSON Schema definitions so neither side needs extra schema runtime libraries.
  */
 export const BreadboardOpenCodeRpc = Rpc.define({
   id: BREADBOARD_OPENCODE_PLUGIN_ID,

@@ -1,5 +1,4 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { builtinModules } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -119,15 +118,12 @@ async function buildOpencode() {
   const distDir = resolve(ocDir, 'dist');
   mkdirSync(distDir, { recursive: true });
 
-  const { pluginSharedModules, pluginWindowModules } = await import(
-    resolve(ocDir, 'node_modules/@opencode/plugin/dist/gui/modules.js')
-  );
-
   // 1. Shared single-file MCP App HTML served by the OpenCode server plugin via RPC
+  //    and rendered inside Rune's isolated `ui.embed` surface.
   const html = await buildMcpAppHtml();
   writeFileSync(resolve(distDir, 'app.html'), html, 'utf-8');
 
-  // 2. OpenCode RPC contract (keeps host-provided @opencode/plugin/rpc external)
+  // 2. OpenCode RPC contract (keeps host-provided @opencode/plugin/rpc & effect external)
   const serverExternals = [
     '@opencode/plugin',
     '@opencode/plugin/*',
@@ -151,7 +147,8 @@ async function buildOpencode() {
     process.exit(1);
   }
 
-  // 3. OpenCode server plugin (bundles @breadboard/core; keeps host-provided @opencode/plugin & effect external)
+  // 3. OpenCode server plugin (bundles @breadboard/core + @breadboard/mcp-app/chunking;
+  //    keeps host-provided @opencode/plugin & effect external)
   const serverBuild = await Bun.build({
     entrypoints: [resolve(ocDir, 'src/server.ts')],
     outdir: distDir,
@@ -167,34 +164,8 @@ async function buildOpencode() {
     process.exit(1);
   }
 
-  // 4. OpenCode Desktop GUI plugin (single CJS file; keeps OpenCode host-provided modules external)
-  const nodeBuiltins = builtinModules.flatMap((mod) =>
-    mod.startsWith('node:') ? [mod] : [mod, `node:${mod}`],
-  );
-  const guiExternals = [
-    ...new Set([...pluginSharedModules, ...pluginWindowModules, 'electron', ...nodeBuiltins]),
-  ];
-
-  const guiBuild = await Bun.build({
-    entrypoints: [resolve(ocDir, 'src/gui.ts')],
-    outdir: distDir,
-    naming: 'gui-experimental.cjs',
-    target: 'browser',
-    format: 'cjs',
-    external: guiExternals,
-    sourcemap: 'none',
-    define: {
-      'process.env.NODE_ENV': '"production"',
-    },
-  });
-
-  if (!guiBuild.success) {
-    for (const log of guiBuild.logs) console.error(log);
-    process.exit(1);
-  }
-
   console.log(
-    'Built hosts/opencode/dist/app.html, rpc.js, server.js, and gui-experimental.cjs',
+    'Built hosts/opencode/dist/app.html, rpc.js, and server.js (Rune Psychoscript GUI lives in hosts/opencode/gui/)',
   );
 }
 

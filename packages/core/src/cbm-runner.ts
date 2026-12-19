@@ -119,17 +119,19 @@ async function detectEnvironment(): Promise<EnvironmentDiagnostics> {
 
   const candidates: string[] = [];
   const explicit = process.env.CBM_BIN?.trim();
-  if (explicit) candidates.push(explicit);
+  if (explicit) {
+    candidates.push(explicit);
+  } else {
+    const whichBin = await execText('which', ['codebase-memory-mcp'], 4000);
+    if (whichBin) candidates.push(whichBin);
 
-  const whichBin = await execText('which', ['codebase-memory-mcp'], 4000);
-  if (whichBin) candidates.push(whichBin);
-
-  // Common install paths in case a GUI/service-launched DSH omits ~/.local/bin from PATH.
-  candidates.push(
-    join(homedir(), '.local', 'bin', 'codebase-memory-mcp'),
-    '/usr/local/bin/codebase-memory-mcp',
-    '/opt/homebrew/bin/codebase-memory-mcp',
-  );
+    // Common install paths in case a GUI/service-launched host omits ~/.local/bin from PATH.
+    candidates.push(
+      join(homedir(), '.local', 'bin', 'codebase-memory-mcp'),
+      '/usr/local/bin/codebase-memory-mcp',
+      '/opt/homebrew/bin/codebase-memory-mcp',
+    );
+  }
 
   const tried = new Set<string>();
   for (const candidate of candidates) {
