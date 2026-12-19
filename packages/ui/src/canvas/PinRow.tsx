@@ -5,7 +5,7 @@ import type {
   BreadboardSymbol,
 } from '@breadboard/core/shared';
 import type { DropPosition } from './layout.js';
-import { diffStatusLabel, pinTone } from './diff.js';
+import { pinTone } from './diff.js';
 import { markerSize } from './model.js';
 import {
   EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
@@ -84,28 +84,6 @@ export interface PinRowProps {
     event: React.MouseEvent<HTMLButtonElement>,
   ) => void;
   readonly registerSymbol: (id: string, element: HTMLButtonElement | null) => void;
-}
-
-function pinTitle(
-  pin: BreadboardPin,
-  nodeState: BreadboardNodeState,
-  focusMode: boolean,
-  collapseProtected: boolean,
-): string {
-  const parts = [
-    pin.diffStatus ? `${pin.filePath} (${diffStatusLabel(pin.diffStatus)})` : pin.filePath,
-    `${pin.symbolCount} symbols · ${pin.outDegree} out / ${pin.inDegree} in`,
-  ];
-  if (pin.isOrphan) parts.push('orphan (no file-level edges)');
-  if (pin.symbols.length > 0) {
-    if (nodeState === 'expanded' && collapseProtected) {
-      parts.push('contains focused symbol');
-    } else {
-      parts.push(nodeState === 'collapsed' ? 'double-click to expand' : 'double-click to collapse');
-    }
-  }
-  parts.push(focusMode ? 'click to inspect' : 'drag to reorder');
-  return parts.join('\n');
 }
 
 /**
@@ -237,7 +215,6 @@ const PinRow = React.memo(function PinRow({
         data-bb-pin={pin.id}
         data-bb-node-state={isExpandable ? nodeState : undefined}
         data-bb-diff={pin.diffStatus ?? undefined}
-        title={pinTitle(pin, nodeState, focusMode, collapseProtected)}
         draggable={!focusMode}
         ref={setRef}
         onDragStart={

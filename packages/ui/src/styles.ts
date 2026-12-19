@@ -1666,6 +1666,7 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.85;
+  transition: opacity 140ms ease, stroke-width 140ms ease;
 }
 
 .bb-wire-out { stroke: var(--bb-wire-out); }
@@ -1673,6 +1674,17 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
 .bb-wire-inferred {
   stroke-dasharray: 4 3;
   opacity: 0.7;
+}
+.bb-wire-spotlight {
+  opacity: 0.96;
+  stroke-width: 1.9px;
+}
+.bb-wire-inferred.bb-wire-spotlight {
+  opacity: 0.9;
+}
+.bb-wire-dimmed,
+.bb-wire-inferred.bb-wire-dimmed {
+  opacity: 0.16;
 }
 .bb-wire-count-label {
   fill: var(--bb-label-secondary);
@@ -1682,8 +1694,18 @@ export const BREADBOARD_STYLES = `${BREADBOARD_THEME_STYLES}
   stroke: var(--bb-bg-base);
   stroke-width: 2px;
   stroke-linejoin: round;
+  transition: opacity 140ms ease;
+}
+.bb-wire-count-dimmed {
+  opacity: 0.2;
 }
 
+.bb-wire-dot-group {
+  transition: opacity 140ms ease;
+}
+.bb-wire-dot-dimmed {
+  opacity: 0.2;
+}
 .bb-wire-dot-out { fill: var(--bb-wire-out); }
 .bb-wire-dot-in { fill: var(--bb-wire-in); }
 .bb-wire-dot-half-out { fill: var(--bb-wire-out); }

@@ -1,11 +1,9 @@
 import React from 'react';
-import {
-  symbolDisplayName,
-  type BreadboardDiffStatus,
-  type BreadboardPin,
-  type BreadboardSymbol,
+import type {
+  BreadboardPin,
+  BreadboardSymbol,
 } from '@breadboard/core/shared';
-import { diffStatusLabel, symbolTone } from './diff.js';
+import { symbolTone } from './diff.js';
 import { markerSize } from './model.js';
 import {
   EMPTY_CANVAS_SEARCH_HIGHLIGHTS,
@@ -39,35 +37,6 @@ export interface SymbolListProps {
   readonly onToggle: (id: string) => void;
   readonly onContextMenu: (id: string, event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly register: (id: string, element: HTMLButtonElement | null) => void;
-}
-
-function symbolTitle(
-  symbol: BreadboardSymbol,
-  diffStatus: BreadboardDiffStatus | undefined,
-  expanded: boolean,
-  focusMode: boolean,
-  collapseProtected: boolean,
-): string {
-  const displayName = symbolDisplayName(symbol);
-  const parts = [
-    diffStatus ? `${displayName} (${diffStatusLabel(diffStatus)})` : displayName,
-    symbol.kind,
-  ];
-  if (symbol.sourceLocation) parts.push(symbol.sourceLocation);
-  const memberCount = symbol.memberCount ?? 0;
-  const degreeText = `${symbol.outDegree} out / ${symbol.inDegree} in`;
-  if (memberCount > 0) {
-    parts.push(`${memberCount} ${memberCount === 1 ? 'member' : 'members'} · ${degreeText}`);
-    if (expanded && collapseProtected) {
-      parts.push('contains focused symbol');
-    } else {
-      parts.push(expanded ? 'double-click to collapse' : 'double-click to expand');
-    }
-  } else {
-    parts.push(degreeText);
-  }
-  parts.push(focusMode ? 'click to inspect' : 'click to select · Ctrl+Click to add');
-  return parts.join('\n');
 }
 
 /** Whether a pointer event landed on a visible disclosure caret. */
@@ -186,7 +155,6 @@ export function SymbolList({
             }
             aria-pressed={focusMode ? isFocusSeed || isInspected : selected}
             aria-expanded={isExpandable ? isExpanded : undefined}
-            title={symbolTitle(symbol, diffStatus, isExpanded, focusMode, collapseProtected)}
             ref={(element) => {
               register(symbol.id, element);
             }}

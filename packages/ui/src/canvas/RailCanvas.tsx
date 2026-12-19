@@ -181,6 +181,19 @@ function DiffCounts({ summary }: { readonly summary: DiffSummary }) {
   );
 }
 
+function anchorIdFromTarget(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  const element = target.closest<HTMLElement>(
+    '[data-bb-symbol], [data-bb-pin], [data-bb-hidden-anchor]',
+  );
+  if (!element) return null;
+  const symbolId = element.dataset.bbSymbol;
+  if (symbolId) return symbolAnchorId(symbolId);
+  const pinId = element.dataset.bbPin;
+  if (pinId) return pinId;
+  return element.dataset.bbHiddenAnchor ?? null;
+}
+
 function horizontalDropPosition(event: React.DragEvent<HTMLElement>): DropPosition {
   const rect = event.currentTarget.getBoundingClientRect();
   return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
@@ -254,6 +267,7 @@ export function RailCanvas({
   const [pinDrag, setPinDrag] = React.useState<PinDrag | null>(null);
   const [pinDrop, setPinDrop] = React.useState<PinDrop | null>(null);
   const [resize, setResize] = React.useState<RailResize | null>(null);
+  const [hoveredAnchorId, setHoveredAnchorId] = React.useState<string | null>(null);
   const pinDragRef = React.useRef<PinDrag | null>(null);
 
   const registerPin = React.useCallback((id: string, element: HTMLButtonElement | null) => {
@@ -285,6 +299,35 @@ export function RailCanvas({
   const selectionSet = React.useMemo(() => new Set(selection), [selection]);
   const symbolSelectionSet = React.useMemo(() => new Set(symbolSelection), [symbolSelection]);
   const railItems = React.useMemo(() => groupRailRuns(rails), [rails]);
+  const wireAnchorIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const wire of wires) {
+      ids.add(wire.from);
+      ids.add(wire.to);
+    }
+    return ids;
+  }, [wires]);
+  const activeHoveredAnchorId =
+    draggedRailId === null &&
+    pinDrag === null &&
+    resize === null &&
+    hoveredAnchorId !== null &&
+    wireAnchorIds.has(hoveredAnchorId)
+      ? hoveredAnchorId
+      : null;
+
+  const handleRailsMouseOver = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const candidate = anchorIdFromTarget(event.target);
+      const next = candidate !== null && wireAnchorIds.has(candidate) ? candidate : null;
+      setHoveredAnchorId((previous) => (previous === next ? previous : next));
+    },
+    [wireAnchorIds],
+  );
+
+  const handleRailsMouseLeave = React.useCallback(() => {
+    setHoveredAnchorId((previous) => (previous === null ? previous : null));
+  }, []);
 
   const resetDrag = React.useCallback(() => {
     pinDragRef.current = null;
@@ -488,7 +531,11 @@ export function RailCanvas({
 
   return (
     <>
-      <div className="bb-rails">
+      <div
+        className="bb-rails"
+        onMouseOver={handleRailsMouseOver}
+        onMouseLeave={handleRailsMouseLeave}
+      >
         {railItems.map((item) => {
           if (item.kind === 'hidden') {
             return (
@@ -504,6 +551,7 @@ export function RailCanvas({
                       type="button"
                       className="bb-hidden-rail"
                       key={rail.id}
+                      data-bb-hidden-anchor={anchorId}
                       data-bb-search-match={searchMatchCount > 0 ? 'true' : undefined}
                       style={cue ? { borderColor: cue } : undefined}
                       title={`Show ${railLabel(rail.id, rail.label)} · ${rail.fileCount} files${
@@ -746,6 +794,7 @@ export function RailCanvas({
                           <button
                             type="button"
                             className={`bb-section-fold${cue ? ' bb-section-fold-cue' : ''}`}
+                            data-bb-hidden-anchor={section.folded ? sectionHiddenAnchor : undefined}
                             disabled={focusMode && !section.folded}
                             style={cue ? { borderColor: cue } : undefined}
                             aria-expanded={!section.folded}
@@ -865,7 +914,13 @@ export function RailCanvas({
           );
         })}
       </div>
-      <WireLayer wires={wires} anchors={anchors} width={contentSize.width} height={contentSize.height} />
+      <WireLayer
+        wires={wires}
+        anchors={anchors}
+        width={contentSize.width}
+        height={contentSize.height}
+        hoveredAnchorId={activeHoveredAnchorId}
+      />
     </>
   );
 }

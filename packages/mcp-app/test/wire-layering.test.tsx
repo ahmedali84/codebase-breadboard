@@ -117,6 +117,43 @@ describe('WireLayer split layering', () => {
     );
     expect(html).toBe('');
   });
+
+  test('spotlights incident wires and dims non-incident wires, dots, and counts when hovering a connected endpoint', () => {
+    const anchors = new Map([
+      ['a', { x: 180, y: 100 }],
+      ['b', { x: 390, y: 100 }],
+      ['c', { x: 390, y: 140 }],
+    ]);
+    const wires = [
+      { id: 'a->b', from: 'a', to: 'b', direction: 'out' as const, count: 2, inferred: false },
+      { id: 'a->c', from: 'a', to: 'c', direction: 'out' as const, count: 3, inferred: false },
+    ];
+
+    const hoveredEndpointHtml = renderToStaticMarkup(
+      <WireLayer wires={wires} anchors={anchors} width={600} height={300} hoveredAnchorId="b" />,
+    );
+    expect(hoveredEndpointHtml).toContain('class="bb-wire bb-wire-out bb-wire-spotlight"');
+    expect(hoveredEndpointHtml).toContain('class="bb-wire bb-wire-out bb-wire-dimmed"');
+    expect(hoveredEndpointHtml).toContain('class="bb-wire-dot-group"');
+    expect(hoveredEndpointHtml).toContain('class="bb-wire-dot-group bb-wire-dot-dimmed"');
+    expect(hoveredEndpointHtml).toContain('class="bb-wire-count-label"');
+    expect(hoveredEndpointHtml).toContain('class="bb-wire-count-label bb-wire-count-dimmed"');
+
+    // Hovering the sole shared hub touches every rendered wire, so nothing dims.
+    const hoveredHubHtml = renderToStaticMarkup(
+      <WireLayer wires={wires} anchors={anchors} width={600} height={300} hoveredAnchorId="a" />,
+    );
+    expect(hoveredHubHtml).not.toContain('bb-wire-spotlight');
+    expect(hoveredHubHtml).not.toContain('bb-wire-dimmed');
+    expect(hoveredHubHtml).not.toContain('bb-wire-dot-dimmed');
+
+    // Hovering an unrelated node also leaves wires calm (no dimming flicker).
+    const hoveredUnrelatedHtml = renderToStaticMarkup(
+      <WireLayer wires={wires} anchors={anchors} width={600} height={300} hoveredAnchorId="unrelated" />,
+    );
+    expect(hoveredUnrelatedHtml).not.toContain('bb-wire-spotlight');
+    expect(hoveredUnrelatedHtml).not.toContain('bb-wire-dimmed');
+  });
 });
 
 describe('PinRow and SymbolList row surface layers', () => {
@@ -164,6 +201,8 @@ describe('PinRow and SymbolList row surface layers', () => {
     expect(pinHtml).toContain('<span class="bb-row-bg" aria-hidden="true"></span>');
     // One for the pin button and one for the inline symbol button
     expect(pinHtml.match(/class="bb-row-bg"/g)?.length).toBe(2);
+    // Avoid native browser hover tooltips that would obscure spotlighted wires on hover
+    expect(pinHtml).not.toMatch(/<button[^>]*\btitle="/);
 
     const symbolListHtml = renderToStaticMarkup(
       <SymbolList
@@ -183,6 +222,7 @@ describe('PinRow and SymbolList row surface layers', () => {
     );
     expect(symbolListHtml).toContain('class="bb-symbol bb-symbol-muted"');
     expect(symbolListHtml).toContain('<span class="bb-row-bg" aria-hidden="true"></span>');
+    expect(symbolListHtml).not.toMatch(/<button[^>]*\btitle="/);
   });
 });
 
