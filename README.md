@@ -73,6 +73,8 @@ Click any community row (or right-click a pin → **Isolate**) to keep that comm
 
 Ask your coding agent in chat to group the codebase by whatever mental model actually matters for your task — feature domains, data pipeline stages, trust boundaries, migration state, anything. Using Breadboard's agent tools (`breadboard_graph_summary`, `breadboard_save_community_scheme`, `breadboard_manage_community_schemes`), the agent inspects the real CBM graph instead of hallucinating paths and saves the scheme straight into the Legend. When files or commits change underneath it, Breadboard flags the scheme as stale and gives you a 1-click **Refresh** button that sends the update prompt back to your active chat.
 
+> For example, tell your agent: *"Classify this workspace into two Breadboard communities: database & logic vs UI."* It reads the CBM graph, saves **`Database logic vs UI`** straight into the Legend, and recolors the board live:
+
 <p align="center">
   <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/community-custom.webp?raw=true" alt="AI-authored custom community scheme active in the Community Legend with one-click Refresh and staleness indicator" width="560" />
 </p>
@@ -156,4 +158,4 @@ See [`hosts/opencode/README.md`](hosts/opencode/README.md) for dev hot-reload (`
 
 ---
 
-For product design and the full UX contract, see [PLAN.md](PLAN.md). For monorepo architecture and contributor/verification commands, see [AGENTS.md](AGENTS.md). All CBM caches, UI layouts, and custom community schemes are stored outside your target repositories under each harness's own plugin data directory.
+For product design and the full UX contract, see [PLAN.md](PLAN.md). For monorepo architecture and contributor/verification commands, see [AGENTS.md](AGENTS.md). All CBM caches, UI layouts, and custom community schemes are stored outside your target repositories under each harness's own plugin data directory. Licensed under [MIT](LICENSE).

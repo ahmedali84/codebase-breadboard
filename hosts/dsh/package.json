@@ -1,6 +1,7 @@
 {
   "name": "dsh-breadboard-graph",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "Visualize workspace codebases as vertical breadboard graphs powered by codebase-memory-mcp (CBM).",
   "type": "module",
