@@ -1,8 +1,16 @@
 {
-  "name": "breadboard-monorepo",
+  "name": "codebase-breadboard",
   "version": "0.1.0",
   "private": true,
   "description": "Multi-harness Breadboard codebase visualizer monorepo powered by codebase-memory-mcp (CBM).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ahmedali84/codebase-breadboard.git"
+  },
+  "homepage": "https://github.com/ahmedali84/codebase-breadboard#readme",
+  "bugs": {
+    "url": "https://github.com/ahmedali84/codebase-breadboard/issues"
+  },
   "type": "module",
   "workspaces": [
     "packages/*",

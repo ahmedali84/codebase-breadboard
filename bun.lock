@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "breadboard-monorepo",
+      "name": "codebase-breadboard",
     },
     "hosts/dsh": {
       "name": "dsh-breadboard-graph",
