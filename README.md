@@ -1,257 +1,159 @@
-# Breadboard — Codebase Visualizer
+# Codebase Breadboard
 
-A multi-harness desktop coding plugin (**DSH** and **OpenCode Desktop**) that
-visualizes a workspace codebase as a vertical electronic breadboard: top-level
-directories are rails, files are pins, and
-dependencies are directed jumper wires drawn on selection. The graph comes from
-a managed [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp)
-index, so no manual CBM setup is required beyond having the binary installed. Pins
-and owner classes expand inline to show selectable symbols, with a right-click
-menu, `Expand/Collapse connected`, **Focus mode**, **two-stage Graph Search**
-(`/` / `Ctrl+F`) with `c` Center, Collapse All, and DSH preview. Selecting a
-symbol draws symbol-level wires; inferred edges are dashed. Long rails can be
-widened into file columns; subfolder sections fold individually or all at once
-from the rail header, and rails hide into compact `+` anchors. Rail and pin
-order, column counts, folds, hidden rails, expanded nodes/symbols, and the active
-lens persist per workspace and graph. In **Map** mode, a bottom-right **Community
-Legend** switches between built-in lenses (`Coupling` Leiden with tunable
-resolution, `Role`, `Recency` Git heatmap, `Off`), supports community color
-isolation, and renders AI-created **Custom Community Schemes** with staleness
-tracking and 1-click Refresh. A **Map / Diff** switch overlays Git status on the
-same canvas (`HEAD → working tree`, `Last commit`, or a custom commit range via
-searchable comboboxes): additions are green, modifications red, deletions hollow
-dashed red, and unchanged pins muted grey, with `+A ~M -D` and the range in the
-status bar.
+A codebase visualizer for your AI coding harness's right side panel (**DeepSeek Harness** and **OpenCode Desktop**), powered by [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp).
 
-Product design and the UX contract live in [PLAN.md](PLAN.md).
+## Overview
 
-## Naming contract
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/hero-map.webp?raw=true" alt="Codebase Breadboard in Map mode showing vertical folder rails, file pins, and cyan/amber jumper wires on click" width="760" />
+</p>
 
-The plugin uses one identity string everywhere DSH resolves a package:
+Top-level folders are vertical **rails**, subdirectories are inline **sections**, and files are **pins** (sized by connection count, hollow dashed when orphaned). Wires only appear for what you click: **cyan** = outgoing, **amber** = incoming. Everything is laid out to fit a portrait side panel right next to your chat, and your layout tweaks — drag-to-reorder rails/pins, 1–3 file columns per rail, folded sections, hidden rails (which still aggregate wires onto their `+` anchor), and file/symbol preview at source line — persist per workspace.
 
-| Declaration | Value |
-|---|---|
-| `package.json` `name` | `dsh-breadboard-graph` |
-| Host plugin `export const name` | `dsh-breadboard-graph` |
-| `cordis.patch.yml` row `id` and `name` | `dsh-breadboard-graph` |
-| Client `window.__ModuleLoader__.load({ id })` | `dsh-breadboard-graph` |
+### Why another codebase graph?
 
-`bun run verify` enforces these invariants. The shorter user-facing names stay
-stable: the display title is **Breadboard**, the right-sidebar tab kind is
-`breadboard`, the command is `/breadboard`, and the agent tools are
-`breadboard_index`, `breadboard_graph_summary`,
-`breadboard_save_community_scheme`, and `breadboard_manage_community_schemes`.
+AI coding agents are great at turning a two-sentence prompt into 14 edited files and 3 new abstractions. The hard part isn't writing the code anymore — it's answering one question without opening 14 tabs: **"what did my agent actually write?"**
 
-The unscoped npm name `dsh-breadboard` is deliberately not used: an unrelated
-embedded-hardware DSH plugin already publishes as `@noob-stupid/dsh-breadboard`.
-The `-graph` qualifier keeps the Breadboard brand while making this plugin's
-identity unambiguous.
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/drake-meme.jpg?raw=true" alt="Drake rejecting a tangled force-directed codebase hairball and approving Breadboard's vertical rails and on-demand jumper wires" width="520" />
+</p>
 
-## Install locally
+We already have codebase graph tools, so why build this?
 
-First install workspace dependencies and build all host bundles from the repo root:
+- **vs. [Graphify](https://github.com/Graphify-Labs/graphify):** Graphify drops a `graphify-out/` folder into your repo and opens a force-directed `graph.html` hairball in a browser. It makes a great screenshot, then nodes reshuffle on the next build, labels collide, you lose spatial memory, and `git status` has a new folder to ignore.
+- **vs. vanilla [CBM](https://github.com/DeusData/codebase-memory-mcp):** CBM nails the hard part — a fast native AST indexer writing to local SQLite — which is why Breadboard uses it directly under the hood. Out of the box, though, CBM is either headless MCP tools for the model or a separate browser "galaxy" view detached from your session and your live Git diff.
+- **What Breadboard does instead:** Runs CBM automatically in isolated storage outside your repo (leaving `git status` untouched), trades the circular hairball for deterministic vertical rails right inside your harness side panel, draws wires only on selection, and overlays Git diffs directly onto the same map.
+
+### At a glance
+
+- **[Symbol-level links](#symbol-level-links)** — Expand files and owner classes inline to trace function, method, and type dependencies.
+- **[Focus mode](#focus-mode)** — Strip the canvas down to one node's neighborhood and walk the graph hop-by-hop.
+- **[Communities](#communities)** — Switch between built-in lenses (`Coupling`, `Role`, `Recency`, `Off`) or ask your agent to build custom conceptual groupings.
+- **[Diff mode](#diff-mode)** — Paint working-tree, last-commit, or custom-range Git diffs straight onto the architecture, down to hunk-level symbols.
+- **[Search](#search)** — Two-stage fuzzy search (`/`, `Ctrl+F`) with match badges on collapsed containers and non-destructive peek.
+
+---
+
+## Features
+
+### Symbol-level links
+
+Double-click a file pin (or click its caret) to expand its declarations inline (`Function`, `Method`, `Class`, `Interface`, `Type`, etc.); owner classes expand the same way to show their members. Selecting a symbol switches from file wires to symbol-to-symbol dependency wires — solid when statically extracted, dashed when inferred — and links into collapsed files or hidden rails aggregate onto their pin or `+` anchor with a count. Use **Expand connected** from the active bar or right-click menu to chase a call chain across files without blowing up the rest of the board.
+
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/symbols.webp?raw=true" alt="Symbol-level links in Breadboard with expanded files and directed symbol-to-symbol jumper wires" width="560" />
+</p>
+
+### Focus mode
+
+Select a file or symbol and click **Focus** to hide every unrelated pin, empty section, and empty rail while freezing wires on the violet focus seed. Click any visible neighbor to inspect it, jump to its source line via **Preview**, or hit **Refocus here** to walk the graph hop-by-hop with `← Back` history. Press `Esc` (or **Exit Focus**) to snap back to the full board.
+
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/focus.webp?raw=true" alt="Focus mode isolating a single symbol's connected neighborhood with frozen violet seed wires and hover wire spotlight" width="560" />
+</p>
+
+### Communities
+
+#### Standard communities
+
+Open the bottom-right **Community Legend** in `Map` mode to recolor the exact same layout through built-in lenses:
+
+- **Coupling** — Deterministic Leiden clustering with `Coarse / Balanced / Fine` presets and fine-grained `γ` resolution.
+- **Role** — Structural topology (entrypoints, hubs, connectors, leaves, orphans).
+- **Recency** — Thermal Git modification heatmap (`Uncommitted` plus 2–6 adaptive time bands).
+- **Off** — Monochrome pins when you just want wires.
+
+Click any community row (or right-click a pin → **Isolate**) to keep that community in color while muting the rest.
+
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/community-standard.webp?raw=true" alt="Community Legend open on the built-in Coupling Leiden lens with one community isolated in color" width="560" />
+</p>
+
+#### Custom communities
+
+Ask your coding agent in chat to group the codebase by whatever mental model actually matters for your task — feature domains, data pipeline stages, trust boundaries, migration state, anything. Using Breadboard's agent tools (`breadboard_graph_summary`, `breadboard_save_community_scheme`, `breadboard_manage_community_schemes`), the agent inspects the real CBM graph instead of hallucinating paths and saves the scheme straight into the Legend. When files or commits change underneath it, Breadboard flags the scheme as stale and gives you a 1-click **Refresh** button that sends the update prompt back to your active chat.
+
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/community-custom.webp?raw=true" alt="AI-authored custom community scheme active in the Community Legend with one-click Refresh and staleness indicator" width="560" />
+</p>
+
+### Diff mode
+
+Flip **Map → Diff** to overlay Git status onto the breadboard: **green** = added, **red** = modified, **hollow dashed red** = deleted, **muted grey** = unchanged. Expanding a changed file shows hunk-attributed symbol status, folded sections and hidden rails carry status cues on their `+` anchors, and clicking any pin still draws its current dependency wires.
+
+- **Working tree** — `HEAD → working tree` (staged, unstaged, and untracked files), automatically re-indexing when changed code files drift from CBM's cache.
+- **Last commit** — One-click view of everything touched by the latest commit.
+- **Custom range…** — Pick any `older → newer` commit pair (or a commit → `Working tree`) via two searchable commit comboboxes to review a branch, PR, or multi-turn agent run.
+
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/diff.webp?raw=true" alt="Diff mode over a custom commit range showing added, modified, and deleted files alongside hunk-attributed expanded symbols" width="560" />
+</p>
+
+### Search
+
+Press `/` or `Ctrl+F` inside the Breadboard pane (or click the search icon in the Top Bar) to search across folders, files, and symbols (`All · Folders · Files · Symbols`, or prefix with `@` for symbols). Stage 1 highlights visible matches inline and stamps numeric hit badges onto hidden rails, folded sections, and collapsed files. Press `Enter` to collapse into a slim canvas pill and step through hits with `n` / `Shift+N` — Breadboard **ephemerally peeks** inside collapsed containers as you step and folds them right back when you move on, leaving your saved layout alone.
+
+<p align="center">
+  <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/search.webp?raw=true" alt="Two-stage graph search filtering files and symbols with inline highlights, match badges on collapsed files, and live ephemeral peek" width="560" />
+</p>
+
+---
+
+## Installation
+
+### 1. Install `codebase-memory-mcp` (CBM)
+
+Breadboard relies on the [`codebase-memory-mcp`](https://github.com/DeusData/codebase-memory-mcp) binary for indexing. On macOS/Linux, the quickest way to install just the binary is:
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | bash -s -- --skip-config
+```
+
+`--skip-config` skips wiring CBM into your editors' MCP configs — Breadboard locates `codebase-memory-mcp` automatically (`CBM_BIN`, `PATH`, or `~/.local/bin`) and runs indexing on its own in an isolated data directory. For Windows or manual installs, see the [codebase-memory-mcp repository](https://github.com/DeusData/codebase-memory-mcp).
+
+### 2. Clone and build Breadboard
+
+Requires [Bun](https://bun.sh):
+
+```sh
+git clone https://github.com/ahmedali84/codebase-breadboard.git
+cd codebase-breadboard
 bun install
-bun run verify
+bun run build
 ```
 
-### DeepSeek Harness (DSH)
+*(Run `bun run verify` instead of `bun run build` if you also want to execute the full test suite and bundle checks.)*
 
-The DSH package lives in [`hosts/dsh`](hosts/dsh) (`private: true`, zero runtime
-dependencies) and is meant to be linked from a checkout:
+### 3. Install for your harness
+
+#### DeepSeek Harness (DSH)
+
+Link the built DSH plugin from your checkout:
 
 ```sh
-dsh plugin --profile web add /path/to/breadboard/hosts/dsh
+dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh
 ```
 
-or, with the agent's `plugin_manager`, install `/path/to/breadboard/hosts/dsh` as
-a bundle. DSH appends `dsh-breadboard-graph` to the profile's bundle list because
-the manifest declares `dsh.bundle`.
+*(Or install `/path/to/codebase-breadboard/hosts/dsh` as a bundle via `plugin_manager`.)*
 
-Restart `dsh web` (or let HMR recompose) and open the Breadboard tab from the
-right sidebar, or run `/breadboard` in a session.
+Restart `dsh web` (or let HMR recompose), then open **Breadboard** from the right sidebar or run `/breadboard`.
 
-### OpenCode Desktop (Rune `>= 2.6.4`)
+#### OpenCode Desktop (Rune `>= 2.6.4`)
 
-The OpenCode plugin lives in [`hosts/opencode`](hosts/opencode) and pairs an
-OpenCode server plugin (`dist/server.js`, `dist/rpc.js`, `dist/app.html`) with a
-native **Rune Psychoscript** GUI plugin (`gui/plugin.toml`, `gui/init.js`,
-`gui/bridge.js`, `gui/icons/breadboard.svg`) that embeds the shared Breadboard
-MCP App inside OpenCode's right-side panel (`pane: "side"`) via `ui.embed`, while
-registering the 4 Breadboard agent tools on the OpenCode server.
-
-Add the local plugin path to your **global** `~/.config/opencode/opencode.jsonc`
-(Rune Desktop intentionally restricts GUI plugin discovery to global config):
+Add the built OpenCode plugin path to your **global** `~/.config/opencode/opencode.jsonc` *(must be global — Rune ignores project-local GUI plugins for security)*:
 
 ```jsonc
 {
   "plugins": [
-    "/path/to/breadboard/hosts/opencode"
+    "/path/to/codebase-breadboard/hosts/opencode"
   ]
 }
 ```
 
-Restart OpenCode Desktop (`>= 2.6.4`), approve the first-run capability prompt
-(`embeds`, `server-write`), and open **Breadboard** from the side-panel `+` menu
-or `/breadboard`. See [`hosts/opencode/README.md`](hosts/opencode/README.md) for
-isolated storage configuration, `--plugin-dir` dev reload tips, and OpenCode
-smoke-test details.
+Restart OpenCode Desktop, approve the first-run trust prompt (`embeds`, `server-write`), install OpenCode's optional browser engine if prompted, and open **Breadboard** from the side-panel `+` menu or `/breadboard`.
 
-## Develop
+See [`hosts/opencode/README.md`](hosts/opencode/README.md) for dev hot-reload (`--plugin-dir`) and custom data-directory configuration.
 
-```sh
-bun install             # install workspace dependencies (MCP SDK, React, OpenCode plugin SDK)
-bun run hooks:install   # once per clone: pre-commit build check
-bun test                # core, UI logic, DSH RPC, MCP App, and OpenCode bridge tests
-bun run build           # build hosts/dsh and hosts/opencode dist/
-bun run verify          # tests + builds + artifact & sandbox VM checks
-```
+---
 
-Each `hosts/*/dist/` directory is gitignored build output. Each harness keeps
-its own isolated data directory (CBM SQLite cache, `ui-state.json`,
-`communities.json`): `$DSH_PROFILE_DIR/data/breadboard/` for DSH and
-`${XDG_DATA_HOME:-~/.local/share}/opencode/breadboard` (overridable via
-`BREADBOARD_OPENCODE_DATA_DIR` or `options.dataDir`) for OpenCode.
-
-## Manual smoke test
-
-1. `bun run verify`, then rebuild and restart (or reload) DSH.
-2. Open the **Breadboard** tab in a git-backed workspace. Confirm the rails in
-   stable order, subdir sections, labels on the left, community-colored square
-   pins on the right (degree-sized), dashed orphans, and no `node:fs`-style
-   pseudo-file pins.
-3. Click a pin. The Active Node Bar appears and cyan outgoing / amber incoming
-   jumper wires, each ending in a solid target dot (split cyan/amber when both
-   directions land on the same pin), are drawn over the rails; selected pins get a
-   row fill and the active pin's row gets a brand outline. While anything is
-   selected, unselected pins and their inline symbols mute, except direct wire
-   neighbors; hovering or focusing an unrelated pin restores it. `Ctrl+Click` a
-   second pin to compare, `Ctrl+Click` again to remove it, and click empty canvas
-   to clear.
-4. Wheel scrolls vertically, `Shift+Wheel` horizontally, and `Ctrl+Wheel` zooms
-   around the pointer. Exercise `−`, `100%`, `+` and `Fit` in the status bar,
-   including the 10% and 250% clamps.
-5. Hover the copy icon next to the active file name (tooltip **Copy path**), click
-   it, and paste; the copied text is workspace-relative.
-6. Double-click a pin. Its symbols render inline beneath it; confirm the rows are
-   declarations only (`Variable`, file/module container nodes, and markdown
-   section nodes are excluded by default) and that each symbol marker lines up
-   in the same right-hand slot as the file pin's marker. Double-click the pin
-   again to collapse it.
-7. Select a pin and use the Active Node Bar's **Expand / Collapse** toggle: it
-   renders the symbols inline beneath the still-selectable file row (wires stay
-   anchored to its marker) and removes them again. Collapsing a symbol's parent
-   selects that parent file. **Collapse All** in the Top Bar clears every expanded
-   pin and, when symbols were selected, selects their parent file(s).
-8. Expand a file and click a symbol row. The symbol becomes selected and its
-   incident declaration edges draw at the symbol marker. `Ctrl+Click` another
-   symbol to add it. Owner classes expand/collapse their nested member rows via
-   double-click or their disclosure caret (`▸`/`▾`). A remote symbol whose row
-   is visible draws symbol-to-symbol; if its file is collapsed, its symbol row
-   is capped, or its section/rail is folded/hidden, one wire aggregates onto the
-   file pin or `+` anchor with a count. Inferred edges are dashed. Use **Expand
-   connected** / **Collapse connected** in the Active Node Bar or context menu
-   to reveal and expand connected targets; right-click a symbol and choose
-   **Preview** to open its parent file at that symbol's source line. Click the
-   file row to return to file-level wires.
-9. Right-click a pin. The menu appears at the pointer, stays inside the panel,
-   disables actions that do not apply, and closes on Escape or an outside click.
-   Exercise **Copy filepath**, **Expand**, **Collapse**, **Select children**,
-   **Expand connected** / **Collapse connected**, **Focus**, **Isolate** *(Map
-   mode)*, and **Preview** (the file opens in a DSH preview tab).
-10. With a pin selected, click **Preview** in the Active Node Bar: the file opens
-    in a DSH preview tab beside Breadboard, not in place of it. With a symbol
-    selected, Preview opens at that symbol's source line and the preview highlights
-    it; a file-only selection opens without a line. **Copy** keeps the
-    workspace-relative path.
-11. Drag a rail by its header: a brand insertion line appears before/after the
-    target rail; drop to reorder. Drag a pin by its row within its own section
-    (cross-section drops are refused). Reorder a rail and a pin, then click
-    **Refresh**, close/reopen the tab, and reload DSH; the order must survive.
-12. Drag a rail's right edge to widen it to two or three file columns. The header
-    spans the columns and each section fills column-major; a 7-file section with
-    two columns must show four rows on the left and three on the right. The `2×` /
-    `3×` badge reflects the width. Pin dragging must still work at any column
-    count, and the width must survive a reload. Drag back to one column.
-13. Fold a subfolder section with its `−` control: the header remains with a file
-    count and `+`. Select a visible pin that links into the folded section; its
-    edges must aggregate onto the section `+` as one counted wire instead of
-    disappearing. Click `+` to unfold; folding a section that contains the active
-    pin must clear that selection first. Then use the rail header's **Collapse**
-    toggle: every subfolder section in that rail folds at once and the toggle
-    reads **Expand**; clicking it unfolds them all. Root-level files stay
-    visible, a rail with only root files has no toggle, and both actions persist
-    across a reload.
-14. Click **Hide** on a rail: it collapses into a narrow gutter of stacked `+`
-    chips; consecutive hidden rails stay in one gutter. Select a visible pin that
-    links into a hidden rail; its edges must aggregate onto that rail's `+` with a
-    count. Click the `+` to restore the rail at its old order slot, and reload to
-    confirm the hidden set persists. Hiding the rail containing the active pin
-    clears the selection.
-15. Expand a few pins (and an owner class), use **Collapse All**, reorder, then
-    reload DSH; the saved expansion and order must come back. Corrupt or delete
-    `.../ui-state.json` and reload: the canvas falls back to the deterministic
-    default state instead of failing. Existing version-1 or version-2 files
-    migrate cleanly to version 3 with defaults for columns, folds, hidden rails,
-    `symbolStates`, and `lens`.
-16. Click **Refresh**. The canvas stays visible with an indexing banner;
-    selection and node expansion state survive for files that still exist. Switch
-    workspace and confirm the canvas and viewport reset and the other workspace's
-    saved layout/expansion loads.
-17. Switch to **Diff** in a Git workspace with staged, unstaged and untracked
-    changes. Confirm additions are green, modifications red, deletions hollow
-    dashed red and unchanged pins muted grey; the status bar shows `+A ~M -D` and
-    `HEAD → working tree`. Non-code changes (docs, configs) appear as symbol-less
-    pins; renamed files appear as a deleted old path plus an added new path.
-    Expand a modified or added file and confirm symbol markers reflect their
-    hunk-attributed Git status (green for added, red for modified, muted grey
-    for unchanged) and that selecting a symbol updates the Active Node Bar's
-    status badge and marker. Hide a rail or fold a section
-    containing changes: its collapsed `+` carries a status-colored cue (counts
-    for a folded section) that clears when it is opened.
-18. Choose **Last commit**, then **Custom range…** and pick an older Base commit
-    and a newer Target commit (or `Working tree`) from the two searchable commit
-    comboboxes. Confirm the canvas updates, deleted pins cannot be previewed,
-    and selecting a pin still draws its current wires.
-19. Switch to a non-git workspace and confirm **Diff** is disabled with a guard
-    tooltip. In a Git workspace, commit a change, click **Refresh**, and confirm
-    the index syncs and the diff recomputes. Reorder/fold in Diff, switch to Map
-    and back, then reload; the two layouts must persist independently.
-20. Select a pin or symbol and click **Focus**: dimmed pins and empty
-    sections/rails hide, wires stay frozen on the violet seed, and the Focus bar
-    shows `showing X of Y files`. Click a connected visible node to inspect it,
-    click **Refocus here**, verify **← Back** steps back, and exit with **Exit
-    Focus** or `Esc`.
-21. Click inside the Breadboard pane and press `/` or `Ctrl+F` (or click the Top
-    Bar search button). Type a file or symbol query, filter with `All · Folders
-    · Files · Symbols` (or `@`), press `Enter` to enter the Stage 2 pill, step
-    with `n`/`Shift+N` (confirming ephemeral peek restores collapsed containers
-    when stepping away), press `c` with an active pin to center it, and dismiss
-    with `Esc`.
-22. In **Map** mode, open the bottom-right **Community Legend** pill. Switch
-    between `Coupling` (adjusting resolution presets/`γ`), `Role`, `Recency`
-    (adjusting band count), and `Off`. Click a community row (or the Active Node
-    Bar community badge) to isolate it in color while others turn hollow grey,
-    then clear isolation. Reload DSH and confirm the lens preference persists.
-23. Run `/breadboard status` and `/breadboard refresh`; call `breadboard_index`,
-    `breadboard_graph_summary`, `breadboard_save_community_scheme`, and
-    `breadboard_manage_community_schemes` from chat. Confirm a saved custom
-    scheme auto-activates and live-syncs into the Legend, shows staleness cues
-    and 1-click **Refresh** after workspace drift, and can be deleted inline.
-    Confirm the Plugins page lists bundle `dsh-breadboard-graph` with the
-    **Breadboard** title.
-
-Plugin data, including the isolated CBM SQLite cache, `ui-state.json`, and
-`communities.json`, is stored under
-`$DSH_PROFILE_DIR/data/breadboard/<workspace-key>/` and survives renames of the
-package identity.
-
-Diff overlays always use the current AST index: symbols and wires reflect the
-indexed working tree, not the historical `base`/`target` revision (and
-working-tree Diff requests automatically re-index when changed code files drift
-from CBM's `file_hashes`). Expanded symbols reflect hunk-attributed `added`,
-`modified`, and `unchanged` status using CBM line spans and zero-context Git
-hunks (deleted symbols are omitted, matching Git and IDE outline conventions). A
-comparison with more than 2,000 changed files is truncated and marked in the
-diff bar.
+For product design and the full UX contract, see [PLAN.md](PLAN.md). For monorepo architecture and contributor/verification commands, see [AGENTS.md](AGENTS.md). All CBM caches, UI layouts, and custom community schemes are stored outside your target repositories under each harness's own plugin data directory.
