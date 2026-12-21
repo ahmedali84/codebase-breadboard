@@ -27,7 +27,7 @@ Then register this local plugin directory in your **global** OpenCode config (`~
 ```jsonc
 {
   "plugins": [
-    "/path/to/breadboard/hosts/opencode"
+    "/path/to/codebase-breadboard/hosts/opencode"
   ]
 }
 ```
@@ -39,7 +39,7 @@ Restart OpenCode Desktop and approve the first-run **Enable plugin "Breadboard"?
 For fast Psychoscript GUI iteration without re-approving the trust prompt on every edit to `gui/*.js`, you can launch Rune with:
 
 ```sh
-opencode-desktop --plugin-dir /path/to/breadboard/hosts/opencode/gui --plugin-hot
+opencode-desktop --plugin-dir /path/to/codebase-breadboard/hosts/opencode/gui --plugin-hot
 ```
 
 ## Opening Breadboard
@@ -67,7 +67,7 @@ OpenCode stores its CBM SQLite caches, `ui-state.json`, and `communities.json` s
 ## Manual Smoke Test
 
 1. Run `bun install && bun run verify` at the repo root.
-2. Register `/path/to/breadboard/hosts/opencode` in global `~/.config/opencode/opencode.jsonc` and restart OpenCode Desktop (`>= 2.6.4`).
+2. Register `/path/to/codebase-breadboard/hosts/opencode` in global `~/.config/opencode/opencode.jsonc` and restart OpenCode Desktop (`>= 2.6.4`).
 3. Approve the **Enable plugin "Breadboard"?** trust prompt (verify it lists only `embeds` and `server-write`).
 4. Open a Git-backed workspace session and open **Breadboard** from the right-side panel **`+`** menu or `/breadboard`.
    - If OpenCode's optional browser engine is not installed yet, confirm the native fallback card appears with **Open Browser** and **Retry**; install the engine and click **Retry**.

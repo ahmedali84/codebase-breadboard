@@ -4,6 +4,15 @@
   "license": "MIT",
   "private": true,
   "description": "Visualize workspace codebases as vertical breadboard graphs powered by codebase-memory-mcp (CBM).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ahmedali84/codebase-breadboard.git",
+    "directory": "hosts/dsh"
+  },
+  "homepage": "https://github.com/ahmedali84/codebase-breadboard#readme",
+  "bugs": {
+    "url": "https://github.com/ahmedali84/codebase-breadboard/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -21,13 +30,16 @@
     "README.md"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0"
+    "dsh": ">=0.2.2-rc.1 <0.4.0"
   },
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
     "codebase-memory-mcp",
-    "codebase-visualization"
+    "codebase-visualization",
+    "breadboard",
+    "knowledge-graph",
+    "code-analysis"
   ],
   "devDependencies": {
     "@breadboard/core": "workspace:*",

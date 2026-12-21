@@ -52,6 +52,24 @@ function assertNonEmpty(relativePath, minBytes, maxBytes = Infinity) {
   }
 }
 
+function assertPackageFilesExist(pkgDirRelative, pkg) {
+  if (!Array.isArray(pkg.files) || pkg.files.length === 0) {
+    throw new Error(`${pkgDirRelative}/package.json must declare a non-empty "files" whitelist`);
+  }
+  const pkgDir = resolve(rootDir, pkgDirRelative);
+  for (const pattern of pkg.files) {
+    if (typeof pattern !== 'string' || pattern.length === 0) {
+      throw new Error(
+        `${pkgDirRelative}/package.json has an invalid "files" entry: ${JSON.stringify(pattern)}`,
+      );
+    }
+    const matches = Array.from(new Bun.Glob(pattern).scanSync({ cwd: pkgDir, onlyFiles: false }));
+    if (matches.length === 0) {
+      throw new Error(`${pkgDirRelative}/package.json "files" entry matched nothing: ${pattern}`);
+    }
+  }
+}
+
 function verifyMcpAppHtmlArtifact(relativePath, maxBytes) {
   assertNonEmpty(relativePath, 4096, maxBytes);
   const html = readProjectFile(relativePath);
@@ -197,6 +215,9 @@ function verifyDsh() {
     if (!locale?.meta?.title || !locale?.meta?.description) {
       throw new Error('hosts/dsh/locale/en.json is missing meta.title or meta.description');
     }
+  });
+  check('DSH package "files" whitelist resolves all declared entries on disk', () => {
+    assertPackageFilesExist('hosts/dsh', pkg);
   });
 }
 
@@ -538,6 +559,9 @@ async function verifyOpencode() {
     }
 
     for (const fn of disposeListeners) fn();
+  });
+  check('OpenCode package "files" whitelist resolves all declared entries on disk', () => {
+    assertPackageFilesExist('hosts/opencode', pkg);
   });
   await checkAsync(
     'hosts/opencode/dist/server.js imports cleanly and exports Plugin.define({ id: "breadboard" })',
