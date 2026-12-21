@@ -1,5 +1,31 @@
 # Codebase Breadboard
 
+<p align="center">
+  <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml">
+    <img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  </a>
+  <a href="https://github.com/ahmedali84/codebase-breadboard/releases">
+    <img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/ahmedali84/codebase-breadboard" alt="License: MIT" />
+  </a>
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-2563eb" alt="DSH >=0.2.2-rc.1" />
+  <img src="https://img.shields.io/badge/OpenCode_Rune-%3E%3D2.6.4-7c3aed" alt="OpenCode Rune >=2.6.4" />
+  <a href="https://github.com/ahmedali84/codebase-breadboard/stargazers">
+    <img src="https://img.shields.io/github/stars/ahmedali84/codebase-breadboard?style=social" alt="GitHub stars" />
+  </a>
+</p>
+
+<div align="center">
+<details>
+  <summary><strong>Read this in other languages</strong></summary>
+
+  **English** · [简体中文](README.zh-CN.md)
+
+</details>
+</div>
+
 A codebase visualizer for your AI coding harness's right side panel (**DeepSeek Harness** and **OpenCode Desktop**), powered by [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp).
 
 ## Overview
