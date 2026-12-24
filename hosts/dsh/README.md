@@ -11,24 +11,25 @@ This directory is the DeepSeek Harness (**DSH**) Cordis/React plugin (`dsh-bread
 - **DeepSeek Harness (DSH) `>=0.2.2-rc.1 <0.4.0`** (verified on `0.3.0-rc.4`)
 - [`codebase-memory-mcp`](https://github.com/DeusData/codebase-memory-mcp) installed on `PATH`, `~/.local/bin/codebase-memory-mcp`, or `CBM_BIN`
 
-## Build & Install Locally
+## Install from npm
+
+```sh
+dsh plugin --profile web add dsh-breadboard-graph
+```
+
+Restart `dsh web` (or let HMR recompose), then open **Breadboard** from the right sidebar or run `/breadboard`.
+
+## Build & Install Locally (Development)
 
 From the monorepo root:
 
 ```sh
 bun install
 bun run verify
-```
-
-Then link the built DSH plugin from your checkout:
-
-```sh
 dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh
 ```
 
 *(Alternatively, install a pre-built `dsh-breadboard-graph-*.tgz` bundle from [GitHub Releases](https://github.com/ahmedali84/codebase-breadboard/releases), or install via `plugin_manager`.)*
-
-Restart `dsh web` (or let HMR recompose), then open **Breadboard** from the right sidebar or run `/breadboard`.
 
 ## Native DSH Integrations
 

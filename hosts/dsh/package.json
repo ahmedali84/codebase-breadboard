@@ -2,11 +2,13 @@
   "name": "dsh-breadboard-graph",
   "version": "0.1.0",
   "license": "MIT",
-  "private": true,
   "description": "Visualize workspace codebases as vertical breadboard graphs powered by codebase-memory-mcp (CBM).",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ahmedali84/codebase-breadboard.git",
+    "url": "git+https://github.com/ahmedali84/codebase-breadboard.git",
     "directory": "hosts/dsh"
   },
   "homepage": "https://github.com/ahmedali84/codebase-breadboard#readme",

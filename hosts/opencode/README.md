@@ -13,21 +13,18 @@ Legacy Electron / SolidJS (`<= 2.5.x`, `gui-experimental.cjs`) support has been 
 - **OpenCode's optional browser engine** installed on demand (if not installed yet, Breadboard renders a native status card with an **Open Browser** button and **Retry**)
 - `codebase-memory-mcp` installed on `PATH` (or `~/.local/bin/codebase-memory-mcp` or `CBM_BIN`)
 
-## Build & Install Locally
-
-From the monorepo root:
+## Install from npm
 
 ```sh
-bun install
-bun run verify
+opencode plugin add opencode-breadboard
 ```
 
-Then register this local plugin directory in your **global** OpenCode config (`~/.config/opencode/opencode.jsonc`):
+Or add `"opencode-breadboard"` manually to your **global** OpenCode config (`~/.config/opencode/opencode.jsonc`):
 
 ```jsonc
 {
   "plugins": [
-    "/path/to/codebase-breadboard/hosts/opencode"
+    "opencode-breadboard"
   ]
 }
 ```
@@ -36,7 +33,16 @@ Then register this local plugin directory in your **global** OpenCode config (`~
 
 Restart OpenCode Desktop and approve the first-run **Enable plugin "Breadboard"?** trust prompt (confirming the declared capabilities: `embeds` and `server-write`).
 
-For fast Psychoscript GUI iteration without re-approving the trust prompt on every edit to `gui/*.js`, you can launch Rune with:
+## Build & Install Locally (Development)
+
+From the monorepo root:
+
+```sh
+bun install
+bun run verify
+```
+
+Then point `"plugins"` in your **global** `~/.config/opencode/opencode.jsonc` at `/path/to/codebase-breadboard/hosts/opencode`, or launch Rune with hot reload for fast Psychoscript GUI iteration without re-approving the trust prompt on every edit to `gui/*.js`:
 
 ```sh
 opencode-desktop --plugin-dir /path/to/codebase-breadboard/hosts/opencode/gui --plugin-hot

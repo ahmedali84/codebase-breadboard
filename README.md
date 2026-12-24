@@ -3,9 +3,9 @@
 <p align="center">
   <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml"><img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/releases"><img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" /></a>
+  <a href="https://www.npmjs.com/package/dsh-breadboard-graph"><img src="https://img.shields.io/npm/v/dsh-breadboard-graph?label=npm%20DSH&color=2563eb" alt="npm: dsh-breadboard-graph" /></a>
+  <a href="https://www.npmjs.com/package/opencode-breadboard"><img src="https://img.shields.io/npm/v/opencode-breadboard?label=npm%20OpenCode&color=7c3aed" alt="npm: opencode-breadboard" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-2563eb" alt="DSH >=0.2.2-rc.1" />
-  <img src="https://img.shields.io/badge/OpenCode_Rune-%3E%3D2.6.4-7c3aed" alt="OpenCode Rune >=2.6.4" />
 </p>
 
 <div align="center">
@@ -130,7 +130,34 @@ curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/i
 
 `--skip-config` skips wiring CBM into your editors' MCP configs — Breadboard locates `codebase-memory-mcp` automatically (`CBM_BIN`, `PATH`, or `~/.local/bin`) and runs indexing on its own in an isolated data directory. For Windows or manual installs, see the [codebase-memory-mcp repository](https://github.com/DeusData/codebase-memory-mcp).
 
-### 2. Clone and build Breadboard
+### 2. Install for your harness
+
+#### DeepSeek Harness (DSH `>=0.2.2-rc.1`)
+
+Install [`dsh-breadboard-graph`](https://www.npmjs.com/package/dsh-breadboard-graph) directly from npm:
+
+```sh
+dsh plugin --profile web add dsh-breadboard-graph
+```
+
+Restart `dsh web` (or let HMR recompose), then open **Breadboard** from the right sidebar or run `/breadboard`. See [`hosts/dsh/README.md`](hosts/dsh/README.md) for local dev setup and data-directory details.
+
+#### OpenCode Desktop (Rune `>= 2.6.4`)
+
+Install [`opencode-breadboard`](https://www.npmjs.com/package/opencode-breadboard) globally via the CLI:
+
+```sh
+opencode plugin add opencode-breadboard
+```
+
+*(Or add `"opencode-breadboard"` under `"plugins"` in your **global** `~/.config/opencode/opencode.jsonc` — must be global because Rune ignores project-local GUI plugins for security.)*
+
+Restart OpenCode Desktop, approve the first-run trust prompt (`embeds`, `server-write`), install OpenCode's optional browser engine if prompted, and open **Breadboard** from the side-panel `+` menu or `/breadboard`.
+
+See [`hosts/opencode/README.md`](hosts/opencode/README.md) for dev hot-reload (`--plugin-dir`) and custom data-directory configuration.
+
+<details>
+<summary><strong>Build &amp; install from source (for local development)</strong></summary>
 
 Requires [Bun](https://bun.sh):
 
@@ -143,35 +170,13 @@ bun run build
 
 *(Run `bun run verify` instead of `bun run build` if you also want to execute the full test suite and bundle checks.)*
 
-### 3. Install for your harness
+- **DSH:** link the built plugin directory:
+  ```sh
+  dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh
+  ```
+- **OpenCode Desktop:** point `"plugins"` in your global `~/.config/opencode/opencode.jsonc` at `"/path/to/codebase-breadboard/hosts/opencode"`.
 
-#### DeepSeek Harness (DSH)
-
-Link the built DSH plugin from your checkout:
-
-```sh
-dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh
-```
-
-*(Or install `/path/to/codebase-breadboard/hosts/dsh` as a bundle via `plugin_manager`.)*
-
-Restart `dsh web` (or let HMR recompose), then open **Breadboard** from the right sidebar or run `/breadboard`.
-
-#### OpenCode Desktop (Rune `>= 2.6.4`)
-
-Add the built OpenCode plugin path to your **global** `~/.config/opencode/opencode.jsonc` *(must be global — Rune ignores project-local GUI plugins for security)*:
-
-```jsonc
-{
-  "plugins": [
-    "/path/to/codebase-breadboard/hosts/opencode"
-  ]
-}
-```
-
-Restart OpenCode Desktop, approve the first-run trust prompt (`embeds`, `server-write`), install OpenCode's optional browser engine if prompted, and open **Breadboard** from the side-panel `+` menu or `/breadboard`.
-
-See [`hosts/opencode/README.md`](hosts/opencode/README.md) for dev hot-reload (`--plugin-dir`) and custom data-directory configuration.
+</details>
 
 ---
 

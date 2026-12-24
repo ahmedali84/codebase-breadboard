@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -21,7 +22,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
@@ -68,7 +69,7 @@ jobs:
           echo "=== Verifying ${DSH_TGZ} ==="
           DSH_LIST="$(tar -tzf "${DSH_TGZ}")"
           echo "${DSH_LIST}"
-          for required in package/package.json package/cordis.patch.yml package/dist/index.js package/dist/client.js package/icon.svg package/locale/en.json package/README.md; do
+          for required in package/package.json package/cordis.patch.yml package/dist/index.js package/dist/client.js package/icon.svg package/locale/en.json package/locale/zh-CN.json package/README.md; do
             echo "${DSH_LIST}" | grep -Fxq "${required}" || { echo "Missing ${required} in ${DSH_TGZ}"; exit 1; }
           done
 
@@ -102,3 +103,35 @@ jobs:
               --generate-notes \
               "${EXTRA_ARGS[@]}"
           fi
+
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        run: npm install -g npm@latest && npm --version
+
+      - name: Publish host packages to npm (OIDC Trusted Publishing)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          TAG_ARGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            TAG_ARGS+=(--tag next)
+          fi
+
+          for spec in "dsh-breadboard-graph:${OUT_DIR}/dsh-breadboard-graph-${VERSION}.tgz" "opencode-breadboard:${OUT_DIR}/opencode-breadboard-${VERSION}.tgz"; do
+            PKG="${spec%%:*}"
+            TGZ="${spec#*:}"
+            if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${PKG}@${VERSION} is already published on npm — skipping."
+              continue
+            fi
+            echo "Publishing ${PKG}@${VERSION} (${TGZ}) to npm with OIDC provenance..."
+            npm publish "${TGZ}" --access public --provenance "${TAG_ARGS[@]}"
+          done
+
+      - name: Verify published npm packages
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          bun scripts/smoke-npm.mjs --version "${VERSION}" --wait

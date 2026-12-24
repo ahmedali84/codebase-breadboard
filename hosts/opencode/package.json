@@ -2,8 +2,10 @@
   "name": "opencode-breadboard",
   "version": "0.1.0",
   "license": "MIT",
-  "private": true,
   "description": "Breadboard codebase visualizer plugin for OpenCode Desktop Rune >= 2.6.4 (Psychoscript right-side panel + agent tools).",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "exports": {
     ".": "./dist/server.js",
@@ -31,7 +33,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/ahmedali84/codebase-breadboard.git",
+    "url": "git+https://github.com/ahmedali84/codebase-breadboard.git",
     "directory": "hosts/opencode"
   },
   "homepage": "https://github.com/ahmedali84/codebase-breadboard#readme",

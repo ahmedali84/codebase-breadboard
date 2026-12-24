@@ -219,6 +219,11 @@ function verifyDsh() {
   check('DSH package "files" whitelist resolves all declared entries on disk', () => {
     assertPackageFilesExist('hosts/dsh', pkg);
   });
+  check('DSH package is publishable (private is not true)', () => {
+    if (pkg.private === true) {
+      throw new Error('hosts/dsh/package.json must not set "private": true');
+    }
+  });
 }
 
 async function verifyOpencode() {
@@ -562,6 +567,11 @@ async function verifyOpencode() {
   });
   check('OpenCode package "files" whitelist resolves all declared entries on disk', () => {
     assertPackageFilesExist('hosts/opencode', pkg);
+  });
+  check('OpenCode package is publishable (private is not true)', () => {
+    if (pkg.private === true) {
+      throw new Error('hosts/opencode/package.json must not set "private": true');
+    }
   });
   await checkAsync(
     'hosts/opencode/dist/server.js imports cleanly and exports Plugin.define({ id: "breadboard" })',

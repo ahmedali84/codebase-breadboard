@@ -3,9 +3,9 @@
 <p align="center">
   <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml"><img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/releases"><img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" /></a>
+  <a href="https://www.npmjs.com/package/dsh-breadboard-graph"><img src="https://img.shields.io/npm/v/dsh-breadboard-graph?label=npm%20DSH&color=2563eb" alt="npm: dsh-breadboard-graph" /></a>
+  <a href="https://www.npmjs.com/package/opencode-breadboard"><img src="https://img.shields.io/npm/v/opencode-breadboard?label=npm%20OpenCode&color=7c3aed" alt="npm: opencode-breadboard" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-2563eb" alt="DSH >=0.2.2-rc.1" />
-  <img src="https://img.shields.io/badge/OpenCode_Rune-%3E%3D2.6.4-7c3aed" alt="OpenCode Rune >=2.6.4" />
 </p>
 
 <div align="center">
@@ -130,7 +130,34 @@ curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/i
 
 `--skip-config` 会跳过修改编辑器的 MCP 配置——Breadboard 会自动探测 `codebase-memory-mcp`（依次检查 `CBM_BIN`、`PATH` 与 `~/.local/bin`）并在隔离数据目录中自行完成索引。Windows 或手动安装请参考 [codebase-memory-mcp 仓库](https://github.com/DeusData/codebase-memory-mcp)。
 
-### 2. 克隆并构建 Breadboard
+### 2. 安装到你的 Harness
+
+#### DeepSeek Harness (DSH `>=0.2.2-rc.1`)
+
+直接从 npm 安装 [`dsh-breadboard-graph`](https://www.npmjs.com/package/dsh-breadboard-graph)：
+
+```sh
+dsh plugin --profile web add dsh-breadboard-graph
+```
+
+重启 `dsh web`（或等待 HMR 重载）后，在右侧边栏打开 **Breadboard**，或在对话中运行 `/breadboard`。本地开发与数据目录配置详见 [`hosts/dsh/README.md`](hosts/dsh/README.md)。
+
+#### OpenCode Desktop (Rune `>= 2.6.4`)
+
+通过 CLI 全局安装 [`opencode-breadboard`](https://www.npmjs.com/package/opencode-breadboard)：
+
+```sh
+opencode plugin add opencode-breadboard
+```
+
+*（或者手动将 `"opencode-breadboard"` 添加到**全局** `~/.config/opencode/opencode.jsonc` 的 `"plugins"` 数组中——必须写入全局配置，出于安全策略 Rune 会忽略项目级的 GUI 插件配置。）*
+
+重启 OpenCode Desktop，在首次启动的信任弹窗中同意权限（`embeds`、`server-write`），按提示安装 OpenCode 可选浏览器引擎后，即可从右侧边栏 `+` 菜单或 `/breadboard` 打开 **Breadboard**。
+
+关于开发热重载（`--plugin-dir`）与自定义数据目录配置，详见 [`hosts/opencode/README.md`](hosts/opencode/README.md)。
+
+<details>
+<summary><strong>从源码构建并安装（本地开发）</strong></summary>
 
 需要安装 [Bun](https://bun.sh)：
 
@@ -143,35 +170,13 @@ bun run build
 
 *（如需同时运行完整测试套件与构建产物校验，可将 `bun run build` 替换为 `bun run verify`。也可直接从 [GitHub Releases](https://github.com/ahmedali84/codebase-breadboard/releases) 下载预构建的 `.tgz` 插件包。）*
 
-### 3. 安装到你的 Harness
+- **DSH：** 链接本地构建目录：
+  ```sh
+  dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh
+  ```
+- **OpenCode Desktop：** 将全局 `~/.config/opencode/opencode.jsonc` 中的 `"plugins"` 指向 `"/path/to/codebase-breadboard/hosts/opencode"`。
 
-#### DeepSeek Harness (DSH)
-
-从本地仓库链接已构建的 DSH 插件：
-
-```sh
-dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh
-```
-
-*（也可通过 `plugin_manager` 以 bundle 形式安装 `/path/to/codebase-breadboard/hosts/dsh`，或直接安装 Release 中的 `dsh-breadboard-graph-*.tgz`。详见 [`hosts/dsh/README.md`](hosts/dsh/README.md)。）*
-
-重启 `dsh web`（或等待 HMR 重载）后，在右侧边栏打开 **Breadboard**，或在对话中运行 `/breadboard`。
-
-#### OpenCode Desktop (Rune `>= 2.6.4`)
-
-将构建好的 OpenCode 插件路径添加到**全局** `~/.config/opencode/opencode.jsonc` *（必须写入全局配置——出于安全策略，Rune 会忽略项目级的 GUI 插件配置）*：
-
-```jsonc
-{
-  "plugins": [
-    "/path/to/codebase-breadboard/hosts/opencode"
-  ]
-}
-```
-
-重启 OpenCode Desktop，在首次启动的信任弹窗中同意权限（`embeds`、`server-write`），按提示安装 OpenCode 可选浏览器引擎后，即可从右侧边栏 `+` 菜单或 `/breadboard` 打开 **Breadboard**。
-
-关于开发热重载（`--plugin-dir`）与自定义数据目录配置，详见 [`hosts/opencode/README.md`](hosts/opencode/README.md)。
+</details>
 
 ---
 

@@ -24,6 +24,10 @@
     "build:opencode": "bun scripts/build.mjs opencode",
     "test": "bun test",
     "verify": "bun test && bun scripts/build.mjs && bun scripts/verify-dist.mjs",
+    "release": "bun scripts/release.mjs",
+    "smoke:npm": "bun scripts/smoke-npm.mjs",
+    "sandbox:dsh": "bash scripts/sandbox-npm.sh dsh",
+    "sandbox:opencode": "bash scripts/sandbox-npm.sh opencode",
     "hooks:install": "git config core.hooksPath .githooks"
   }
 }
