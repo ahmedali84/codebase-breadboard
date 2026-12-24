@@ -104,10 +104,10 @@ jobs:
               "${EXTRA_ARGS[@]}"
           fi
 
-      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+      - name: Ensure npm >= 11.15.0 for OIDC Staged Publishing
         run: npm install -g npm@latest && npm --version
 
-      - name: Publish host packages to npm (OIDC Trusted Publishing)
+      - name: Stage host packages on npm (OIDC Trusted Publishing)
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -118,6 +118,7 @@ jobs:
             TAG_ARGS+=(--tag next)
           fi
 
+          STAGED=()
           for spec in "dsh-breadboard-graph:${OUT_DIR}/dsh-breadboard-graph-${VERSION}.tgz" "opencode-breadboard:${OUT_DIR}/opencode-breadboard-${VERSION}.tgz"; do
             PKG="${spec%%:*}"
             TGZ="${spec#*:}"
@@ -125,13 +126,23 @@ jobs:
               echo "${PKG}@${VERSION} is already published on npm — skipping."
               continue
             fi
-            echo "Publishing ${PKG}@${VERSION} (${TGZ}) to npm with OIDC provenance..."
-            npm publish "${TGZ}" --access public --provenance "${TAG_ARGS[@]}"
+            echo "Staging ${PKG}@${VERSION} (${TGZ}) on npm with OIDC provenance..."
+            npm stage publish "${TGZ}" --access public --provenance "${TAG_ARGS[@]}"
+            STAGED+=("${PKG}@${VERSION}")
           done
 
-      - name: Verify published npm packages
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          VERSION="${TAG#v}"
-          bun scripts/smoke-npm.mjs --version "${VERSION}" --wait
+          if [[ ${#STAGED[@]} -gt 0 ]]; then
+            {
+              echo "### Staged on npm (awaiting 2FA approval)"
+              echo ""
+              for item in "${STAGED[@]}"; do
+                echo "- \`${item}\`"
+              done
+              echo ""
+              echo "Approve the staged release(s) on [npmjs.com](https://www.npmjs.com/) (or via \`npm stage approve\`), then verify with:"
+              echo ""
+              echo '```sh'
+              echo "bun run smoke:npm -- --version ${VERSION}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
