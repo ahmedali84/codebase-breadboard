@@ -1,6 +1,6 @@
 {
   "name": "codebase-breadboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "private": true,
   "description": "Multi-harness Breadboard codebase visualizer monorepo powered by codebase-memory-mcp (CBM).",

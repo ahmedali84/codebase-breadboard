@@ -1,6 +1,6 @@
 {
   "name": "opencode-breadboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Breadboard codebase visualizer plugin for OpenCode Desktop Rune >= 2.6.4 (Psychoscript right-side panel + agent tools).",
   "publishConfig": {
