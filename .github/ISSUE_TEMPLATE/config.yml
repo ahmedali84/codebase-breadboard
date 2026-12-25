@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions, ideas & custom community recipes
+    url: https://github.com/ahmedali84/codebase-breadboard/discussions
+    about: Ask questions, share custom community prompts, or brainstorm ideas in GitHub Discussions.
+  - name: Upstream codebase-memory-mcp (CBM) issues
+    url: https://github.com/DeusData/codebase-memory-mcp/issues
+    about: Report AST parsing, language support, or binary install issues in the underlying CBM indexer.

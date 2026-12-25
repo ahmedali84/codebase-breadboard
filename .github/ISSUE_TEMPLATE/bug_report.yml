@@ -1,0 +1,81 @@
+name: Bug Report
+description: Report a bug in Breadboard (DSH, OpenCode Desktop, or the core graph engine).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill in the harness and environment details below so we can reproduce it quickly.
+        For parser or language-indexing issues inside `codebase-memory-mcp` itself, please file upstream at [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp/issues).
+
+  - type: dropdown
+    id: harness
+    attributes:
+      label: Harness
+      description: Which AI coding harness are you running Breadboard in?
+      options:
+        - DeepSeek Harness (DSH)
+        - OpenCode Desktop (Rune)
+        - Both / Core engine (@breadboard/core)
+    validations:
+      required: true
+
+  - type: input
+    id: plugin_version
+    attributes:
+      label: Breadboard version & install method
+      description: Include the plugin version and how you installed it (npm, GitHub Release .tgz, or local git clone).
+      placeholder: "e.g. v0.1.1 via npm (dsh-breadboard-graph / opencode-breadboard)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Harness version, codebase-memory-mcp version, and OS.
+      placeholder: |
+        - Harness version: (e.g. DSH 0.3.0-rc.4 / OpenCode Desktop v2.6.6)
+        - codebase-memory-mcp: (output of `codebase-memory-mcp --version`)
+        - OS: (e.g. macOS 15, Ubuntu 24.04, Windows 11)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: area
+    attributes:
+      label: Affected area
+      description: Select any areas involved (optional).
+      options:
+        - label: CBM indexing or binary detection
+        - label: Canvas layout, rails, file pins, or jumper wires
+        - label: Symbol-level links or Focus mode
+        - label: Communities (built-in lenses or AI custom schemes)
+        - label: Diff mode (Git working tree / commit range)
+        - label: Graph search
+        - label: Harness integration (sidebar tab, theme sync, preview, clipboard, or agent tools)
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What happened & steps to reproduce
+      description: Describe the bug and the shortest steps to reproduce it.
+      placeholder: |
+        1. Open Breadboard in the right side panel on a Git repository
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs
+      description: Paste relevant console/server errors or drop screenshots here (feel free to redact private repo paths).

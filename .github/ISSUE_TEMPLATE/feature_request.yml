@@ -1,0 +1,41 @@
+name: Feature Request
+description: Suggest an improvement to the Breadboard canvas, lenses, diff view, search, or agent tools.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that makes understanding AI-edited codebases faster or clearer? Share the workflow behind it below.
+        For open-ended brainstorming or custom community prompt recipes, feel free to start a [Discussion](https://github.com/ahmedali84/codebase-breadboard/discussions) instead.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow or problem
+      description: What question about your codebase are you trying to answer, and where does Breadboard currently fall short?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you'd expect this feature to behave in the portrait side-panel UI or agent tools.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: targets
+    attributes:
+      label: Target harness(es)
+      options:
+        - label: Shared canvas UI / Core engine
+        - label: DeepSeek Harness (DSH)
+        - label: OpenCode Desktop (Rune)
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or mockups
+      description: Optional screenshots, examples from other tools, or edge cases to consider.

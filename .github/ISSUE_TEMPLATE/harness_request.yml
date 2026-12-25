@@ -1,0 +1,46 @@
+name: New Harness Support Request
+description: Request Breadboard support for another AI coding harness, IDE, or MCP Apps host.
+title: "[Harness]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Breadboard shares a host-agnostic core (`@breadboard/core`), React canvas (`@breadboard/ui`), and MCP Apps package (`@breadboard/mcp-app`).
+        Tell us which harness or editor you want Breadboard in next!
+
+  - type: input
+    id: harness_name
+    attributes:
+      label: Harness / Editor name
+      placeholder: "e.g. Claude Code, Cursor, VS Code Copilot, Zed, Windsurf"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ui_surface
+    attributes:
+      label: Extension / UI surface supported by this harness
+      description: How can plugins render an interactive side-panel UI in this host?
+      options:
+        - MCP Apps (SEP-1865 / @modelcontextprotocol/ext-apps)
+        - Sidebar Webview / Panel extension API
+        - Native plugin SDK
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: docs_url
+    attributes:
+      label: Plugin or extension docs URL
+      description: Link to the host's plugin/extension documentation (optional, very helpful).
+      placeholder: "https://..."
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: How you'd use Breadboard there
+      description: Share any host-specific capabilities you care about (right side panel, theme sync, jump-to-source preview, agent tools, etc.).
+    validations:
+      required: true
