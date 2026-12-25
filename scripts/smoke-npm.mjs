@@ -8,8 +8,9 @@
 //   bun run smoke:npm -- --version 0.1.1 --wait
 //   bun run smoke:npm -- --skip-cli
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -111,6 +112,19 @@ function assertFileAbsent(baseDir, relPath) {
   if (existsSync(full)) {
     throw new Error(`Unexpected source/test file shipped in npm package: ${relPath}`);
   }
+}
+
+function getFreePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on('error', rejectPort);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close((err) => (err ? rejectPort(err) : resolvePort(port)));
+    });
+  });
 }
 
 const sandboxRoot = mkdtempSync(join(tmpdir(), 'breadboard-npm-smoke-'));
@@ -276,6 +290,107 @@ try {
       assertFileExists(cachedPkgDir, 'dist/app.html');
       assertFileExists(cachedPkgDir, 'gui/plugin.toml');
       pass(`live OpenCode CLI plugin add in isolated HOME (${opencodeBin})`);
+
+      // Boot an isolated `opencode serve` and verify `/api/plugin` + `/api/plugin/gui`
+      const port = await getFreePort();
+      const serverLogPath = join(sandboxRoot, 'opencode-serve.log');
+      const logFd = openSync(serverLogPath, 'w');
+      const srv = spawn(
+        opencodeBin,
+        ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs', '--log-level', 'info'],
+        {
+          cwd: ocHome,
+          env: ocEnv,
+          stdio: ['ignore', logFd, logFd],
+        },
+      );
+      closeSync(logFd);
+
+      try {
+        let serverPassword = '';
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          if (srv.exitCode !== null) {
+            throw new Error(
+              `opencode serve exited early (${srv.exitCode}):\n${readFileSync(serverLogPath, 'utf8')}`,
+            );
+          }
+          const logText = readFileSync(serverLogPath, 'utf8');
+          const match = logText.match(/server password (\S+)/);
+          if (match) {
+            serverPassword = match[1];
+            break;
+          }
+          await Bun.sleep(250);
+        }
+        if (!serverPassword) {
+          throw new Error(
+            `Timed out waiting for isolated opencode serve password:\n${readFileSync(serverLogPath, 'utf8')}`,
+          );
+        }
+
+        const authHeader = `Basic ${Buffer.from(`opencode:${serverPassword}`).toString('base64')}`;
+        const headers = {
+          Authorization: authHeader,
+          'x-opencode-directory': ocHome,
+        };
+
+        let breadboardPlugin = null;
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+          const res = await fetch(`http://127.0.0.1:${port}/api/plugin`, { headers });
+          if (res.ok) {
+            const body = await res.json();
+            const plugins = Array.isArray(body?.data) ? body.data : [];
+            if (plugins.length > 0) {
+              breadboardPlugin = plugins.find((p) => p?.id === 'breadboard') ?? null;
+              break;
+            }
+          }
+          await Bun.sleep(500);
+        }
+
+        if (!breadboardPlugin) {
+          throw new Error(
+            `Isolated opencode serve did not activate breadboard plugin:\n${readFileSync(serverLogPath, 'utf8')}`,
+          );
+        }
+        if (
+          breadboardPlugin.source?.type !== 'package' ||
+          breadboardPlugin.source?.version !== ocMeta.version ||
+          breadboardPlugin.state?.status !== 'active' ||
+          !breadboardPlugin.features?.server ||
+          !breadboardPlugin.features?.rpc ||
+          !breadboardPlugin.features?.gui
+        ) {
+          throw new Error(`Unexpected breadboard plugin state: ${JSON.stringify(breadboardPlugin)}`);
+        }
+
+        const guiRes = await fetch(`http://127.0.0.1:${port}/api/plugin/gui?id=breadboard`, {
+          headers,
+        });
+        if (!guiRes.ok) {
+          throw new Error(`GET /api/plugin/gui?id=breadboard failed (${guiRes.status}): ${await guiRes.text()}`);
+        }
+        const guiBody = await guiRes.json();
+        const manifestPath = guiBody?.data?.manifest;
+        if (
+          typeof manifestPath !== 'string' ||
+          !manifestPath.endsWith('/node_modules/opencode-breadboard/gui/plugin.toml') ||
+          !existsSync(manifestPath)
+        ) {
+          throw new Error(`Unexpected /api/plugin/gui manifest payload: ${JSON.stringify(guiBody)}`);
+        }
+        pass(
+          `live OpenCode serve boots npm opencode-breadboard@${ocMeta.version} (server+rpc+gui active, /api/plugin/gui 200)`,
+        );
+      } finally {
+        if (srv.exitCode === null) {
+          srv.kill('SIGTERM');
+          for (let i = 0; i < 20 && srv.exitCode === null; i += 1) {
+            await Bun.sleep(100);
+          }
+          if (srv.exitCode === null) srv.kill('SIGKILL');
+        }
+      }
     } else {
       console.log('skip live OpenCode CLI check (opencode not installed in this environment)');
     }
