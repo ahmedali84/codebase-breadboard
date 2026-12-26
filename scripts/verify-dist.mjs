@@ -211,9 +211,32 @@ function verifyDsh() {
     }
   });
   check('DSH locale metadata is present', () => {
-    const locale = JSON.parse(readProjectFile('hosts/dsh/locale/en.json'));
-    if (!locale?.meta?.title || !locale?.meta?.description) {
-      throw new Error('hosts/dsh/locale/en.json is missing meta.title or meta.description');
+    for (const localeFile of ['hosts/dsh/locale/en.json', 'hosts/dsh/locale/zh-CN.json']) {
+      const locale = JSON.parse(readProjectFile(localeFile));
+      if (!locale?.meta?.title || !locale?.meta?.description) {
+        throw new Error(`${localeFile} is missing meta.title or meta.description`);
+      }
+    }
+  });
+  check('DSH screenshots.json declares valid GitHub-hosted storefront screenshots', () => {
+    const allowedHosts = new Set([
+      'raw.githubusercontent.com',
+      'user-images.githubusercontent.com',
+      'camo.githubusercontent.com',
+      'github.com',
+    ]);
+    const shots = JSON.parse(readProjectFile('hosts/dsh/screenshots.json'));
+    if (!Array.isArray(shots) || shots.length < 1 || shots.length > 8) {
+      throw new Error('hosts/dsh/screenshots.json must be an array of 1 to 8 image URLs');
+    }
+    for (const entry of shots) {
+      if (typeof entry !== 'string' || !entry.trim()) {
+        throw new Error(`invalid screenshots.json entry: ${JSON.stringify(entry)}`);
+      }
+      const parsed = new URL(entry);
+      if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+        throw new Error(`screenshot URL must be https on GitHub hosting: ${entry}`);
+      }
     }
   });
   check('DSH package "files" whitelist resolves all declared entries on disk', () => {

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Breadboard",
-    "description": "基于 CBM 的代码库纵向面包板依赖可视化插件。"
+    "description": "基于 CBM 将工作区代码库可视化为纵向面包板依赖图谱。"
   }
 }
