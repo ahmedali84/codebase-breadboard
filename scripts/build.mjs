@@ -1,11 +1,11 @@
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rawTargets = process.argv.slice(2);
 const targets =
-  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode']);
+  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode', 'demo']);
 
 let cachedMcpAppHtml = null;
 
@@ -169,11 +169,103 @@ async function buildOpencode() {
   );
 }
 
+const DEMO_FAVICON_SVG = encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">` +
+    `<rect width="24" height="24" rx="5" fill="#0f141c"/>` +
+    `<line x1="6" y1="4" x2="6" y2="20" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round"/>` +
+    `<line x1="12" y1="4" x2="12" y2="20" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round"/>` +
+    `<line x1="18" y1="4" x2="18" y2="20" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="1.5" stroke-linecap="round"/>` +
+    `<path d="M 7.5 7 C 9.5 7, 9.5 12, 10.5 12" stroke="#38bdf8" stroke-width="1.7" stroke-linecap="round"/>` +
+    `<path d="M 13.5 12 C 15.5 12, 15.5 17, 16.5 17" stroke="#f59e0b" stroke-width="1.7" stroke-linecap="round"/>` +
+    `<rect x="4.5" y="5.5" width="3" height="3" rx="0.8" fill="#e2e8f0"/>` +
+    `<rect x="4.5" y="15.5" width="3" height="3" rx="0.8" fill="#e2e8f0" fill-opacity="0.5"/>` +
+    `<rect x="10.5" y="10.5" width="3" height="3" rx="0.8" fill="#e2e8f0"/>` +
+    `<rect x="16.5" y="5.5" width="3" height="3" rx="0.8" fill="#e2e8f0" fill-opacity="0.5"/>` +
+    `<rect x="16.5" y="15.5" width="3" height="3" rx="0.8" fill="#e2e8f0"/>` +
+    `</svg>`,
+);
+
+function buildDemoIndexHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codebase Breadboard — Interactive Live Demo</title>
+  <meta name="description" content="Explore Codebase Breadboard right in your browser: deterministic vertical rails, on-demand jumper wires, symbol-level links, Focus mode, Communities, Git Diff overlay, and fuzzy graph search." />
+  <meta property="og:title" content="Codebase Breadboard — Interactive Live Demo" />
+  <meta property="og:description" content="Deterministic vertical codebase map with on-demand jumper wires, symbol links, Leiden/custom communities, and Git diff overlay." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://github.com/ahmedali84/codebase-breadboard/blob/media/hero-map.webp?raw=true" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${DEMO_FAVICON_SVG}" />
+  <link rel="preload" href="./snapshot.json" as="fetch" crossorigin />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('bb-demo-theme:v1');
+        var theme = saved === 'light' || saved === 'dark'
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./demo.js"></script>
+</body>
+</html>
+`;
+}
+
+async function buildDemo() {
+  const demoDir = resolve(rootDir, 'hosts/demo');
+  const distDir = resolve(demoDir, 'dist');
+  const snapshotSrc = resolve(demoDir, 'data/snapshot.json');
+  if (!existsSync(snapshotSrc)) {
+    console.error(
+      `Missing ${snapshotSrc}. Run \`bun run demo:snapshot\` to generate the demo snapshot.`,
+    );
+    process.exit(1);
+  }
+  mkdirSync(distDir, { recursive: true });
+
+  const demoBuild = await Bun.build({
+    entrypoints: [resolve(demoDir, 'src/main.tsx')],
+    outdir: distDir,
+    naming: 'demo.js',
+    target: 'browser',
+    format: 'esm',
+    minify: true,
+    sourcemap: 'none',
+    define: {
+      'process.env.NODE_ENV': '"production"',
+    },
+  });
+
+  if (!demoBuild.success) {
+    for (const log of demoBuild.logs) console.error(log);
+    process.exit(1);
+  }
+
+  copyFileSync(snapshotSrc, resolve(distDir, 'snapshot.json'));
+  writeFileSync(resolve(distDir, 'index.html'), buildDemoIndexHtml(), 'utf-8');
+  writeFileSync(resolve(distDir, '.nojekyll'), '', 'utf-8');
+
+  console.log('Built hosts/demo/dist/index.html, demo.js, and snapshot.json');
+}
+
 for (const target of targets) {
   if (target === 'dsh') {
     await buildDsh();
   } else if (target === 'opencode') {
     await buildOpencode();
+  } else if (target === 'demo') {
+    await buildDemo();
   } else {
     console.error(`Unknown build target: ${target}`);
     process.exit(1);

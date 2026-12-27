@@ -1,6 +1,7 @@
 # Codebase Breadboard
 
 <p align="center">
+  <a href="https://ahmedali84.github.io/codebase-breadboard/"><img src="https://img.shields.io/badge/Live_Demo-Try_in_Browser-10b981" alt="Interactive Live Demo" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml"><img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/releases"><img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" /></a>
   <a href="https://www.npmjs.com/package/dsh-breadboard-graph"><img src="https://img.shields.io/npm/v/dsh-breadboard-graph?label=npm%20DSH&color=2563eb" alt="npm: dsh-breadboard-graph" /></a>
@@ -23,6 +24,11 @@ A codebase visualizer for your AI coding harness's right side panel (**DeepSeek 
 
 <p align="center">
   <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/hero-map.webp?raw=true" alt="Codebase Breadboard in Map mode showing vertical folder rails, file pins, and cyan/amber jumper wires on click" width="760" />
+</p>
+
+<p align="center">
+  <strong><a href="https://ahmedali84.github.io/codebase-breadboard/">Try the interactive live demo in your browser →</a></strong><br />
+  <sub>Zero install — explore this repo's real graph, symbol wires, communities, Git diff ranges, and search.</sub>
 </p>
 
 Top-level folders are vertical **rails**, subdirectories are inline **sections**, and files are **pins** (sized by connection count, hollow dashed when orphaned). Wires only appear for what you click: **cyan** = outgoing, **amber** = incoming. Everything is laid out to fit a portrait side panel right next to your chat, and your layout tweaks — drag-to-reorder rails/pins, 1–3 file columns per rail, folded sections, hidden rails (which still aggregate wires onto their `+` anchor), and file/symbol preview at source line — persist per workspace.

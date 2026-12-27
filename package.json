@@ -16,12 +16,16 @@
   "workspaces": [
     "packages/*",
     "hosts/dsh",
-    "hosts/opencode"
+    "hosts/opencode",
+    "hosts/demo"
   ],
   "scripts": {
     "build": "bun scripts/build.mjs",
     "build:dsh": "bun scripts/build.mjs dsh",
     "build:opencode": "bun scripts/build.mjs opencode",
+    "build:demo": "bun scripts/build.mjs demo",
+    "demo:snapshot": "bun scripts/export-demo-snapshot.mjs",
+    "demo:preview": "bun scripts/preview-demo.mjs",
     "test": "bun test",
     "verify": "bun test && bun scripts/build.mjs && bun scripts/verify-dist.mjs",
     "release": "bun scripts/release.mjs",

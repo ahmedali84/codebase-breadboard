@@ -25,6 +25,7 @@ A passing build is not "tested". Before handing work back:
   - `packages/mcp-app` (`@breadboard/mcp-app` + `@breadboard/mcp-app/bridge` + `@breadboard/mcp-app/chunking`): shared MCP Apps server (`ui://breadboard/app.html`, `open_breadboard`, 4 model tools, 11 app-only RPC tools), optional host capability protocol, `OpencodeEmbedTransport` (for top-level Rune `ui.embed` surfaces), and single-file browser entry.
   - `hosts/dsh` (`dsh-breadboard-graph`): DSH native Cordis/React plugin (`hosts/dsh/dist/`, loaded live by DSH through a `link:` dependency).
   - `hosts/opencode` (`opencode-breadboard`): OpenCode Desktop **Rune** (`>= 2.6.4`) plugin (`hosts/opencode/dist/server.js`, `rpc.js`, `app.html`, plus Psychoscript GUI in `hosts/opencode/gui/plugin.toml`, `init.js`, `bridge.js`, `icons/breadboard.svg`; right-side panel hosting `@breadboard/mcp-app` inside Rune `ui.embed`).
-- `bun run build` / `bun run build:dsh` / `bun run build:opencode` / `bun run verify` (tests + builds + [`scripts/verify-dist.mjs`](scripts/verify-dist.mjs)).
+  - `hosts/demo` (`@breadboard/demo`, private): zero-install static browser demo for GitHub Pages (`hosts/demo/dist/index.html`, `demo.js`, `snapshot.json`; committed snapshot at `hosts/demo/data/snapshot.json`, regenerated via `bun run demo:snapshot`, previewed locally via `bun run demo:preview`).
+- `bun run build` / `bun run build:dsh` / `bun run build:opencode` / `bun run build:demo` / `bun run verify` (tests + builds + [`scripts/verify-dist.mjs`](scripts/verify-dist.mjs)).
 - Hooks live in [`.githooks/`](.githooks/) via `core.hooksPath`; a fresh clone needs `bun install && bun run hooks:install`.
 - The pre-commit hook only proves the bundle builds — it cannot prove the feature works.

@@ -5,9 +5,23 @@
     "": {
       "name": "codebase-breadboard",
     },
+    "hosts/demo": {
+      "name": "@breadboard/demo",
+      "version": "0.1.1",
+      "dependencies": {
+        "@breadboard/core": "workspace:*",
+        "@breadboard/ui": "workspace:*",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+      },
+    },
     "hosts/dsh": {
       "name": "dsh-breadboard-graph",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "devDependencies": {
         "@breadboard/core": "workspace:*",
         "@breadboard/ui": "workspace:*",
@@ -15,7 +29,7 @@
     },
     "hosts/opencode": {
       "name": "opencode-breadboard",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@opencode/plugin": "^2.6.4",
       },
@@ -113,6 +127,8 @@
     "@aws/lambda-invoke-store": ["@aws/lambda-invoke-store@0.3.0", "", {}, "sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ=="],
 
     "@breadboard/core": ["@breadboard/core@workspace:packages/core"],
+
+    "@breadboard/demo": ["@breadboard/demo@workspace:hosts/demo"],
 
     "@breadboard/mcp-app": ["@breadboard/mcp-app@workspace:packages/mcp-app"],
 

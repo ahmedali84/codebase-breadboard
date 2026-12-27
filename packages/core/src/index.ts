@@ -4,7 +4,6 @@ export * from './sqlite.js';
 export * from './louvain.js';
 export * from './projection.js';
 export * from './git-diff.js';
-export * from './diff-overlay.js';
 export * from './ui-state.js';
 export * from './communities.js';
 export * from './cbm-runner.js';

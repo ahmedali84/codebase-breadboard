@@ -11,6 +11,24 @@ export type GraphKind = 'map' | 'diff';
 /** Git status of one file inside a Diff graph. */
 export type BreadboardDiffStatus = 'added' | 'modified' | 'deleted' | 'unchanged';
 
+/** Changed-file statuses a Git comparison can report. */
+export type GitDiffStatus = Exclude<BreadboardDiffStatus, 'unchanged'>;
+
+export interface GitDiffEntry {
+  readonly path: string;
+  readonly status: GitDiffStatus;
+}
+
+/** One `--unified=0` diff hunk in 1-based line coordinates. */
+export interface GitDiffHunk {
+  readonly oldStart: number;
+  readonly oldCount: number;
+  readonly newStart: number;
+  readonly newCount: number;
+  /** Removed (`-`) line bodies from this hunk, without the leading `-`. */
+  readonly removedLines?: readonly string[];
+}
+
 /** Whether a Diff graph compares a revision against the working tree or another revision. */
 export type BreadboardDiffMode = 'worktree' | 'range';
 

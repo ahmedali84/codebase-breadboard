@@ -5,10 +5,12 @@ import type {
   BreadboardRail,
   BreadboardSection,
   BreadboardSymbol,
+  GitDiffEntry,
+  GitDiffHunk,
   ProjectedGraph,
 } from './types.js';
-import type { GitDiffEntry, GitDiffHunk } from './git-diff.js';
-import { compareStableNames, communityColor, splitPathForBreadboard } from './projection.js';
+import { communityColor } from './lenses.js';
+import { compareStableNames, splitPathForBreadboard } from './path-utils.js';
 
 export interface DiffOverlayResult {
   readonly graph: ProjectedGraph;

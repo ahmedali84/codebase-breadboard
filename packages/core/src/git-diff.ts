@@ -3,30 +3,17 @@ import { promisify } from 'node:util';
 import type {
   BreadboardDiffStatus,
   GitCommitSummary,
+  GitDiffEntry,
+  GitDiffHunk,
+  GitDiffStatus,
   WorkspaceGitLogResponse,
   WorkspaceGitRecencyResponse,
 } from './types.js';
-import { normalizePosixPath } from './projection.js';
+import { normalizePosixPath } from './path-utils.js';
+
+export type { GitDiffEntry, GitDiffHunk, GitDiffStatus };
 
 const execFileAsync = promisify(execFile);
-
-/** Changed-file statuses a Git comparison can report. */
-export type GitDiffStatus = Exclude<BreadboardDiffStatus, 'unchanged'>;
-
-export interface GitDiffEntry {
-  readonly path: string;
-  readonly status: GitDiffStatus;
-}
-
-/** One `--unified=0` diff hunk in 1-based line coordinates. */
-export interface GitDiffHunk {
-  readonly oldStart: number;
-  readonly oldCount: number;
-  readonly newStart: number;
-  readonly newCount: number;
-  /** Removed (`-`) line bodies from this hunk, without the leading `-`. */
-  readonly removedLines?: readonly string[];
-}
 
 export interface GitDiffRequest {
   readonly base: string;

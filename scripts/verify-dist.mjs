@@ -14,7 +14,7 @@ import vm from 'node:vm';
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rawTargets = process.argv.slice(2);
 const targets =
-  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode']);
+  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode', 'demo']);
 const failures = [];
 
 function readProjectFile(relativePath) {
@@ -608,9 +608,68 @@ async function verifyOpencode() {
   );
 }
 
+function verifyDemo() {
+  const pkg = JSON.parse(readProjectFile('hosts/demo/package.json'));
+
+  check('hosts/demo/package.json stays private (never published to npm)', () => {
+    if (pkg.private !== true) {
+      throw new Error('hosts/demo/package.json must set "private": true');
+    }
+  });
+  check('hosts/demo/dist/index.html exists and references demo.js and snapshot.json', () => {
+    assertNonEmpty('hosts/demo/dist/index.html', 256, 32 * 1024);
+    const html = readProjectFile('hosts/demo/dist/index.html');
+    if (!html.startsWith('<!DOCTYPE html>')) {
+      throw new Error('hosts/demo/dist/index.html must start with <!DOCTYPE html>');
+    }
+    if (!html.includes('<div id="root"></div>')) {
+      throw new Error('hosts/demo/dist/index.html is missing #root mount element');
+    }
+    if (!html.includes('src="./demo.js"') || !html.includes('href="./snapshot.json"')) {
+      throw new Error('hosts/demo/dist/index.html must reference ./demo.js and ./snapshot.json');
+    }
+  });
+  check('hosts/demo/dist/demo.js is a browser-clean non-empty bundle', () => {
+    assertNonEmpty('hosts/demo/dist/demo.js', 16 * 1024, 4 * 1024 * 1024);
+    const js = readProjectFile('hosts/demo/dist/demo.js');
+    if (/\bfrom\s*["']node:/.test(js) || /\bimport\(["']node:/.test(js)) {
+      throw new Error('hosts/demo/dist/demo.js must not contain node: imports');
+    }
+  });
+  check('hosts/demo/dist/snapshot.json is a valid v1 demo snapshot', () => {
+    assertNonEmpty('hosts/demo/dist/snapshot.json', 4096, 5 * 1024 * 1024);
+    const snap = JSON.parse(readProjectFile('hosts/demo/dist/snapshot.json'));
+    if (snap.version !== 1) throw new Error(`expected snapshot version 1, got ${snap.version}`);
+    if (!snap.headCommit || typeof snap.headCommit !== 'string') {
+      throw new Error('snapshot is missing headCommit');
+    }
+    if (!snap.graph || !Array.isArray(snap.graph.rails) || snap.graph.rails.length === 0) {
+      throw new Error('snapshot graph has no rails');
+    }
+    if (!Array.isArray(snap.commits) || snap.commits.length < 2) {
+      throw new Error('snapshot must include at least 2 commits for Diff range selection');
+    }
+    if (!snap.workingTreeDiff || !Array.isArray(snap.workingTreeDiff.entries) || snap.workingTreeDiff.entries.length === 0) {
+      throw new Error('snapshot workingTreeDiff must include non-empty entries');
+    }
+    if (!snap.diffPairs || Object.keys(snap.diffPairs).length === 0) {
+      throw new Error('snapshot diffPairs must not be empty');
+    }
+    if (!Array.isArray(snap.customSchemes) || snap.customSchemes.length === 0) {
+      throw new Error('snapshot customSchemes must not be empty');
+    }
+  });
+  check('hosts/demo/dist/.nojekyll marker exists for GitHub Pages', () => {
+    if (!existsSync(resolve(rootDir, 'hosts/demo/dist/.nojekyll'))) {
+      throw new Error('missing hosts/demo/dist/.nojekyll');
+    }
+  });
+}
+
 for (const target of targets) {
   if (target === 'dsh') verifyDsh();
   else if (target === 'opencode') await verifyOpencode();
+  else if (target === 'demo') verifyDemo();
   else {
     console.error(`Unknown verify target: ${target}`);
     process.exit(1);

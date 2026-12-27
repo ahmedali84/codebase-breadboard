@@ -1,6 +1,7 @@
 # Codebase Breadboard
 
 <p align="center">
+  <a href="https://ahmedali84.github.io/codebase-breadboard/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-Live_Demo-10b981" alt="在线交互式演示" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml"><img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/releases"><img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" /></a>
   <a href="https://www.npmjs.com/package/dsh-breadboard-graph"><img src="https://img.shields.io/npm/v/dsh-breadboard-graph?label=npm%20DSH&color=2563eb" alt="npm: dsh-breadboard-graph" /></a>
@@ -23,6 +24,11 @@
 
 <p align="center">
   <img src="https://github.com/ahmedali84/codebase-breadboard/blob/media/hero-map.webp?raw=true" alt="Codebase Breadboard 地图模式：纵向目录轨道、文件引脚，以及点击节点时按需显示的青色/琥珀色跳线" width="760" />
+</p>
+
+<p align="center">
+  <strong><a href="https://ahmedali84.github.io/codebase-breadboard/">在浏览器中体验零安装交互式在线演示 →</a></strong><br />
+  <sub>无需安装 —— 直接探索本仓库的真实图谱、符号连线、社区视角、Git Diff 范围对比与搜索。</sub>
 </p>
 
 顶层目录映射为纵向**轨道（Rail）**，子目录为内联**分区（Section）**，文件则是**引脚（Pin）**（大小随连接数变化，孤立文件显示为空心虚线）。连线仅在点击选中时按需出现：**青色** = 依赖外部（出边），**琥珀色** = 被外部依赖（入边）。整体布局专为对话窗旁的竖屏侧边栏设计，你的所有布局调整——拖拽排序轨道/引脚、每条轨道 1–3 列文件排布、折叠分区、隐藏轨道（仍会把连线汇总到 `+` 锚点上）以及直达源码行的文件/符号预览——都会按工作区自动持久化保存。
