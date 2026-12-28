@@ -3,15 +3,34 @@ import {
   BreadboardApp,
   copyToClipboard,
   type BreadboardHost,
+  type BreadboardOpenFileDiffContext,
 } from '@breadboard/ui';
+import {
+  CODE_PREVIEW_STYLES,
+  CodePreviewPane,
+  useSplitPreview,
+  type CodePreviewDiffData,
+  type CodePreviewFileData,
+  type CodePreviewMode,
+} from '@breadboard/ui/preview';
+import { resolveDemoDiffPreview, resolveDemoFilePreview } from './demo-preview.js';
 import { createDemoController, type DemoController } from './demo-rpc.js';
 import { DEMO_SHELL_STYLES } from './demo-styles.js';
-import type { DemoSnapshot } from './snapshot-types.js';
+import type { DemoPreviewData, DemoSnapshot } from './snapshot-types.js';
 
 type DemoTheme = 'light' | 'dark';
 type ActivePopover = 'tips' | 'install' | null;
 
 const THEME_STORAGE_KEY = 'bb-demo-theme:v1';
+const PREVIEW_WIDTH_STORAGE_KEY = 'bb-demo-preview-width:v1';
+
+interface ActiveDemoPreview {
+  readonly filePath: string;
+  readonly line?: number;
+  readonly diff?: BreadboardOpenFileDiffContext;
+  readonly mode: CodePreviewMode;
+  readonly jumpNonce: number;
+}
 
 function resolveInitialTheme(): DemoTheme {
   try {
@@ -46,9 +65,13 @@ const INSTALL_COMMANDS = [
 
 export interface DemoAppProps {
   readonly initialSnapshot?: DemoSnapshot | null;
+  readonly initialPreviewData?: DemoPreviewData | null;
 }
 
-export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
+export function DemoApp({
+  initialSnapshot = null,
+  initialPreviewData = null,
+}: DemoAppProps) {
   const [snapshot, setSnapshot] = React.useState<DemoSnapshot | null>(initialSnapshot);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [loadNonce, setLoadNonce] = React.useState<number>(0);
@@ -56,6 +79,14 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
   const [popover, setPopover] = React.useState<ActivePopover>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [resetKey, setResetKey] = React.useState<number>(0);
+
+  // Lazy-loaded static preview payload + in-UI Code & Diff Preview side panel
+  const [previewData, setPreviewData] = React.useState<DemoPreviewData | null>(initialPreviewData);
+  const [previewDataLoading, setPreviewDataLoading] = React.useState<boolean>(false);
+  const [previewDataError, setPreviewDataError] = React.useState<string | null>(null);
+  const [previewDataNonce, setPreviewDataNonce] = React.useState<number>(0);
+  const [previewTarget, setPreviewTarget] = React.useState<ActiveDemoPreview | null>(null);
+  const split = useSplitPreview(PREVIEW_WIDTH_STORAGE_KEY);
 
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const headerRef = React.useRef<HTMLElement | null>(null);
@@ -92,6 +123,39 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
       cancelled = true;
     };
   }, [initialSnapshot, loadNonce]);
+
+  // Lazy-fetch `./preview-data.json` only after the visitor opens Preview for the first time
+  const previewRequested = previewTarget !== null;
+  React.useEffect(() => {
+    if (!previewRequested || previewData) return;
+    let cancelled = false;
+    setPreviewDataLoading(true);
+    setPreviewDataError(null);
+
+    fetch('./preview-data.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status} while loading preview sources`);
+        return res.json() as Promise<DemoPreviewData>;
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setPreviewData(data);
+          setPreviewDataError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPreviewDataError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewDataLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewRequested, previewData, previewDataNonce]);
 
   const controller = React.useMemo<DemoController | null>(
     () => (snapshot ? createDemoController(snapshot, { refreshDelayMs: 600 }) : null),
@@ -137,17 +201,80 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
       rpc: controller.rpc,
       workspacePath: snapshot.workspacePath,
       visible: true,
+      supportsDiffPreview: true,
       openFile: (filePath, options) => {
-        const url = controller.openFileUrl(filePath, options?.line);
-        // `window.open(..., 'noopener,noreferrer')` intentionally returns `null`
-        // per the HTML spec even when the new tab opens cleanly.
-        window.open(url, '_blank', 'noopener,noreferrer');
+        const diff = options?.diff;
+        const initialMode: CodePreviewMode =
+          diff && diff.status !== 'unchanged' ? 'diff' : 'file';
+        setPreviewTarget((prev) => ({
+          filePath,
+          line: options?.line,
+          diff,
+          mode: initialMode,
+          jumpNonce: (prev?.jumpNonce ?? 0) + 1,
+        }));
         return { opened: true };
       },
       sendPrompt: (text) => controller.sendPrompt(text),
       copyText: copyToClipboard,
     };
   }, [snapshot, controller]);
+
+  const resolvedPreview = React.useMemo<{
+    readonly fileData: CodePreviewFileData | null;
+    readonly diffData: CodePreviewDiffData | null;
+    readonly error: string | null;
+  }>(() => {
+    if (!previewTarget || !snapshot) {
+      return { fileData: null, diffData: null, error: null };
+    }
+    if (previewDataError) {
+      return { fileData: null, diffData: null, error: previewDataError };
+    }
+    if (!previewData) {
+      return { fileData: null, diffData: null, error: null };
+    }
+
+    if (previewTarget.mode === 'diff' && previewTarget.diff) {
+      const diffRes = resolveDemoDiffPreview(
+        previewData,
+        snapshot,
+        previewTarget.filePath,
+        previewTarget.diff.base,
+        previewTarget.diff.target,
+      );
+      if ('error' in diffRes) {
+        return { fileData: null, diffData: null, error: diffRes.error };
+      }
+      return { fileData: null, diffData: diffRes.diff, error: null };
+    }
+
+    const fileData = resolveDemoFilePreview(previewData, previewTarget.filePath, {
+      preferWorkingTree: Boolean(previewTarget.diff && previewTarget.diff.target === null),
+    });
+    if (!fileData) {
+      return {
+        fileData: null,
+        diffData: null,
+        error: `Source text for ${previewTarget.filePath} is not bundled in this static demo snapshot.`,
+      };
+    }
+    return { fileData, diffData: null, error: null };
+  }, [previewTarget, snapshot, previewData, previewDataError]);
+
+  const isDeletedPreview = Boolean(
+    previewTarget?.diff?.status === 'deleted' || resolvedPreview.diffData?.status === 'deleted',
+  );
+
+  const externalGithubLink = React.useMemo(() => {
+    if (!previewTarget || !controller || isDeletedPreview) return null;
+    if (previewData && !previewData.headFiles[previewTarget.filePath]) return null;
+    return {
+      label: 'GitHub',
+      href: controller.openFileUrl(previewTarget.filePath, previewTarget.line),
+      title: `Open ${previewTarget.filePath} on GitHub`,
+    };
+  }, [previewTarget, controller, isDeletedPreview, previewData]);
 
   const handleToggleTheme = React.useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -156,6 +283,7 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
   const handleReset = React.useCallback(() => {
     controller?.resetAll();
     setPopover(null);
+    setPreviewTarget(null);
     setResetKey((value) => value + 1);
   }, [controller]);
 
@@ -168,7 +296,7 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
 
   return (
     <div className="bbd-shell" data-theme={theme}>
-      <style>{DEMO_SHELL_STYLES}</style>
+      <style>{`${DEMO_SHELL_STYLES}\n${CODE_PREVIEW_STYLES}`}</style>
 
       <header className="bbd-header" ref={headerRef}>
         <div className="bbd-brand">
@@ -273,8 +401,9 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
               then step with <kbd>n</kbd>/<kbd>Shift+N</kbd> to peek inside collapsed files.
             </li>
             <li>
-              <strong>Preview:</strong> Clicking <strong>Preview</strong> on any pin or symbol opens
-              the exact source line on GitHub.
+              <strong>Code &amp; Diff Preview:</strong> Click <strong>Preview</strong> on any pin or
+              symbol to open the in-UI side panel — in Diff mode it renders unified hunks with a{' '}
+              <strong>Diff / File</strong> toggle (including deleted files).
             </li>
           </ul>
         </div>
@@ -320,23 +449,65 @@ export function DemoApp({ initialSnapshot = null }: DemoAppProps) {
       ) : null}
 
       <main className="bbd-stage">
-        <div className="bbd-frame">
-          {host ? (
-            <BreadboardApp key={resetKey} host={host} />
-          ) : loadError ? (
-            <div className="bbd-status-screen" role="alert">
-              <div>Could not load demo snapshot: {loadError}</div>
-              <button
-                type="button"
-                className="bbd-retry-btn"
-                onClick={() => setLoadNonce((value) => value + 1)}
-              >
-                Retry
-              </button>
-            </div>
-          ) : (
-            <div className="bbd-status-screen">Loading codebase-breadboard snapshot…</div>
-          )}
+        <div className="bbd-frame" ref={split.frameRef}>
+          <div className="bbp-board-slot">
+            {host ? (
+              <BreadboardApp key={resetKey} host={host} />
+            ) : loadError ? (
+              <div className="bbd-status-screen" role="alert">
+                <div>Could not load demo snapshot: {loadError}</div>
+                <button
+                  type="button"
+                  className="bbd-retry-btn"
+                  onClick={() => setLoadNonce((value) => value + 1)}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="bbd-status-screen">Loading codebase-breadboard snapshot…</div>
+            )}
+          </div>
+
+          {previewTarget ? (
+            <>
+              <div
+                className={`bbp-splitter${split.dragging ? ' bbp-splitter-dragging' : ''}`}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize code preview panel"
+                onPointerDown={split.onSplitterPointerDown}
+              />
+              <div className="bbp-preview-slot" style={{ width: `${split.widthPct}%` }}>
+                <CodePreviewPane
+                  filePath={previewTarget.filePath}
+                  line={previewTarget.line}
+                  jumpNonce={previewTarget.jumpNonce}
+                  mode={previewTarget.mode}
+                  diffEnabled={Boolean(previewTarget.diff)}
+                  fileViewDisabledReason={
+                    isDeletedPreview ? 'Deleted files are not available on disk.' : null
+                  }
+                  loading={previewDataLoading && !previewData}
+                  error={resolvedPreview.error}
+                  data={resolvedPreview.fileData}
+                  diffData={resolvedPreview.diffData}
+                  externalLink={externalGithubLink}
+                  onChangeMode={(nextMode) =>
+                    setPreviewTarget((prev) => (prev ? { ...prev, mode: nextMode } : prev))
+                  }
+                  onSelectLine={(nextLine) =>
+                    setPreviewTarget((prev) => (prev ? { ...prev, line: nextLine } : prev))
+                  }
+                  onRetry={() => {
+                    setPreviewDataError(null);
+                    setPreviewDataNonce((n) => n + 1);
+                  }}
+                  onClose={() => setPreviewTarget(null)}
+                />
+              </div>
+            </>
+          ) : null}
         </div>
       </main>
     </div>

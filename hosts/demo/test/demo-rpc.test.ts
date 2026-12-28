@@ -10,12 +10,13 @@ import {
   emptyGraphUiState,
 } from '@breadboard/core/shared';
 import { DemoApp } from '../src/DemoApp.js';
+import { resolveDemoDiffPreview, resolveDemoFilePreview } from '../src/demo-preview.js';
 import {
   composeDiffPayloads,
   createDemoController,
   formatDemoRangeLabel,
 } from '../src/demo-rpc.js';
-import type { DemoDiffPayload, DemoSnapshot } from '../src/snapshot-types.js';
+import type { DemoDiffPayload, DemoPreviewData, DemoSnapshot } from '../src/snapshot-types.js';
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -44,6 +45,11 @@ function createMemoryStorage(): Storage {
 function loadCommittedSnapshot(): DemoSnapshot {
   const path = resolve(import.meta.dir, '../data/snapshot.json');
   return JSON.parse(readFileSync(path, 'utf8')) as DemoSnapshot;
+}
+
+function loadCommittedPreviewData(): DemoPreviewData {
+  const path = resolve(import.meta.dir, '../data/preview-data.json');
+  return JSON.parse(readFileSync(path, 'utf8')) as DemoPreviewData;
 }
 
 describe('composeDiffPayloads', () => {
@@ -273,14 +279,89 @@ describe('createDemoController (committed snapshot)', () => {
     ctrl.dispose();
   });
 
+  test('resolves in-UI File and Diff previews from committed preview-data.json', () => {
+    const previewData = loadCommittedPreviewData();
+    expect(previewData.headCommit).toBe(snapshot.headCommit);
+
+    // 1. Standard file preview at HEAD
+    const filePrev = resolveDemoFilePreview(previewData, 'packages/ui/src/BreadboardApp.tsx');
+    expect(filePrev).not.toBeNull();
+    expect(filePrev?.language).toBe('typescript');
+    expect(filePrev?.lineCount).toBeGreaterThan(50);
+
+    // 2. Working tree: added, modified, deleted, unchanged
+    const addedEntry = snapshot.workingTreeDiff.entries.find((e) => e.status === 'added')!;
+    const addedDiff = resolveDemoDiffPreview(previewData, snapshot, addedEntry.path, 'HEAD', null);
+    expect('diff' in addedDiff).toBe(true);
+    if ('diff' in addedDiff) {
+      expect(addedDiff.diff.status).toBe('added');
+      expect(addedDiff.diff.additions).toBeGreaterThan(0);
+      expect(addedDiff.diff.deletions).toBe(0);
+    }
+
+    const modEntry = snapshot.workingTreeDiff.entries.find((e) => e.status === 'modified')!;
+    const modDiff = resolveDemoDiffPreview(previewData, snapshot, modEntry.path, 'HEAD', null);
+    expect('diff' in modDiff).toBe(true);
+    if ('diff' in modDiff) {
+      expect(modDiff.diff.status).toBe('modified');
+      expect(modDiff.diff.additions).toBeGreaterThan(0);
+      expect(modDiff.diff.deletions).toBeGreaterThan(0);
+      expect(modDiff.diff.hunks.length).toBeGreaterThan(0);
+    }
+
+    const delEntry = snapshot.workingTreeDiff.entries.find((e) => e.status === 'deleted')!;
+    const delDiff = resolveDemoDiffPreview(previewData, snapshot, delEntry.path, 'HEAD', null);
+    expect('diff' in delDiff).toBe(true);
+    if ('diff' in delDiff) {
+      expect(delDiff.diff.status).toBe('deleted');
+      expect(delDiff.diff.deletions).toBeGreaterThan(0);
+      expect(delDiff.diff.additions).toBe(0);
+    }
+    expect(
+      resolveDemoFilePreview(previewData, delEntry.path, { preferWorkingTree: true }),
+    ).toBeNull();
+
+    // 3. Real commit-to-commit diff (`HEAD~1..HEAD`)
+    const lastKey = `${snapshot.commits[1]!.sha}..${snapshot.commits[0]!.sha}`;
+    const lastEntry = snapshot.diffPairs[lastKey]?.entries.find(
+      (e) => e.status === 'modified' && Boolean(previewData.headFiles[e.path]),
+    );
+    expect(lastEntry).toBeDefined();
+    if (lastEntry) {
+      const realDiff = resolveDemoDiffPreview(previewData, snapshot, lastEntry.path, 'HEAD~1', 'HEAD');
+      expect('diff' in realDiff).toBe(true);
+      if ('diff' in realDiff) {
+        expect(realDiff.diff.status).toBe('modified');
+        expect(realDiff.diff.hunks.length).toBeGreaterThan(0);
+        expect(realDiff.diff.rangeLabel).toBe('HEAD~1..HEAD');
+      }
+    }
+
+    // 4. Unknown revision returns a clean error
+    const bad = resolveDemoDiffPreview(
+      previewData,
+      snapshot,
+      'packages/ui/src/BreadboardApp.tsx',
+      'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+      'HEAD',
+    );
+    expect('error' in bad).toBe(true);
+  });
+
   test('renders <DemoApp /> cleanly with the committed snapshot', () => {
-    const html = renderToStaticMarkup(React.createElement(DemoApp, { initialSnapshot: snapshot }));
+    const html = renderToStaticMarkup(
+      React.createElement(DemoApp, {
+        initialSnapshot: snapshot,
+        initialPreviewData: loadCommittedPreviewData(),
+      }),
+    );
     expect(html).toContain('Codebase Breadboard');
     expect(html).toContain('Live Demo');
     expect(html).not.toContain('bbd-logo-badge');
     expect(html).not.toContain('bbd-repo-link');
     expect(html).toContain('bbd-stage');
     expect(html).toContain('bbd-frame');
+    expect(html).toContain('bbp-board-slot');
     expect(html).toContain('bb-root');
   });
 });

@@ -8,7 +8,7 @@
 // points at exact committed lines.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,14 +20,39 @@ import {
   computeGitRecency,
   listGitCommits,
 } from '@breadboard/core';
+import { buildUnifiedDiffFromTexts } from '@breadboard/ui/preview';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outputPath = resolve(rootDir, 'hosts/demo/data/snapshot.json');
+const previewOutputPath = resolve(rootDir, 'hosts/demo/data/preview-data.json');
 
 const REPO_NAME = 'codebase-breadboard';
 const REPO_URL = 'https://github.com/ahmedali84/codebase-breadboard';
 const WORKSPACE_LABEL = 'ahmedali84/codebase-breadboard';
 const COMMIT_WINDOW = 16;
+const MAX_PREVIEW_BLOB_BYTES = 256 * 1024;
+const SKIP_PREVIEW_PATHS = new Set(['bun.lock', 'package-lock.json', 'yarn.lock']);
+
+const DELETED_LEGACY_BRIDGE_STUB = `// Legacy pre-Rune OpenCode bridge (removed during migration to Rune ui.embed)
+export interface LegacyBridgeMessage {
+  readonly kind: 'rpc' | 'open-file' | 'theme';
+  readonly requestId: string;
+  readonly payload?: unknown;
+}
+
+/**
+ * Older inline iframe bridge superseded by hosts/opencode/gui/bridge.js.
+ */
+export function createLegacyBridge(postMessage: (msg: LegacyBridgeMessage) => void) {
+  let seq = 0;
+  return {
+    send(kind: LegacyBridgeMessage['kind'], payload?: unknown) {
+      seq += 1;
+      postMessage({ kind, requestId: \`legacy-\${seq}\`, payload });
+    },
+  };
+}
+`;
 
 function collectPins(graph) {
   const pins = [];
@@ -39,7 +64,89 @@ function collectPins(graph) {
   return pins;
 }
 
-function buildSimulatedWorkingTreeDiff(graph) {
+function shouldIncludePreviewPath(filePath) {
+  if (!filePath || SKIP_PREVIEW_PATHS.has(filePath)) return false;
+  if (filePath.startsWith('hosts/demo/data/')) return false;
+  return true;
+}
+
+function readGitBlobText(repoDir, blobSha) {
+  const buf = execFileSync('git', ['cat-file', 'blob', blobSha], {
+    cwd: repoDir,
+    maxBuffer: MAX_PREVIEW_BLOB_BYTES + 1024,
+  });
+  if (buf.byteLength > MAX_PREVIEW_BLOB_BYTES) return null;
+  const sniffLen = Math.min(buf.byteLength, 8192);
+  for (let i = 0; i < sniffLen; i += 1) {
+    if (buf[i] === 0) return null;
+  }
+  return buf.toString('utf8');
+}
+
+function listTreeBlobs(repoDir, commitSha) {
+  const out = execFileSync('git', ['ls-tree', '-r', commitSha], {
+    cwd: repoDir,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const map = new Map();
+  for (const line of out.split('\n')) {
+    if (!line) continue;
+    const tab = line.indexOf('\t');
+    if (tab < 0) continue;
+    const meta = line.slice(0, tab).split(/\s+/);
+    const filePath = line.slice(tab + 1);
+    const blobSha = meta[2];
+    if (blobSha && filePath) map.set(filePath, blobSha);
+  }
+  return map;
+}
+
+function synthesizeModifiedWorkingTreeText(headText, symbols) {
+  const trailingNewline = headText.endsWith('\n');
+  const lines = headText.replace(/\r\n/g, '\n').split('\n');
+  if (trailingNewline && lines[lines.length - 1] === '') lines.pop();
+
+  const spanned = symbols
+    .filter(
+      (sym) =>
+        typeof sym.startLine === 'number' &&
+        typeof sym.endLine === 'number' &&
+        sym.startLine >= 1 &&
+        sym.endLine >= sym.startLine &&
+        sym.endLine <= lines.length,
+    )
+    .sort((a, b) => a.startLine - b.startLine);
+
+  const chosen = spanned.slice(0, 2);
+  const edited = [...lines];
+
+  // Edit bottom-to-top so earlier symbol line numbers stay exact
+  for (let idx = chosen.length - 1; idx >= 0; idx -= 1) {
+    const sym = chosen[idx];
+    const mid = Math.floor((sym.startLine + sym.endLine) / 2);
+    let targetIdx = Math.max(sym.startLine - 1, Math.min(sym.endLine - 1, mid - 1));
+    // Prefer a non-empty line inside the symbol span
+    while (targetIdx < sym.endLine - 1 && !edited[targetIdx]?.trim()) {
+      targetIdx += 1;
+    }
+    const original = edited[targetIdx] ?? '';
+    const indent = /^\s*/.exec(original)?.[0] ?? '';
+    const symLabel = sym.label || sym.name || 'symbol';
+    const note = `${indent}// Demo working-tree edit inside ${symLabel}`;
+    if (idx === chosen.length - 1) {
+      // Bottom symbol: add a realistic 2-line refinement so both - and + show cleanly
+      edited.splice(targetIdx, 1, note, original.replace(/\s+$/, '') + ' /* refined */');
+    } else {
+      // Earlier symbol: in-place single-line refinement so subsequent line numbers never drift
+      edited[targetIdx] = `${original.replace(/\s+$/, '')} // updated in demo working tree`;
+    }
+  }
+
+  return edited.join('\n') + (trailingNewline ? '\n' : '');
+}
+
+function buildSimulatedWorkingTreeDiff(graph, worktreeDir) {
   const pins = collectPins(graph);
   const byPath = new Map(pins.map((pin) => [pin.filePath, pin]));
 
@@ -54,6 +161,9 @@ function buildSimulatedWorkingTreeDiff(graph) {
   const used = new Set();
   const entries = [];
   const hunks = {};
+  const workingTreeFiles = {};
+  const addedPaths = [];
+  const deletedBaseFiles = {};
 
   // 1. One added code file (renders green with all symbols added)
   const addedPin =
@@ -68,9 +178,10 @@ function buildSimulatedWorkingTreeDiff(graph) {
   if (addedPin) {
     used.add(addedPin.filePath);
     entries.push({ path: addedPin.filePath, status: 'added' });
+    addedPaths.push(addedPin.filePath);
   }
 
-  // 2. Four modified code files across core, ui, and hosts with realistic symbol hunks
+  // 2. Four modified code files across core, ui, and hosts with real text edits & aligned hunks
   const preferredModified = [
     ['packages/ui/src/BreadboardApp.tsx', 'packages/ui/src/canvas/RailCanvas.tsx'],
     ['packages/ui/src/canvas/WireLayer.tsx', 'packages/ui/src/canvas/PinRow.tsx'],
@@ -100,58 +211,40 @@ function buildSimulatedWorkingTreeDiff(graph) {
   for (const pin of modifiedPins) {
     entries.push({ path: pin.filePath, status: 'modified' });
 
-    const spanned = pin.symbols.filter(
-      (sym) =>
-        typeof sym.startLine === 'number' &&
-        typeof sym.endLine === 'number' &&
-        sym.startLine >= 1 &&
-        sym.endLine >= sym.startLine,
-    );
-    if (spanned.length === 0) continue;
+    const headText = readFileSync(resolve(worktreeDir, pin.filePath), 'utf8');
+    const modifiedText = synthesizeModifiedWorkingTreeText(headText, pin.symbols);
+    workingTreeFiles[pin.filePath] = modifiedText;
 
-    // Pick up to 1 "added" symbol (pure insertion covering its full span) and
-    // up to 2 "modified" symbols (interior edit hunk) for clear Diff contrast.
-    const sorted = [...spanned].sort((a, b) => (a.startLine ?? 0) - (b.startLine ?? 0));
-    const fileHunks = [];
-
-    const addedCandidate = sorted[sorted.length - 1];
-    if (addedCandidate && sorted.length >= 3) {
-      const spanLen = Math.max(1, (addedCandidate.endLine ?? addedCandidate.startLine) - addedCandidate.startLine + 1);
-      fileHunks.push({
-        oldStart: Math.max(1, addedCandidate.startLine - 1),
-        oldCount: 0,
-        newStart: addedCandidate.startLine,
-        newCount: spanLen,
-      });
-    }
-
-    const modCandidates = sorted
-      .filter((sym) => sym !== addedCandidate)
-      .slice(0, 2);
-    for (const sym of modCandidates) {
-      const mid = Math.floor((sym.startLine + (sym.endLine ?? sym.startLine)) / 2);
-      fileHunks.push({
-        oldStart: mid,
-        oldCount: 2,
-        newStart: mid,
-        newCount: 3,
-      });
-    }
-
+    const computed = buildUnifiedDiffFromTexts(headText, modifiedText, { contextLines: 0 });
+    const fileHunks = computed.hunks.map((hunk) => ({
+      oldStart: hunk.oldStart,
+      oldCount: hunk.oldCount,
+      newStart: hunk.newStart,
+      newCount: hunk.newCount,
+    }));
     if (fileHunks.length > 0) {
       hunks[pin.filePath] = fileHunks;
     }
   }
 
-  // 3. One deleted file path so visitors see the hollow dashed-red deleted pin
+  // 3. One deleted file path so visitors see the hollow dashed-red deleted pin and can Diff-Preview it
   const deletedPath = 'hosts/opencode/src/legacy-bridge.ts';
   if (!byPath.has(deletedPath)) {
     entries.push({ path: deletedPath, status: 'deleted' });
+    workingTreeFiles[deletedPath] = null;
+    deletedBaseFiles[deletedPath] = DELETED_LEGACY_BRIDGE_STUB;
   }
 
   entries.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }));
 
-  return { entries, hunks };
+  return {
+    diff: { entries, hunks },
+    workingTree: {
+      files: workingTreeFiles,
+      addedPaths,
+      deletedBaseFiles,
+    },
+  };
 }
 
 function buildCustomSchemes(graph, headCommit, commits) {
@@ -413,11 +506,80 @@ async function main() {
       }
     }
 
-    const workingTreeDiff = buildSimulatedWorkingTreeDiff(state.graph);
+    const simulated = buildSimulatedWorkingTreeDiff(state.graph, worktreeDir);
+    const workingTreeDiff = simulated.diff;
     const simulatedDirtyPaths = workingTreeDiff.entries
       .filter((entry) => (entry.status === 'added' || entry.status === 'modified') && codeFileSet.has(entry.path))
       .map((entry) => entry.path)
       .sort((a, b) => a.localeCompare(b));
+
+    // Build lazy-loaded static preview payload (`preview-data.json`) with deduplicated
+    // Git blobs for all graph files plus every text file touched across the commit window.
+    const changedHistoryPaths = new Set();
+    for (const pair of Object.values(diffPairs)) {
+      for (const entry of pair.entries) {
+        if (shouldIncludePreviewPath(entry.path)) changedHistoryPaths.add(entry.path);
+      }
+    }
+    const previewTrackedPaths = new Set();
+    for (const filePath of codeFileSet) {
+      if (shouldIncludePreviewPath(filePath)) previewTrackedPaths.add(filePath);
+    }
+    for (const filePath of changedHistoryPaths) {
+      previewTrackedPaths.add(filePath);
+    }
+
+    const blobs = {};
+    const skippedBlobs = new Set();
+    const ensureBlobLoaded = (blobSha) => {
+      if (!blobSha) return false;
+      if (Object.prototype.hasOwnProperty.call(blobs, blobSha)) return true;
+      if (skippedBlobs.has(blobSha)) return false;
+      const text = readGitBlobText(worktreeDir, blobSha);
+      if (text === null) {
+        skippedBlobs.add(blobSha);
+        return false;
+      }
+      blobs[blobSha] = text;
+      return true;
+    };
+
+    const headTree = listTreeBlobs(worktreeDir, headCommit);
+    const headFiles = {};
+    for (const filePath of [...previewTrackedPaths].sort()) {
+      const blobSha = headTree.get(filePath);
+      if (blobSha && ensureBlobLoaded(blobSha)) {
+        headFiles[filePath] = blobSha;
+      }
+    }
+
+    const commitFiles = {};
+    for (const commit of commits) {
+      const tree = commit.sha === headCommit ? headTree : listTreeBlobs(worktreeDir, commit.sha);
+      const overrides = {};
+      for (const filePath of [...changedHistoryPaths].sort()) {
+        const blobSha = tree.get(filePath) ?? null;
+        const headSha = headFiles[filePath] ?? null;
+        if (blobSha === headSha) continue;
+        if (blobSha === null) {
+          overrides[filePath] = null;
+        } else if (ensureBlobLoaded(blobSha)) {
+          overrides[filePath] = blobSha;
+        }
+      }
+      if (Object.keys(overrides).length > 0) {
+        commitFiles[commit.sha] = overrides;
+      }
+    }
+
+    const previewData = {
+      version: 1,
+      headCommit,
+      blobs,
+      headFiles,
+      commitFiles,
+      workingTree: simulated.workingTree,
+    };
 
     // Keep gitRecency entries scoped to indexed files for a clean, small snapshot
     const scopedLastModified = {};
@@ -462,6 +624,14 @@ async function main() {
     const gzBytes = gzipSync(serialized).byteLength;
     console.log(
       `Wrote ${outputPath} (${pairCount} diff pairs, ${(rawBytes / 1024).toFixed(1)} KiB raw, ${(gzBytes / 1024).toFixed(1)} KiB gzip).`,
+    );
+
+    const previewSerialized = JSON.stringify(previewData);
+    writeFileSync(previewOutputPath, `${previewSerialized}\n`, 'utf8');
+    const previewRawBytes = Buffer.byteLength(previewSerialized, 'utf8');
+    const previewGzBytes = gzipSync(previewSerialized).byteLength;
+    console.log(
+      `Wrote ${previewOutputPath} (${Object.keys(blobs).length} unique blobs, ${Object.keys(headFiles).length} files, ${(previewRawBytes / 1024).toFixed(1)} KiB raw, ${(previewGzBytes / 1024).toFixed(1)} KiB gzip).`,
     );
   } finally {
     service?.dispose();

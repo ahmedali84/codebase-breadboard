@@ -7,7 +7,8 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./logic": "./src/logic.ts"
+    "./logic": "./src/logic.ts",
+    "./preview": "./src/preview/index.ts"
   },
   "dependencies": {
     "@breadboard/core": "workspace:*"

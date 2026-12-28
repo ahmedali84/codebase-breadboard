@@ -198,18 +198,13 @@ html, body, #root {
   min-height: 0;
   min-width: 0;
   display: flex;
+  flex-direction: row;
   position: relative;
   border-radius: 10px;
   border: 1px solid var(--bbd-frame-border);
   box-shadow: var(--bbd-frame-shadow);
   background: var(--bbd-bg);
   overflow: hidden;
-}
-
-.bbd-frame > .bb-root {
-  flex: 1;
-  width: 100%;
-  height: 100%;
 }
 
 .bbd-popover {

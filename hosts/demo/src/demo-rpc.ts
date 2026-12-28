@@ -48,6 +48,29 @@ export function formatDemoRangeLabel(base: string, target: string | null): strin
   return target ? `${baseLabel}..${formatRevisionForLabel(target)}` : `${baseLabel} → working tree`;
 }
 
+/** Resolve `HEAD`, `HEAD~N`, short SHA, or full SHA against the demo snapshot's commit window. */
+export function resolveDemoCommitSha(snapshot: DemoSnapshot, rawRevision: string): string | null {
+  const trimmed = rawRevision.trim();
+  if (!trimmed) return null;
+  if (trimmed === 'HEAD') return snapshot.commits[0]?.sha ?? snapshot.headCommit;
+  const tilde = HEAD_TILDE_RE.exec(trimmed);
+  if (tilde) {
+    const offset = Number(tilde[1]);
+    return snapshot.commits[offset]?.sha ?? null;
+  }
+  const lower = trimmed.toLowerCase();
+  for (const commit of snapshot.commits) {
+    if (
+      commit.sha.toLowerCase() === lower ||
+      commit.shortSha.toLowerCase() === lower ||
+      commit.sha.toLowerCase().startsWith(lower)
+    ) {
+      return commit.sha;
+    }
+  }
+  return null;
+}
+
 function toHunkMap(
   record: Readonly<Record<string, readonly GitDiffHunk[]>>,
 ): ReadonlyMap<string, readonly GitDiffHunk[]> {
@@ -196,25 +219,7 @@ export function createDemoController(
   };
 
   function resolveCommitSha(rawRevision: string): string | null {
-    const trimmed = rawRevision.trim();
-    if (!trimmed) return null;
-    if (trimmed === 'HEAD') return snapshot.commits[0]?.sha ?? snapshot.headCommit;
-    const tilde = HEAD_TILDE_RE.exec(trimmed);
-    if (tilde) {
-      const offset = Number(tilde[1]);
-      return snapshot.commits[offset]?.sha ?? null;
-    }
-    const lower = trimmed.toLowerCase();
-    for (const commit of snapshot.commits) {
-      if (
-        commit.sha.toLowerCase() === lower ||
-        commit.shortSha.toLowerCase() === lower ||
-        commit.sha.toLowerCase().startsWith(lower)
-      ) {
-        return commit.sha;
-      }
-    }
-    return null;
+    return resolveDemoCommitSha(snapshot, rawRevision);
   }
 
   function buildMapResponse(): WorkspaceGraphResponse {

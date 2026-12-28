@@ -18,7 +18,7 @@ import {
 } from '@breadboard/mcp-app';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { readWorkspaceFileForPreview } from './file-preview.js';
+import { readWorkspaceFileDiffForPreview, readWorkspaceFileForPreview } from './file-preview.js';
 import type {
   FsCompletionEntry,
   FsCompletionResponse,
@@ -664,7 +664,7 @@ export async function startStandaloneServer(
           return;
         }
 
-        // 8. Read-only in-UI code preview
+        // 8. Read-only in-UI code & diff preview
         if (pathname === '/api/file' && req.method === 'GET') {
           const ws = url.searchParams.get('workspacePath')?.trim() ?? '';
           const filePath = url.searchParams.get('filePath')?.trim() ?? '';
@@ -678,6 +678,25 @@ export async function startStandaloneServer(
             return;
           }
           sendJson(res, 200, result.preview);
+          return;
+        }
+
+        if (pathname === '/api/diff-file' && req.method === 'GET') {
+          const ws = url.searchParams.get('workspacePath')?.trim() ?? '';
+          const filePath = url.searchParams.get('filePath')?.trim() ?? '';
+          const base = url.searchParams.get('base')?.trim() || undefined;
+          const rawTarget = url.searchParams.get('target')?.trim() || '';
+          const target = rawTarget ? rawTarget : null;
+          if (!ws || !filePath) {
+            sendJson(res, 400, { error: 'workspacePath and filePath are required.' });
+            return;
+          }
+          const result = await readWorkspaceFileDiffForPreview(ws, filePath, { base, target });
+          if ('error' in result) {
+            sendJson(res, result.status, { error: result.error });
+            return;
+          }
+          sendJson(res, 200, result.diff);
           return;
         }
 

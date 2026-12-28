@@ -226,9 +226,10 @@ async function buildDemo() {
   const demoDir = resolve(rootDir, 'hosts/demo');
   const distDir = resolve(demoDir, 'dist');
   const snapshotSrc = resolve(demoDir, 'data/snapshot.json');
-  if (!existsSync(snapshotSrc)) {
+  const previewSrc = resolve(demoDir, 'data/preview-data.json');
+  if (!existsSync(snapshotSrc) || !existsSync(previewSrc)) {
     console.error(
-      `Missing ${snapshotSrc}. Run \`bun run demo:snapshot\` to generate the demo snapshot.`,
+      `Missing ${!existsSync(snapshotSrc) ? snapshotSrc : previewSrc}. Run \`bun run demo:snapshot\` to generate the demo snapshot and preview data.`,
     );
     process.exit(1);
   }
@@ -253,10 +254,11 @@ async function buildDemo() {
   }
 
   copyFileSync(snapshotSrc, resolve(distDir, 'snapshot.json'));
+  copyFileSync(previewSrc, resolve(distDir, 'preview-data.json'));
   writeFileSync(resolve(distDir, 'index.html'), buildDemoIndexHtml(), 'utf-8');
   writeFileSync(resolve(distDir, '.nojekyll'), '', 'utf-8');
 
-  console.log('Built hosts/demo/dist/index.html, demo.js, and snapshot.json');
+  console.log('Built hosts/demo/dist/index.html, demo.js, snapshot.json, and preview-data.json');
 }
 
 function buildStandaloneIndexHtml() {

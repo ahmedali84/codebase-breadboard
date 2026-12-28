@@ -1,4 +1,5 @@
 import type {
+  BreadboardDiffStatus,
   BreadboardGraphUiState,
   DeleteCommunitySchemeResponse,
   EnvironmentDiagnostics,
@@ -75,6 +76,20 @@ export interface BreadboardPromptResult {
   readonly error?: string;
 }
 
+export interface BreadboardOpenFileDiffContext {
+  readonly base: string;
+  /** `null` compares against the working tree. */
+  readonly target: string | null;
+  readonly status?: BreadboardDiffStatus;
+  readonly rangeLabel?: string;
+}
+
+export interface BreadboardOpenFileOptions {
+  readonly line?: number;
+  /** Present only when opened from Diff mode on a host with `supportsDiffPreview: true`. */
+  readonly diff?: BreadboardOpenFileDiffContext;
+}
+
 export interface BreadboardOpenFileResult {
   readonly opened: boolean;
   readonly error?: string;
@@ -99,8 +114,14 @@ export interface BreadboardHost {
   /** Open a workspace-relative file in the host's file preview/editor (optional 1-based line). */
   readonly openFile?: (
     filePath: string,
-    options?: { readonly line?: number },
+    options?: BreadboardOpenFileOptions,
   ) => Promise<BreadboardOpenFileResult | void> | BreadboardOpenFileResult | void;
+  /**
+   * Opt-in flag for web hosts that render unified diffs in-UI (Standalone, Demo).
+   * When omitted or false (DSH, OpenCode), Preview keeps opening plain files in
+   * the harness's native viewer and deleted pins remain non-previewable.
+   */
+  readonly supportsDiffPreview?: boolean;
   /** Send a prompt directly to the owning chat conversation. */
   readonly sendPrompt?: (text: string) => Promise<BreadboardPromptResult>;
   /** Copy text to clipboard; defaults to browser clipboard + textarea fallback. */

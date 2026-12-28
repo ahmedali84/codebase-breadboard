@@ -1,6 +1,18 @@
 import React from 'react';
-import { BreadboardApp, copyToClipboard, type BreadboardHost } from '@breadboard/ui';
+import {
+  BreadboardApp,
+  copyToClipboard,
+  type BreadboardHost,
+  type BreadboardOpenFileDiffContext,
+} from '@breadboard/ui';
+import {
+  CODE_PREVIEW_STYLES,
+  CodePreviewPane,
+  useSplitPreview,
+  type CodePreviewMode,
+} from '@breadboard/ui/preview';
 import type {
+  FileDiffPreviewResponse,
   FilePreviewResponse,
   FsCompletionEntry,
   McpActivityRecord,
@@ -9,7 +21,6 @@ import type {
   StandaloneSseEvent,
   WorkspaceSummary,
 } from '../shared-types.js';
-import { CodePreviewPane } from './CodePreviewPane.js';
 import { createStandaloneClient } from './standalone-rpc.js';
 import { STANDALONE_SHELL_STYLES } from './styles.js';
 
@@ -19,9 +30,6 @@ type McpConfigTab = 'antigravity-http' | 'antigravity-stdio' | 'generic';
 
 const THEME_STORAGE_KEY = 'bb-standalone-theme:v1';
 const PREVIEW_WIDTH_STORAGE_KEY = 'bb-standalone-preview-width:v1';
-const DEFAULT_PREVIEW_WIDTH_PCT = 44;
-const MIN_PREVIEW_WIDTH_PCT = 26;
-const MAX_PREVIEW_WIDTH_PCT = 72;
 
 interface PendingWorkspacePrompt {
   readonly workspacePath: string;
@@ -32,6 +40,8 @@ interface ActivePreviewTarget {
   readonly workspacePath: string;
   readonly filePath: string;
   readonly line?: number;
+  readonly diff?: BreadboardOpenFileDiffContext;
+  readonly mode: CodePreviewMode;
   readonly jumpNonce: number;
 }
 
@@ -46,19 +56,6 @@ function resolveInitialTheme(): ThemeMode {
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
   return 'dark';
-}
-
-function resolveInitialPreviewWidth(): number {
-  try {
-    const raw = window.localStorage.getItem(PREVIEW_WIDTH_STORAGE_KEY);
-    const num = Number(raw);
-    if (Number.isFinite(num) && num >= MIN_PREVIEW_WIDTH_PCT && num <= MAX_PREVIEW_WIDTH_PCT) {
-      return num;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_PREVIEW_WIDTH_PCT;
 }
 
 function folderBasename(dirPath: string): string {
@@ -116,14 +113,14 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
   const [openingPath, setOpeningPath] = React.useState<boolean>(false);
   const [pendingSwitch, setPendingSwitch] = React.useState<PendingWorkspacePrompt | null>(null);
 
-  // In-UI read-only Code Preview side panel state
+  // In-UI read-only Code & Diff Preview side panel state
   const [previewTarget, setPreviewTarget] = React.useState<ActivePreviewTarget | null>(null);
-  const [previewData, setPreviewData] = React.useState<FilePreviewResponse | null>(null);
+  const [previewFileData, setPreviewFileData] = React.useState<FilePreviewResponse | null>(null);
+  const [previewDiffData, setPreviewDiffData] = React.useState<FileDiffPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState<boolean>(false);
   const [previewError, setPreviewError] = React.useState<string | null>(null);
   const [previewReloadNonce, setPreviewReloadNonce] = React.useState<number>(0);
-  const [previewWidthPct, setPreviewWidthPct] = React.useState<number>(resolveInitialPreviewWidth);
-  const [draggingSplit, setDraggingSplit] = React.useState<boolean>(false);
+  const split = useSplitPreview(PREVIEW_WIDTH_STORAGE_KEY);
 
   const boundRefreshRef = React.useRef<(() => void) | null>(null);
   const activeWorkspaceRef = React.useRef<string | null>(activeWorkspace);
@@ -136,7 +133,6 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
   const headerRef = React.useRef<HTMLElement | null>(null);
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const pathInputRef = React.useRef<HTMLInputElement | null>(null);
-  const frameRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -177,45 +173,93 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
     );
   }, [activeWorkspace]);
 
-  // Fetch file contents whenever preview target file or reload nonce changes
+  // Fetch file or diff contents whenever preview target, mode, or reload nonce changes
   const previewWorkspace = previewTarget?.workspacePath ?? null;
   const previewFilePath = previewTarget?.filePath ?? null;
+  const previewMode = previewTarget?.mode ?? 'file';
+  const previewDiffBase = previewTarget?.diff?.base ?? null;
+  const previewDiffTarget = previewTarget?.diff?.target ?? null;
   React.useEffect(() => {
     if (!previewWorkspace || !previewFilePath) {
-      setPreviewData(null);
+      setPreviewFileData(null);
+      setPreviewDiffData(null);
       setPreviewError(null);
       setPreviewLoading(false);
       return;
     }
+
     const controller = new AbortController();
     setPreviewLoading(true);
     setPreviewError(null);
-    // Drop stale file contents when switching to a different file
-    setPreviewData((prev) =>
-      prev && prev.workspacePath === previewWorkspace && prev.filePath === previewFilePath
-        ? prev
-        : null,
-    );
 
-    void client
-      .getFilePreview(previewWorkspace, previewFilePath, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setPreviewData(res);
-          setPreviewError(null);
-        }
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setPreviewError(err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setPreviewLoading(false);
-      });
+    if (previewMode === 'diff' && previewDiffBase) {
+      setPreviewDiffData((prev) =>
+        prev &&
+        prev.workspacePath === previewWorkspace &&
+        prev.filePath === previewFilePath &&
+        prev.base === previewDiffBase &&
+        prev.target === previewDiffTarget
+          ? prev
+          : null,
+      );
+
+      void client
+        .getFileDiffPreview(
+          previewWorkspace,
+          previewFilePath,
+          previewDiffBase,
+          previewDiffTarget,
+          controller.signal,
+        )
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setPreviewDiffData(res);
+            setPreviewError(null);
+          }
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setPreviewError(err instanceof Error ? err.message : String(err));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setPreviewLoading(false);
+        });
+    } else {
+      setPreviewFileData((prev) =>
+        prev && prev.workspacePath === previewWorkspace && prev.filePath === previewFilePath
+          ? prev
+          : null,
+      );
+
+      void client
+        .getFilePreview(previewWorkspace, previewFilePath, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setPreviewFileData(res);
+            setPreviewError(null);
+          }
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setPreviewError(err instanceof Error ? err.message : String(err));
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setPreviewLoading(false);
+        });
+    }
 
     return () => controller.abort();
-  }, [client, previewWorkspace, previewFilePath, previewReloadNonce]);
+  }, [
+    client,
+    previewWorkspace,
+    previewFilePath,
+    previewMode,
+    previewDiffBase,
+    previewDiffTarget,
+    previewReloadNonce,
+  ]);
 
   const selectWorkspace = React.useCallback(
     async (workspacePath: string) => {
@@ -294,12 +338,14 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
               client.markNextRefreshSoft();
               boundRefreshRef.current();
             }
-            // Reload the preview pane silently if the currently previewed file changed on disk
+            // Reload the preview pane silently if the currently previewed file (or working-tree diff) changed on disk
+            const activePreview = previewTargetRef.current;
             if (
-              previewTargetRef.current &&
-              previewTargetRef.current.workspacePath === event.workspacePath &&
+              activePreview &&
+              activePreview.workspacePath === event.workspacePath &&
+              (activePreview.mode === 'file' || activePreview.diff?.target === null) &&
               (event.changedPaths.includes('.') ||
-                event.changedPaths.includes(previewTargetRef.current.filePath))
+                event.changedPaths.includes(activePreview.filePath))
             ) {
               setPreviewReloadNonce((n) => n + 1);
             }
@@ -429,45 +475,6 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
     if (ok) setCopiedKey(key);
   }, []);
 
-  const handleSplitterPointerDown = React.useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      const frame = frameRef.current;
-      if (!frame) return;
-      event.preventDefault();
-      setDraggingSplit(true);
-      const rect = frame.getBoundingClientRect();
-      let latestPct = previewWidthPct;
-
-      const onMove = (moveEvent: PointerEvent) => {
-        if (rect.width <= 0) return;
-        const fromRight = rect.right - moveEvent.clientX;
-        const pct = Math.round(
-          Math.min(
-            MAX_PREVIEW_WIDTH_PCT,
-            Math.max(MIN_PREVIEW_WIDTH_PCT, (fromRight / rect.width) * 100),
-          ),
-        );
-        latestPct = pct;
-        setPreviewWidthPct(pct);
-      };
-
-      const onUp = () => {
-        setDraggingSplit(false);
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        try {
-          window.localStorage.setItem(PREVIEW_WIDTH_STORAGE_KEY, String(latestPct));
-        } catch {
-          // ignore
-        }
-      };
-
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    },
-    [previewWidthPct],
-  );
-
   const availableWorkspacePaths = React.useMemo(
     () => workspaces.map((entry) => entry.path),
     [workspaces],
@@ -478,16 +485,22 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       rpc: client.rpc,
       workspacePath: activeWorkspace ?? undefined,
       visible: true,
+      supportsDiffPreview: true,
       availableWorkspaces: availableWorkspacePaths,
       onSelectWorkspace: (nextPath) => {
         void selectWorkspace(nextPath);
       },
       openFile: (filePath, options) => {
         if (!activeWorkspace) return { opened: false, error: 'No active workspace.' };
+        const diff = options?.diff;
+        const initialMode: CodePreviewMode =
+          diff && diff.status !== 'unchanged' ? 'diff' : 'file';
         setPreviewTarget((prev) => ({
           workspacePath: activeWorkspace,
           filePath,
           line: options?.line,
+          diff,
+          mode: initialMode,
           jumpNonce: (prev?.jumpNonce ?? 0) + 1,
         }));
         return { opened: true };
@@ -556,7 +569,7 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
 
   return (
     <div className="bbs-shell" data-theme={theme}>
-      <style>{STANDALONE_SHELL_STYLES}</style>
+      <style>{`${STANDALONE_SHELL_STYLES}\n${CODE_PREVIEW_STYLES}`}</style>
 
       <header className="bbs-header" ref={headerRef}>
         <div className="bbs-left">
@@ -924,8 +937,8 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       ) : null}
 
       <main className="bbs-stage">
-        <div className="bbs-frame" ref={frameRef}>
-          <div className="bbs-board-slot">
+        <div className="bbs-frame" ref={split.frameRef}>
+          <div className="bbp-board-slot">
             {loadError ? (
               <div className="bbs-status-screen" role="alert">
                 <div>Could not connect to Breadboard server: {loadError}</div>
@@ -938,20 +951,32 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
           {previewTarget ? (
             <>
               <div
-                className={`bbs-splitter${draggingSplit ? ' bbs-splitter-dragging' : ''}`}
+                className={`bbp-splitter${split.dragging ? ' bbp-splitter-dragging' : ''}`}
                 role="separator"
                 aria-orientation="vertical"
                 aria-label="Resize code preview panel"
-                onPointerDown={handleSplitterPointerDown}
+                onPointerDown={split.onSplitterPointerDown}
               />
-              <div className="bbs-preview-slot" style={{ width: `${previewWidthPct}%` }}>
+              <div className="bbp-preview-slot" style={{ width: `${split.widthPct}%` }}>
                 <CodePreviewPane
                   filePath={previewTarget.filePath}
                   line={previewTarget.line}
                   jumpNonce={previewTarget.jumpNonce}
+                  mode={previewTarget.mode}
+                  diffEnabled={Boolean(previewTarget.diff)}
+                  fileViewDisabledReason={
+                    previewTarget.diff?.status === 'deleted' ||
+                    previewDiffData?.status === 'deleted'
+                      ? 'Deleted files are not available on disk.'
+                      : null
+                  }
                   loading={previewLoading}
                   error={previewError}
-                  data={previewData}
+                  data={previewFileData}
+                  diffData={previewDiffData}
+                  onChangeMode={(nextMode) =>
+                    setPreviewTarget((prev) => (prev ? { ...prev, mode: nextMode } : prev))
+                  }
                   onSelectLine={(nextLine) =>
                     setPreviewTarget((prev) => (prev ? { ...prev, line: nextLine } : prev))
                   }

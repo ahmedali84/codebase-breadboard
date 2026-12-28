@@ -10,6 +10,7 @@ import type {
 } from '@breadboard/core/shared';
 import type { BreadboardRpc, GraphViewOptions } from '@breadboard/ui';
 import type {
+  FileDiffPreviewResponse,
   FilePreviewResponse,
   FsCompletionResponse,
   StandaloneServerInfo,
@@ -70,6 +71,13 @@ export interface StandaloneClient {
     filePath: string,
     signal?: AbortSignal,
   ): Promise<FilePreviewResponse>;
+  getFileDiffPreview(
+    workspacePath: string,
+    filePath: string,
+    base: string,
+    target: string | null,
+    signal?: AbortSignal,
+  ): Promise<FileDiffPreviewResponse>;
   updateSettings(patch: Partial<StandaloneSettings>): Promise<{
     readonly settings: StandaloneSettings;
   }>;
@@ -216,6 +224,13 @@ export function createStandaloneClient(baseUrl = ''): StandaloneClient {
     getFilePreview(workspacePath, filePath, signal) {
       const qs = new URLSearchParams({ workspacePath, filePath });
       return requestJson<FilePreviewResponse>(`${baseUrl}/api/file?${qs.toString()}`, { signal });
+    },
+    getFileDiffPreview(workspacePath, filePath, base, target, signal) {
+      const qs = new URLSearchParams({ workspacePath, filePath, base });
+      if (target) qs.set('target', target);
+      return requestJson<FileDiffPreviewResponse>(`${baseUrl}/api/diff-file?${qs.toString()}`, {
+        signal,
+      });
     },
     updateSettings(patch) {
       return requestJson(`${baseUrl}/api/settings`, {

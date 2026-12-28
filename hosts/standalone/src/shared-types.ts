@@ -1,3 +1,5 @@
+import type { CodePreviewDiffData, CodePreviewFileData } from '@breadboard/ui/preview';
+
 export interface StandaloneSettings {
   /** Auto-switch workspace when an MCP client touches another repository. */
   readonly followMcp: boolean;
@@ -5,15 +7,12 @@ export interface StandaloneSettings {
   readonly liveDiffWatcher: boolean;
 }
 
-export interface FilePreviewResponse {
+export interface FilePreviewResponse extends CodePreviewFileData {
   readonly workspacePath: string;
-  readonly filePath: string;
-  readonly language: string;
-  readonly content: string;
-  readonly lineCount: number;
-  readonly totalBytes: number;
-  readonly truncated: boolean;
-  readonly binary: boolean;
+}
+
+export interface FileDiffPreviewResponse extends CodePreviewDiffData {
+  readonly workspacePath: string;
 }
 
 export interface WorkspaceSummary {

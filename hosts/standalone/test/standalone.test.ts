@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import React from 'react';
@@ -7,7 +8,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
+  buildUnifiedDiffFromTexts,
+  CodePreviewPane,
+  tokenizeSourceLines,
+} from '@breadboard/ui/preview';
+import {
   inferPreviewLanguage,
+  readWorkspaceFileDiffForPreview,
   readWorkspaceFileForPreview,
   resolveSafeWorkspaceFile,
 } from '../src/file-preview.js';
@@ -19,7 +26,6 @@ import {
 import { notifyRunningDaemon } from '../src/stdio-mcp.js';
 import { defaultStandaloneSettings, writeDaemonLock } from '../src/storage-root.js';
 import { shouldIgnoreWatchedPath } from '../src/watcher.js';
-import { CodePreviewPane, tokenizeSourceLines } from '../src/web/CodePreviewPane.js';
 import { StandaloneApp } from '../src/web/StandaloneApp.js';
 
 const tempDirs: string[] = [];
@@ -148,8 +154,147 @@ describe('syntax tokenizer and CodePreviewPane SSR', () => {
     expect(html).toContain('src/');
     expect(html).toContain('index.ts');
     expect(html).toContain('L2');
-    expect(html).toContain('bbs-code-line-active');
-    expect(html).toContain('bbs-tok-keyword');
+    expect(html).toContain('bbp-code-line-active');
+    expect(html).toContain('bbp-tok-keyword');
+  });
+
+  test('CodePreviewPane renders Diff mode with toggle, dual gutters, out-of-hunk hint, and external link', () => {
+    const computed = buildUnifiedDiffFromTexts('const a = 1;\n', 'const a = 2;\n');
+    const html = renderToStaticMarkup(
+      React.createElement(CodePreviewPane, {
+        filePath: 'packages/core/src/lenses.ts',
+        line: 99,
+        jumpNonce: 1,
+        mode: 'diff',
+        diffEnabled: true,
+        loading: false,
+        error: null,
+        diffData: {
+          filePath: 'packages/core/src/lenses.ts',
+          language: 'typescript',
+          base: 'HEAD',
+          target: null,
+          rangeLabel: 'HEAD → working tree',
+          status: computed.status,
+          additions: computed.additions,
+          deletions: computed.deletions,
+          hunks: computed.hunks,
+          binary: false,
+          truncated: false,
+        },
+        externalLink: {
+          label: 'GitHub',
+          href: 'https://github.com/ahmedali84/codebase-breadboard/blob/abc/packages/core/src/lenses.ts#L99',
+        },
+        onChangeMode: () => {},
+        onSelectLine: () => {},
+        onRetry: () => {},
+        onClose: () => {},
+      }),
+    );
+
+    expect(html).toContain('bbp-mode-switch');
+    expect(html).toContain('Diff');
+    expect(html).toContain('File');
+    expect(html).toContain('HEAD → working tree');
+    expect(html).toContain('+1');
+    expect(html).toContain('−1');
+    expect(html).toContain('bbp-diff-line-add');
+    expect(html).toContain('bbp-diff-line-delete');
+    expect(html).toContain('L99 outside diff · View File →');
+    expect(html).toContain('GitHub ↗');
+  });
+
+  test('readWorkspaceFileDiffForPreview handles modified, untracked, deleted, unchanged, commit ranges, and security checks', async () => {
+    const repo = makeTempDir('bb-sa-git-diff-');
+    const git = (args: string[]) =>
+      execFileSync('git', args, {
+        cwd: repo,
+        stdio: 'pipe',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      });
+
+    git(['init']);
+    mkdirSync(join(repo, 'src'), { recursive: true });
+    writeFileSync(join(repo, 'src/a.ts'), 'export const a = 1;\nexport const keep = true;\n', 'utf8');
+    writeFileSync(join(repo, 'src/gone.ts'), 'export const legacy = 1;\n', 'utf8');
+    writeFileSync(join(repo, 'src/same.ts'), 'export const same = 1;\n', 'utf8');
+    git(['add', '.']);
+    git(['commit', '-m', 'initial']);
+
+    // Second commit modifies src/a.ts
+    writeFileSync(join(repo, 'src/a.ts'), 'export const a = 2;\nexport const keep = true;\n', 'utf8');
+    git(['add', 'src/a.ts']);
+    git(['commit', '-m', 'bump a']);
+
+    // Working-tree edits: modify a.ts, delete gone.ts, add untracked new.ts
+    writeFileSync(join(repo, 'src/a.ts'), 'export const a = 3;\nexport const keep = true;\n', 'utf8');
+    unlinkSync(join(repo, 'src/gone.ts'));
+    writeFileSync(join(repo, 'src/new.ts'), 'export const fresh = 99;\n', 'utf8');
+
+    // 1. Modified working-tree file
+    const modRes = await readWorkspaceFileDiffForPreview(repo, 'src/a.ts', { base: 'HEAD', target: null });
+    expect('diff' in modRes).toBe(true);
+    if ('diff' in modRes) {
+      expect(modRes.diff.status).toBe('modified');
+      expect(modRes.diff.additions).toBe(1);
+      expect(modRes.diff.deletions).toBe(1);
+      expect(modRes.diff.hunks).toHaveLength(1);
+      expect(modRes.diff.rangeLabel).toBe('HEAD → working tree');
+    }
+
+    // 2. Untracked added file
+    const addRes = await readWorkspaceFileDiffForPreview(repo, 'src/new.ts', { base: 'HEAD', target: null });
+    expect('diff' in addRes).toBe(true);
+    if ('diff' in addRes) {
+      expect(addRes.diff.status).toBe('added');
+      expect(addRes.diff.additions).toBe(1);
+      expect(addRes.diff.deletions).toBe(0);
+      expect(addRes.diff.hunks[0]?.lines[0]?.text).toBe('export const fresh = 99;');
+    }
+
+    // 3. Deleted working-tree file
+    const delRes = await readWorkspaceFileDiffForPreview(repo, 'src/gone.ts', { base: 'HEAD', target: null });
+    expect('diff' in delRes).toBe(true);
+    if ('diff' in delRes) {
+      expect(delRes.diff.status).toBe('deleted');
+      expect(delRes.diff.additions).toBe(0);
+      expect(delRes.diff.deletions).toBe(1);
+      expect(delRes.diff.hunks[0]?.lines[0]?.oldLine).toBe(1);
+    }
+
+    // 4. Unchanged file
+    const sameRes = await readWorkspaceFileDiffForPreview(repo, 'src/same.ts', { base: 'HEAD', target: null });
+    expect('diff' in sameRes).toBe(true);
+    if ('diff' in sameRes) {
+      expect(sameRes.diff.status).toBe('unchanged');
+      expect(sameRes.diff.hunks).toHaveLength(0);
+    }
+
+    // 5. Commit range HEAD~1..HEAD
+    const rangeRes = await readWorkspaceFileDiffForPreview(repo, 'src/a.ts', {
+      base: 'HEAD~1',
+      target: 'HEAD',
+    });
+    expect('diff' in rangeRes).toBe(true);
+    if ('diff' in rangeRes) {
+      expect(rangeRes.diff.status).toBe('modified');
+      expect(rangeRes.diff.rangeLabel).toBe('HEAD~1..HEAD');
+      expect(rangeRes.diff.hunks[0]?.lines.some((l) => l.kind === 'add' && l.text.includes('a = 2'))).toBe(true);
+    }
+
+    // 6. Traversal & invalid revision blocked
+    const escapeRes = await readWorkspaceFileDiffForPreview(repo, '../etc/passwd', { base: 'HEAD' });
+    expect('error' in escapeRes).toBe(true);
+
+    const badRevRes = await readWorkspaceFileDiffForPreview(repo, 'src/a.ts', { base: '--evil' });
+    expect('error' in badRevRes).toBe(true);
   });
 });
 
@@ -433,6 +578,56 @@ describe('StandaloneServer HTTP API, Security, File Preview, Streamable HTTP MCP
       },
     });
     expect(evilOriginRes.status).toBe(403);
+  });
+
+  test('serves GET /api/diff-file over HTTP for live Git diffs', async () => {
+    const dataRoot = makeTempDir('bb-sa-diff-http-data-');
+    const repo = makeTempDir('bb-sa-diff-http-repo-');
+    const git = (args: string[]) =>
+      execFileSync('git', args, {
+        cwd: repo,
+        stdio: 'pipe',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com',
+        },
+      });
+    git(['init']);
+    writeFileSync(join(repo, 'hello.ts'), 'export const x = 1;\n', 'utf8');
+    git(['add', 'hello.ts']);
+    git(['commit', '-m', 'init']);
+    writeFileSync(join(repo, 'hello.ts'), 'export const x = 2;\n', 'utf8');
+
+    const handle = await startStandaloneServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataRoot,
+      initialWorkspace: repo,
+      watchWorkspace: false,
+      writeLock: false,
+    });
+    handles.push(handle);
+
+    const qs = new URLSearchParams({
+      workspacePath: repo,
+      filePath: 'hello.ts',
+      base: 'HEAD',
+    });
+    const res = await fetch(`${handle.url}/api/diff-file?${qs.toString()}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      status: string;
+      additions: number;
+      deletions: number;
+      hunks: unknown[];
+    };
+    expect(body.status).toBe('modified');
+    expect(body.additions).toBe(1);
+    expect(body.deletions).toBe(1);
+    expect(body.hunks).toHaveLength(1);
   });
 
   test('renders <StandaloneApp /> cleanly via SSR', () => {

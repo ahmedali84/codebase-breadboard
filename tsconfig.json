@@ -16,6 +16,7 @@
       "@breadboard/core/shared": ["./packages/core/src/shared.ts"],
       "@breadboard/ui": ["./packages/ui/src/index.ts"],
       "@breadboard/ui/logic": ["./packages/ui/src/logic.ts"],
+      "@breadboard/ui/preview": ["./packages/ui/src/preview/index.ts"],
       "@breadboard/mcp-app": ["./packages/mcp-app/src/index.ts"],
       "@breadboard/mcp-app/bridge": ["./packages/mcp-app/src/bridge-protocol.ts"],
       "@breadboard/mcp-app/chunking": ["./packages/mcp-app/src/chunking.ts"]

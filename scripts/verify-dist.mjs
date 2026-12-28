@@ -659,6 +659,24 @@ function verifyDemo() {
       throw new Error('snapshot customSchemes must not be empty');
     }
   });
+  check('hosts/demo/dist/preview-data.json is a valid v1 demo preview payload matching snapshot HEAD', () => {
+    assertNonEmpty('hosts/demo/dist/preview-data.json', 4096, 8 * 1024 * 1024);
+    const snap = JSON.parse(readProjectFile('hosts/demo/dist/snapshot.json'));
+    const preview = JSON.parse(readProjectFile('hosts/demo/dist/preview-data.json'));
+    if (preview.version !== 1) throw new Error(`expected preview-data version 1, got ${preview.version}`);
+    if (preview.headCommit !== snap.headCommit) {
+      throw new Error(`preview-data headCommit (${preview.headCommit}) does not match snapshot (${snap.headCommit})`);
+    }
+    if (!preview.blobs || Object.keys(preview.blobs).length === 0) {
+      throw new Error('preview-data blobs must not be empty');
+    }
+    if (!preview.headFiles || Object.keys(preview.headFiles).length === 0) {
+      throw new Error('preview-data headFiles must not be empty');
+    }
+    if (!preview.workingTree || typeof preview.workingTree.files !== 'object') {
+      throw new Error('preview-data workingTree is missing');
+    }
+  });
   check('hosts/demo/dist/.nojekyll marker exists for GitHub Pages', () => {
     if (!existsSync(resolve(rootDir, 'hosts/demo/dist/.nojekyll'))) {
       throw new Error('missing hosts/demo/dist/.nojekyll');

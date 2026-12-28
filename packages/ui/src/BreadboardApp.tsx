@@ -24,7 +24,11 @@ import {
   withLensPreference,
   type CommunityFilterKey,
 } from '@breadboard/core/shared';
-import { parseSourceLine, type BreadboardHost } from './host.js';
+import {
+  parseSourceLine,
+  type BreadboardHost,
+  type BreadboardOpenFileOptions,
+} from './host.js';
 import { BREADBOARD_STYLES } from './styles.js';
 import { ActiveNodeBar, FocusBar, StatusBar, TopBar } from './BreadboardChrome.js';
 import { CommunityLegend } from './CommunityLegend.js';
@@ -170,6 +174,7 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
     themeClassName,
     extraStyles,
     openFile,
+    supportsDiffPreview = false,
     sendPrompt: onSendPrompt,
     copyText,
     bindCommands,
@@ -2191,9 +2196,11 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
     [copyTextFn, showNotice],
   );
 
+  const canPreviewDeletedInDiff = view === 'diff' && Boolean(supportsDiffPreview);
+
   const handleOpenPreview = React.useCallback(
     async (pin: BreadboardPin, symbol: BreadboardSymbol | null = null) => {
-      if (pin.diffStatus === 'deleted') {
+      if (pin.diffStatus === 'deleted' && !canPreviewDeletedInDiff) {
         showNotice('Deleted files cannot be previewed.', 'error');
         return;
       }
@@ -2203,7 +2210,21 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
       }
       try {
         const line = symbol ? parseSourceLine(symbol.sourceLocation) : undefined;
-        const result = await openFile(pin.filePath, line !== undefined ? { line } : undefined);
+        let options: BreadboardOpenFileOptions | undefined;
+        if (view === 'diff' && supportsDiffPreview) {
+          options = {
+            ...(line !== undefined ? { line } : {}),
+            diff: {
+              base: diffInfo?.base ?? diffBase,
+              target: diffInfo ? diffInfo.target : diffTarget,
+              status: pin.diffStatus,
+              rangeLabel: diffInfo?.rangeLabel,
+            },
+          };
+        } else if (line !== undefined) {
+          options = { line };
+        }
+        const result = await openFile(pin.filePath, options);
         if (result && result.opened === false) {
           showNotice(result.error || 'Could not open file preview.', 'error');
         }
@@ -2211,11 +2232,21 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
         showNotice(`Could not open file preview: ${errorMessage(error)}`, 'error');
       }
     },
-    [openFile, showNotice],
+    [
+      canPreviewDeletedInDiff,
+      diffBase,
+      diffInfo,
+      diffTarget,
+      openFile,
+      showNotice,
+      supportsDiffPreview,
+      view,
+    ],
   );
 
   const previewAvailable = typeof openFile === 'function';
-  const canPreview = previewAvailable && barPin?.diffStatus !== 'deleted';
+  const canPreview =
+    previewAvailable && (barPin?.diffStatus !== 'deleted' || canPreviewDeletedInDiff);
   const isIndexing = (!rpcError && state?.status === 'indexing') || loading;
   const isViewPending = Boolean(state && state.graphKind !== view);
   const diffDisabled = state?.isGitRepo === false;
@@ -2701,7 +2732,9 @@ export function BreadboardApp({ host }: BreadboardAppProps) {
           }
           point={{ x: menu.x, y: menu.y }}
           containerSize={rootSize}
-          canPreview={previewAvailable && menuPin.diffStatus !== 'deleted'}
+          canPreview={
+            previewAvailable && (menuPin.diffStatus !== 'deleted' || canPreviewDeletedInDiff)
+          }
           onCopyPath={() => void handleCopyPath(menuPin)}
           onExpand={() => handleNodeAction(menuPin.id, 'expand')}
           onCollapse={() => handleNodeAction(menuPin.id, 'collapse')}
