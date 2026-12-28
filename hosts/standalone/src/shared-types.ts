@@ -1,30 +1,19 @@
-export type EditorPresetId =
-  | 'auto'
-  | 'antigravity'
-  | 'cursor'
-  | 'code'
-  | 'zed'
-  | 'subl'
-  | 'idea'
-  | 'webstorm'
-  | 'system'
-  | 'custom';
-
-export interface DetectedEditor {
-  readonly id: Exclude<EditorPresetId, 'auto' | 'custom'>;
-  readonly label: string;
-  readonly command: string;
-  readonly available: boolean;
-}
-
 export interface StandaloneSettings {
-  readonly editor: EditorPresetId;
-  /** Used when `editor === 'custom'`, e.g. `code --goto {file}:{line}`. */
-  readonly customEditorCommand: string;
   /** Auto-switch workspace when an MCP client touches another repository. */
   readonly followMcp: boolean;
   /** Debounced file watcher to refresh working-tree diffs automatically. */
   readonly liveDiffWatcher: boolean;
+}
+
+export interface FilePreviewResponse {
+  readonly workspacePath: string;
+  readonly filePath: string;
+  readonly language: string;
+  readonly content: string;
+  readonly lineCount: number;
+  readonly totalBytes: number;
+  readonly truncated: boolean;
+  readonly binary: boolean;
 }
 
 export interface WorkspaceSummary {
@@ -60,7 +49,6 @@ export interface StandaloneServerInfo {
   readonly dataRoot: string;
   readonly activeHttpSessions: number;
   readonly recentMcpActivity: readonly McpActivityRecord[];
-  readonly detectedEditors: readonly DetectedEditor[];
   readonly settings: StandaloneSettings;
   readonly workspaces: readonly WorkspaceSummary[];
   readonly activeWorkspace: string | null;

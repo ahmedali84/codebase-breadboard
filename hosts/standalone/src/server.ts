@@ -18,7 +18,7 @@ import {
 } from '@breadboard/mcp-app';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { detectInstalledEditors, openFileInEditor } from './editor.js';
+import { readWorkspaceFileForPreview } from './file-preview.js';
 import type {
   FsCompletionEntry,
   FsCompletionResponse,
@@ -525,7 +525,6 @@ export async function startStandaloneServer(
             dataRoot,
             activeHttpSessions: mcpSessions.size,
             recentMcpActivity: [...recentMcpActivity],
-            detectedEditors: detectInstalledEditors(),
             settings,
             workspaces: summary.workspaces,
             activeWorkspace,
@@ -665,28 +664,26 @@ export async function startStandaloneServer(
           return;
         }
 
-        // 8. Open file in preferred editor
-        if (pathname === '/api/open-editor' && req.method === 'POST') {
-          const body = (await readJsonBody(req)) as {
-            readonly workspacePath?: unknown;
-            readonly filePath?: unknown;
-            readonly line?: unknown;
-          };
-          const ws = typeof body?.workspacePath === 'string' ? body.workspacePath.trim() : '';
-          const filePath = typeof body?.filePath === 'string' ? body.filePath.trim() : '';
-          const line = typeof body?.line === 'number' ? body.line : undefined;
+        // 8. Read-only in-UI code preview
+        if (pathname === '/api/file' && req.method === 'GET') {
+          const ws = url.searchParams.get('workspacePath')?.trim() ?? '';
+          const filePath = url.searchParams.get('filePath')?.trim() ?? '';
           if (!ws || !filePath) {
-            sendJson(res, 400, { opened: false, error: 'workspacePath and filePath are required.' });
+            sendJson(res, 400, { error: 'workspacePath and filePath are required.' });
             return;
           }
-          const result = await openFileInEditor(ws, filePath, settings, { line });
-          sendJson(res, result.opened ? 200 : 400, result);
+          const result = readWorkspaceFileForPreview(ws, filePath);
+          if ('error' in result) {
+            sendJson(res, result.status, { error: result.error });
+            return;
+          }
+          sendJson(res, 200, result.preview);
           return;
         }
 
         // 9. Settings read/update
         if (pathname === '/api/settings' && req.method === 'GET') {
-          sendJson(res, 200, { settings, detectedEditors: detectInstalledEditors() });
+          sendJson(res, 200, { settings });
           return;
         }
 
@@ -695,7 +692,7 @@ export async function startStandaloneServer(
           settings = writeStandaloneSettings(dataRoot, body);
           syncWatcher(activeWorkspace);
           broadcast({ type: 'settings-updated', settings });
-          sendJson(res, 200, { settings, detectedEditors: detectInstalledEditors() });
+          sendJson(res, 200, { settings });
           return;
         }
 

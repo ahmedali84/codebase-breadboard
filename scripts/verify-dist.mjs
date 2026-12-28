@@ -674,17 +674,21 @@ function verifyStandalone() {
       throw new Error('hosts/standalone/package.json must set "private": true for now');
     }
   });
-  check('hosts/standalone/dist/cli.js exists with node shebang and runs --version', () => {
+  check('hosts/standalone/dist/cli.js exists with node shebang and runs --version without hanging on open stdin', () => {
     assertNonEmpty('hosts/standalone/dist/cli.js', 16 * 1024);
     const cliSrc = readProjectFile('hosts/standalone/dist/cli.js');
     if (!cliSrc.startsWith('#!/usr/bin/env node')) {
       throw new Error('hosts/standalone/dist/cli.js must start with #!/usr/bin/env node');
     }
-    const out = execFileSync(process.execPath, [resolve(rootDir, 'hosts/standalone/dist/cli.js'), '--version'], {
-      encoding: 'utf8',
-    }).trim();
-    if (out !== pkg.version) {
-      throw new Error(`expected --version to print ${pkg.version}, got ${JSON.stringify(out)}`);
+    const res = Bun.spawnSync(
+      [process.execPath, resolve(rootDir, 'hosts/standalone/dist/cli.js'), '--version'],
+      { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', timeout: 5000 },
+    );
+    const out = res.stdout.toString().trim();
+    if (res.exitCode !== 0 || out !== pkg.version) {
+      throw new Error(
+        `expected --version to exit 0 and print ${pkg.version}, got exit=${res.exitCode} out=${JSON.stringify(out)}`,
+      );
     }
   });
   check('hosts/standalone/dist/app.js is a browser-clean non-empty bundle', () => {

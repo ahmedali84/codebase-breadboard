@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalWorkspacePath } from '@breadboard/core';
-import { openUrlInBrowser } from './editor.js';
+import { openUrlInBrowser } from './file-preview.js';
 import { STANDALONE_VERSION, startStandaloneServer } from './server.js';
 import { runStandaloneStdioMcp } from './stdio-mcp.js';
 import {
@@ -127,7 +127,7 @@ Options:
 async function tryHandoffToRunningDaemon(
   dataRoot: string,
   targetWorkspace: string | null,
-): Promise<{ readonly url: string; readonly switched: boolean } | null> {
+): Promise<{ readonly url: string; readonly pid: number; readonly switched: boolean } | null> {
   const lock = readDaemonLock(dataRoot);
   if (!lock) return null;
 
@@ -137,7 +137,7 @@ async function tryHandoffToRunningDaemon(
   try {
     const health = await fetch(`${baseUrl}/api/health`, { signal: controller.signal });
     if (!health.ok) return null;
-    const body = (await health.json()) as { ok?: boolean; dataRoot?: string };
+    const body = (await health.json()) as { ok?: boolean; dataRoot?: string; pid?: number };
     if (!body?.ok || body.dataRoot !== dataRoot) return null;
 
     let switched = false;
@@ -153,7 +153,7 @@ async function tryHandoffToRunningDaemon(
       });
       switched = openRes.ok;
     }
-    return { url: baseUrl, switched };
+    return { url: baseUrl, pid: typeof body.pid === 'number' ? body.pid : lock.pid, switched };
   } catch {
     return null;
   } finally {
@@ -200,8 +200,8 @@ async function main(): Promise<void> {
   if (handoff) {
     console.log(
       handoff.switched && canonicalWorkspace
-        ? `Breadboard is already running at ${handoff.url} — switched to ${canonicalWorkspace}`
-        : `Breadboard is already running at ${handoff.url}`,
+        ? `Breadboard is already running at ${handoff.url} (pid ${handoff.pid}) — switched to ${canonicalWorkspace}`
+        : `Breadboard is already running at ${handoff.url} (pid ${handoff.pid})`,
     );
     if (!parsed.noOpen) openUrlInBrowser(handoff.url);
     return;

@@ -8,9 +8,9 @@ import type {
   WorkspaceGitRecencyResponse,
   WorkspaceGraphResponse,
 } from '@breadboard/core/shared';
-import type { BreadboardOpenFileResult, BreadboardRpc, GraphViewOptions } from '@breadboard/ui';
+import type { BreadboardRpc, GraphViewOptions } from '@breadboard/ui';
 import type {
-  DetectedEditor,
+  FilePreviewResponse,
   FsCompletionResponse,
   StandaloneServerInfo,
   StandaloneSettings,
@@ -65,14 +65,13 @@ export interface StandaloneClient {
     readonly workspaces: readonly WorkspaceSummary[];
   }>;
   completeDirectories(prefix: string, signal?: AbortSignal): Promise<FsCompletionResponse>;
-  openInEditor(
+  getFilePreview(
     workspacePath: string,
     filePath: string,
-    line?: number,
-  ): Promise<BreadboardOpenFileResult>;
+    signal?: AbortSignal,
+  ): Promise<FilePreviewResponse>;
   updateSettings(patch: Partial<StandaloneSettings>): Promise<{
     readonly settings: StandaloneSettings;
-    readonly detectedEditors: readonly DetectedEditor[];
   }>;
 }
 
@@ -214,22 +213,9 @@ export function createStandaloneClient(baseUrl = ''): StandaloneClient {
         { signal },
       );
     },
-    async openInEditor(workspacePath, filePath, line) {
-      try {
-        return await requestJson<BreadboardOpenFileResult>(`${baseUrl}/api/open-editor`, {
-          method: 'POST',
-          body: JSON.stringify({
-            workspacePath,
-            filePath,
-            ...(line !== undefined ? { line } : {}),
-          }),
-        });
-      } catch (err) {
-        return {
-          opened: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
+    getFilePreview(workspacePath, filePath, signal) {
+      const qs = new URLSearchParams({ workspacePath, filePath });
+      return requestJson<FilePreviewResponse>(`${baseUrl}/api/file?${qs.toString()}`, { signal });
     },
     updateSettings(patch) {
       return requestJson(`${baseUrl}/api/settings`, {

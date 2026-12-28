@@ -329,6 +329,9 @@ async function buildStandalone() {
     target: 'node',
     format: 'esm',
     sourcemap: 'none',
+    define: {
+      'globalThis.__BREADBOARD_EMBEDDED_MCP_SERVER__': 'true',
+    },
   });
 
   if (!cliBuild.success) {

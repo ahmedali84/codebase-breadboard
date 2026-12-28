@@ -11,23 +11,10 @@ import {
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { canonicalWorkspacePath, listCachedWorkspaces } from '@breadboard/core';
-import type { EditorPresetId, StandaloneSettings, WorkspaceSummary } from './shared-types.js';
+import type { StandaloneSettings, WorkspaceSummary } from './shared-types.js';
 
 export const DEFAULT_STANDALONE_PORT = 4317;
 export const DEFAULT_STANDALONE_HOST = '127.0.0.1';
-
-const VALID_EDITORS: ReadonlySet<string> = new Set<EditorPresetId>([
-  'auto',
-  'antigravity',
-  'cursor',
-  'code',
-  'zed',
-  'subl',
-  'idea',
-  'webstorm',
-  'system',
-  'custom',
-]);
 
 export interface DaemonLockInfo {
   readonly port: number;
@@ -140,8 +127,6 @@ export function clearDaemonLock(dataRoot: string, expectedToken?: string): void 
 
 export function defaultStandaloneSettings(): StandaloneSettings {
   return {
-    editor: 'auto',
-    customEditorCommand: '',
     followMcp: true,
     liveDiffWatcher: true,
   };
@@ -151,18 +136,12 @@ export function normalizeStandaloneSettings(
   input: Partial<StandaloneSettings> | null | undefined,
 ): StandaloneSettings {
   const defaults = defaultStandaloneSettings();
-  const editor =
-    typeof input?.editor === 'string' && VALID_EDITORS.has(input.editor)
-      ? (input.editor as EditorPresetId)
-      : defaults.editor;
-  const customEditorCommand =
-    typeof input?.customEditorCommand === 'string' ? input.customEditorCommand.trim() : '';
   const followMcp = typeof input?.followMcp === 'boolean' ? input.followMcp : defaults.followMcp;
   const liveDiffWatcher =
     typeof input?.liveDiffWatcher === 'boolean'
       ? input.liveDiffWatcher
       : defaults.liveDiffWatcher;
-  return { editor, customEditorCommand, followMcp, liveDiffWatcher };
+  return { followMcp, liveDiffWatcher };
 }
 
 export function settingsPath(dataRoot: string): string {

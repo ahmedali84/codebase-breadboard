@@ -1,8 +1,7 @@
 import React from 'react';
 import { BreadboardApp, copyToClipboard, type BreadboardHost } from '@breadboard/ui';
 import type {
-  DetectedEditor,
-  EditorPresetId,
+  FilePreviewResponse,
   FsCompletionEntry,
   McpActivityRecord,
   StandaloneServerInfo,
@@ -10,6 +9,7 @@ import type {
   StandaloneSseEvent,
   WorkspaceSummary,
 } from '../shared-types.js';
+import { CodePreviewPane } from './CodePreviewPane.js';
 import { createStandaloneClient } from './standalone-rpc.js';
 import { STANDALONE_SHELL_STYLES } from './styles.js';
 
@@ -18,10 +18,21 @@ type OpenPopover = 'workspaces' | 'mcp' | 'settings' | null;
 type McpConfigTab = 'antigravity-http' | 'antigravity-stdio' | 'generic';
 
 const THEME_STORAGE_KEY = 'bb-standalone-theme:v1';
+const PREVIEW_WIDTH_STORAGE_KEY = 'bb-standalone-preview-width:v1';
+const DEFAULT_PREVIEW_WIDTH_PCT = 44;
+const MIN_PREVIEW_WIDTH_PCT = 26;
+const MAX_PREVIEW_WIDTH_PCT = 72;
 
 interface PendingWorkspacePrompt {
   readonly workspacePath: string;
   readonly clientName: string | null;
+}
+
+interface ActivePreviewTarget {
+  readonly workspacePath: string;
+  readonly filePath: string;
+  readonly line?: number;
+  readonly jumpNonce: number;
 }
 
 function resolveInitialTheme(): ThemeMode {
@@ -35,6 +46,19 @@ function resolveInitialTheme(): ThemeMode {
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
   return 'dark';
+}
+
+function resolveInitialPreviewWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_WIDTH_STORAGE_KEY);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= MIN_PREVIEW_WIDTH_PCT && num <= MAX_PREVIEW_WIDTH_PCT) {
+      return num;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_PREVIEW_WIDTH_PCT;
 }
 
 function folderBasename(dirPath: string): string {
@@ -51,9 +75,7 @@ function formatShortTime(iso: string): string {
 
 function isUserBusyInspecting(): boolean {
   if (typeof document === 'undefined') return false;
-  return Boolean(
-    document.querySelector('.bb-focusbar, .bb-search-overlay, .bb-menu'),
-  );
+  return Boolean(document.querySelector('.bb-focusbar, .bb-search-overlay, .bb-menu'));
 }
 
 export interface StandaloneAppProps {
@@ -72,14 +94,9 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
   );
   const [settings, setSettings] = React.useState<StandaloneSettings>(
     initialInfo?.settings ?? {
-      editor: 'auto',
-      customEditorCommand: '',
       followMcp: true,
       liveDiffWatcher: true,
     },
-  );
-  const [detectedEditors, setDetectedEditors] = React.useState<readonly DetectedEditor[]>(
-    initialInfo?.detectedEditors ?? [],
   );
   const [recentActivity, setRecentActivity] = React.useState<readonly McpActivityRecord[]>(
     initialInfo?.recentMcpActivity ?? [],
@@ -97,20 +114,29 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
   const [pathError, setPathError] = React.useState<string | null>(null);
   const [completions, setCompletions] = React.useState<readonly FsCompletionEntry[]>([]);
   const [openingPath, setOpeningPath] = React.useState<boolean>(false);
-  const [customEditorDraft, setCustomEditorDraft] = React.useState<string>(
-    initialInfo?.settings.customEditorCommand ?? '',
-  );
   const [pendingSwitch, setPendingSwitch] = React.useState<PendingWorkspacePrompt | null>(null);
+
+  // In-UI read-only Code Preview side panel state
+  const [previewTarget, setPreviewTarget] = React.useState<ActivePreviewTarget | null>(null);
+  const [previewData, setPreviewData] = React.useState<FilePreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState<boolean>(false);
+  const [previewError, setPreviewError] = React.useState<string | null>(null);
+  const [previewReloadNonce, setPreviewReloadNonce] = React.useState<number>(0);
+  const [previewWidthPct, setPreviewWidthPct] = React.useState<number>(resolveInitialPreviewWidth);
+  const [draggingSplit, setDraggingSplit] = React.useState<boolean>(false);
 
   const boundRefreshRef = React.useRef<(() => void) | null>(null);
   const activeWorkspaceRef = React.useRef<string | null>(activeWorkspace);
   activeWorkspaceRef.current = activeWorkspace;
   const settingsRef = React.useRef<StandaloneSettings>(settings);
   settingsRef.current = settings;
+  const previewTargetRef = React.useRef<ActivePreviewTarget | null>(previewTarget);
+  previewTargetRef.current = previewTarget;
 
   const headerRef = React.useRef<HTMLElement | null>(null);
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const pathInputRef = React.useRef<HTMLInputElement | null>(null);
+  const frameRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -133,8 +159,6 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
         setActiveWorkspace(data.activeWorkspace);
         setWorkspaces(data.workspaces);
         setSettings(data.settings);
-        setCustomEditorDraft(data.settings.customEditorCommand);
-        setDetectedEditors(data.detectedEditors);
         setRecentActivity(data.recentMcpActivity);
         setActiveHttpSessions(data.activeHttpSessions);
       })
@@ -145,6 +169,53 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       cancelled = true;
     };
   }, [client, initialInfo]);
+
+  // Close preview when active workspace changes so we never display files from a previous repo
+  React.useEffect(() => {
+    setPreviewTarget((current) =>
+      current && current.workspacePath !== activeWorkspace ? null : current,
+    );
+  }, [activeWorkspace]);
+
+  // Fetch file contents whenever preview target file or reload nonce changes
+  const previewWorkspace = previewTarget?.workspacePath ?? null;
+  const previewFilePath = previewTarget?.filePath ?? null;
+  React.useEffect(() => {
+    if (!previewWorkspace || !previewFilePath) {
+      setPreviewData(null);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setPreviewLoading(true);
+    setPreviewError(null);
+    // Drop stale file contents when switching to a different file
+    setPreviewData((prev) =>
+      prev && prev.workspacePath === previewWorkspace && prev.filePath === previewFilePath
+        ? prev
+        : null,
+    );
+
+    void client
+      .getFilePreview(previewWorkspace, previewFilePath, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setPreviewData(res);
+          setPreviewError(null);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setPreviewError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPreviewLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [client, previewWorkspace, previewFilePath, previewReloadNonce]);
 
   const selectWorkspace = React.useCallback(
     async (workspacePath: string) => {
@@ -185,11 +256,9 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
             break;
           case 'settings-updated':
             setSettings(event.settings);
-            setCustomEditorDraft(event.settings.customEditorCommand);
             break;
           case 'schemes-updated':
             if (event.workspacePath === activeWorkspaceRef.current) {
-              // Trigger BreadboardApp's built-in immediate scheme sync listener
               window.dispatchEvent(new Event('focus'));
             }
             break;
@@ -224,6 +293,15 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
             ) {
               client.markNextRefreshSoft();
               boundRefreshRef.current();
+            }
+            // Reload the preview pane silently if the currently previewed file changed on disk
+            if (
+              previewTargetRef.current &&
+              previewTargetRef.current.workspacePath === event.workspacePath &&
+              (event.changedPaths.includes('.') ||
+                event.changedPaths.includes(previewTargetRef.current.filePath))
+            ) {
+              setPreviewReloadNonce((n) => n + 1);
             }
             break;
         }
@@ -312,7 +390,6 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       try {
         const res = await client.updateSettings(patch);
         setSettings(res.settings);
-        setDetectedEditors(res.detectedEditors);
       } catch {
         // ignore transient save failures
       }
@@ -352,6 +429,45 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
     if (ok) setCopiedKey(key);
   }, []);
 
+  const handleSplitterPointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const frame = frameRef.current;
+      if (!frame) return;
+      event.preventDefault();
+      setDraggingSplit(true);
+      const rect = frame.getBoundingClientRect();
+      let latestPct = previewWidthPct;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        if (rect.width <= 0) return;
+        const fromRight = rect.right - moveEvent.clientX;
+        const pct = Math.round(
+          Math.min(
+            MAX_PREVIEW_WIDTH_PCT,
+            Math.max(MIN_PREVIEW_WIDTH_PCT, (fromRight / rect.width) * 100),
+          ),
+        );
+        latestPct = pct;
+        setPreviewWidthPct(pct);
+      };
+
+      const onUp = () => {
+        setDraggingSplit(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        try {
+          window.localStorage.setItem(PREVIEW_WIDTH_STORAGE_KEY, String(latestPct));
+        } catch {
+          // ignore
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [previewWidthPct],
+  );
+
   const availableWorkspacePaths = React.useMemo(
     () => workspaces.map((entry) => entry.path),
     [workspaces],
@@ -368,7 +484,13 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       },
       openFile: (filePath, options) => {
         if (!activeWorkspace) return { opened: false, error: 'No active workspace.' };
-        return client.openInEditor(activeWorkspace, filePath, options?.line);
+        setPreviewTarget((prev) => ({
+          workspacePath: activeWorkspace,
+          filePath,
+          line: options?.line,
+          jumpNonce: (prev?.jumpNonce ?? 0) + 1,
+        }));
+        return { opened: true };
       },
       copyText: copyToClipboard,
       bindCommands: (commands) => {
@@ -504,7 +626,7 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
             className="bbs-btn"
             aria-expanded={popover === 'settings'}
             aria-haspopup="dialog"
-            title="Editor & watcher settings"
+            title="Standalone settings"
             onClick={() => setPopover((prev) => (prev === 'settings' ? null : 'settings'))}
           >
             <span aria-hidden="true">⚙</span>
@@ -760,56 +882,6 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
           </div>
 
           <div className="bbs-setting-group">
-            <div>
-              <label className="bbs-field-label" htmlFor="bbs-editor-select">
-                Open in Editor (Preview action)
-              </label>
-              <select
-                id="bbs-editor-select"
-                className="bbs-select"
-                value={settings.editor}
-                onChange={(event) => {
-                  const next = event.target.value as EditorPresetId;
-                  void handlePatchSettings({ editor: next });
-                }}
-              >
-                <option value="auto">Auto-detect installed editor</option>
-                {detectedEditors.map((ed) => (
-                  <option key={ed.id} value={ed.id}>
-                    {ed.label} {ed.available ? '(detected)' : '(not on PATH)'}
-                  </option>
-                ))}
-                <option value="custom">Custom command template…</option>
-              </select>
-            </div>
-
-            {settings.editor === 'custom' ? (
-              <div>
-                <label className="bbs-field-label" htmlFor="bbs-custom-editor">
-                  Custom command (supports <code>{'{file}'}</code> and <code>{'{line}'}</code>)
-                </label>
-                <form
-                  className="bbs-input-row"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handlePatchSettings({ customEditorCommand: customEditorDraft });
-                  }}
-                >
-                  <input
-                    id="bbs-custom-editor"
-                    type="text"
-                    className="bbs-input"
-                    placeholder="code --goto {file}:{line}"
-                    value={customEditorDraft}
-                    onChange={(event) => setCustomEditorDraft(event.target.value)}
-                  />
-                  <button type="submit" className="bbs-action-btn">
-                    Save
-                  </button>
-                </form>
-              </div>
-            ) : null}
-
             <label className="bbs-toggle-row">
               <div>
                 <div className="bbs-toggle-title">Follow active MCP workspace</div>
@@ -852,14 +924,43 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       ) : null}
 
       <main className="bbs-stage">
-        <div className="bbs-frame">
-          {loadError ? (
-            <div className="bbs-status-screen" role="alert">
-              <div>Could not connect to Breadboard server: {loadError}</div>
-            </div>
-          ) : (
-            <BreadboardApp host={host} />
-          )}
+        <div className="bbs-frame" ref={frameRef}>
+          <div className="bbs-board-slot">
+            {loadError ? (
+              <div className="bbs-status-screen" role="alert">
+                <div>Could not connect to Breadboard server: {loadError}</div>
+              </div>
+            ) : (
+              <BreadboardApp host={host} />
+            )}
+          </div>
+
+          {previewTarget ? (
+            <>
+              <div
+                className={`bbs-splitter${draggingSplit ? ' bbs-splitter-dragging' : ''}`}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize code preview panel"
+                onPointerDown={handleSplitterPointerDown}
+              />
+              <div className="bbs-preview-slot" style={{ width: `${previewWidthPct}%` }}>
+                <CodePreviewPane
+                  filePath={previewTarget.filePath}
+                  line={previewTarget.line}
+                  jumpNonce={previewTarget.jumpNonce}
+                  loading={previewLoading}
+                  error={previewError}
+                  data={previewData}
+                  onSelectLine={(nextLine) =>
+                    setPreviewTarget((prev) => (prev ? { ...prev, line: nextLine } : prev))
+                  }
+                  onRetry={() => setPreviewReloadNonce((n) => n + 1)}
+                  onClose={() => setPreviewTarget(null)}
+                />
+              </div>
+            </>
+          ) : null}
         </div>
       </main>
 

@@ -862,7 +862,11 @@ export function isDirectCliExecution(
   }
 }
 
-if (isDirectCliExecution()) {
+const isEmbeddedInHostCli =
+  (globalThis as { readonly __BREADBOARD_EMBEDDED_MCP_SERVER__?: boolean })
+    .__BREADBOARD_EMBEDDED_MCP_SERVER__ === true;
+
+if (!isEmbeddedInHostCli && isDirectCliExecution()) {
   const dataRoot = parseCliDataDir(process.argv.slice(2));
   const defaultWorkspacePath = process.env.BREADBOARD_WORKSPACE?.trim() || undefined;
   const handle = createBreadboardMcpServer({

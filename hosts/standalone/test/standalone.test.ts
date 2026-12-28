@@ -7,10 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
-  parseCustomEditorCommand,
-  resolveEditorLaunch,
+  inferPreviewLanguage,
+  readWorkspaceFileForPreview,
   resolveSafeWorkspaceFile,
-} from '../src/editor.js';
+} from '../src/file-preview.js';
 import {
   completeDirectoryPrefix,
   startStandaloneServer,
@@ -19,6 +19,7 @@ import {
 import { notifyRunningDaemon } from '../src/stdio-mcp.js';
 import { defaultStandaloneSettings, writeDaemonLock } from '../src/storage-root.js';
 import { shouldIgnoreWatchedPath } from '../src/watcher.js';
+import { CodePreviewPane, tokenizeSourceLines } from '../src/web/CodePreviewPane.js';
 import { StandaloneApp } from '../src/web/StandaloneApp.js';
 
 const tempDirs: string[] = [];
@@ -40,8 +41,8 @@ afterEach(async () => {
   }
 });
 
-describe('editor safety and command parsing', () => {
-  test('resolveSafeWorkspaceFile allows files inside workspace and blocks escapes', () => {
+describe('safe read-only file preview reader', () => {
+  test('resolveSafeWorkspaceFile allows files inside workspace and blocks traversal & symlink escapes', () => {
     const ws = makeTempDir('bb-sa-ws-');
     const outside = makeTempDir('bb-sa-out-');
     const insideFile = join(ws, 'src', 'index.ts');
@@ -53,6 +54,9 @@ describe('editor safety and command parsing', () => {
 
     const ok = resolveSafeWorkspaceFile(ws, 'src/index.ts');
     expect('filePath' in ok).toBe(true);
+    if ('filePath' in ok) {
+      expect(ok.relativePath).toBe('src/index.ts');
+    }
 
     const traversal = resolveSafeWorkspaceFile(ws, '../secret.txt');
     expect('error' in traversal).toBe(true);
@@ -64,37 +68,88 @@ describe('editor safety and command parsing', () => {
     expect('error' in missing).toBe(true);
   });
 
-  test('parseCustomEditorCommand expands {file} and {line} safely with quotes', () => {
-    const parsed = parseCustomEditorCommand('"/usr/bin/my editor" --goto "{file}:{line}"', '/repo/a.ts', 42);
-    expect(parsed).toEqual({
-      command: '/usr/bin/my editor',
-      args: ['--goto', '/repo/a.ts:42'],
-    });
+  test('readWorkspaceFileForPreview handles text, truncation cap, and binary sniffing', () => {
+    const ws = makeTempDir('bb-sa-prev-');
+    mkdirSync(join(ws, 'src'), { recursive: true });
+    writeFileSync(join(ws, 'src', 'app.ts'), 'export function hi() {\n  return 42;\n}\n', 'utf8');
+    writeFileSync(join(ws, 'src', 'big.txt'), 'line\n'.repeat(500), 'utf8');
+    writeFileSync(join(ws, 'src', 'blob.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
 
-    const appended = parseCustomEditorCommand('nvim -R', '/repo/a.ts', 12);
-    expect(appended).toEqual({
-      command: 'nvim',
-      args: ['-R', '/repo/a.ts'],
-    });
-
-    const bad = parseCustomEditorCommand('code "unclosed', '/repo/a.ts');
-    expect('error' in bad).toBe(true);
-  });
-
-  test('resolveEditorLaunch falls back cleanly to system opener when PATH is empty', () => {
-    const launch = resolveEditorLaunch(defaultStandaloneSettings(), '/repo/a.ts', 10, '');
-    expect('command' in launch).toBe(true);
-    if ('command' in launch) {
-      expect(launch.editorId).toBe('system');
+    const textRes = readWorkspaceFileForPreview(ws, 'src/app.ts');
+    expect('preview' in textRes).toBe(true);
+    if ('preview' in textRes) {
+      expect(textRes.preview.language).toBe('typescript');
+      expect(textRes.preview.binary).toBe(false);
+      expect(textRes.preview.truncated).toBe(false);
+      expect(textRes.preview.lineCount).toBe(4);
     }
 
-    const missing = resolveEditorLaunch(
-      { ...defaultStandaloneSettings(), editor: 'cursor' },
-      '/repo/a.ts',
-      10,
-      '',
+    const truncRes = readWorkspaceFileForPreview(ws, 'src/big.txt', { maxBytes: 1024 });
+    expect('preview' in truncRes).toBe(true);
+    if ('preview' in truncRes) {
+      expect(truncRes.preview.truncated).toBe(true);
+      expect(truncRes.preview.content.length).toBeLessThanOrEqual(1024);
+    }
+
+    const binRes = readWorkspaceFileForPreview(ws, 'src/blob.bin');
+    expect('preview' in binRes).toBe(true);
+    if ('preview' in binRes) {
+      expect(binRes.preview.binary).toBe(true);
+      expect(binRes.preview.content).toBe('');
+    }
+
+    expect(inferPreviewLanguage('Dockerfile')).toBe('shell');
+    expect(inferPreviewLanguage('pkg/main.py')).toBe('python');
+  });
+});
+
+describe('syntax tokenizer and CodePreviewPane SSR', () => {
+  test('tokenizeSourceLines highlights keywords, strings, comments, types, and block comments', () => {
+    const sample = [
+      '/* multi-line',
+      '   comment */',
+      'export const name: BreadboardApp = "hello"; // note',
+      'const n = 42;',
+    ].join('\n');
+    const lines = tokenizeSourceLines(sample, 'typescript');
+    expect(lines).toHaveLength(4);
+    expect(lines[0]!.every((t) => t.kind === 'comment')).toBe(true);
+    expect(lines[1]!.every((t) => t.kind === 'comment')).toBe(true);
+    expect(lines[2]!.some((t) => t.kind === 'keyword' && t.text === 'export')).toBe(true);
+    expect(lines[2]!.some((t) => t.kind === 'type' && t.text === 'BreadboardApp')).toBe(true);
+    expect(lines[2]!.some((t) => t.kind === 'string' && t.text === '"hello"')).toBe(true);
+    expect(lines[2]!.some((t) => t.kind === 'comment' && t.text === '// note')).toBe(true);
+    expect(lines[3]!.some((t) => t.kind === 'number' && t.text === '42')).toBe(true);
+  });
+
+  test('CodePreviewPane renders highlighted target line and binary/truncated cues cleanly', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CodePreviewPane, {
+        filePath: 'src/index.ts',
+        line: 2,
+        jumpNonce: 1,
+        loading: false,
+        error: null,
+        data: {
+          workspacePath: '/tmp/repo',
+          filePath: 'src/index.ts',
+          language: 'typescript',
+          content: 'const a = 1;\nexport const b = 2;\n',
+          lineCount: 3,
+          totalBytes: 34,
+          truncated: false,
+          binary: false,
+        },
+        onSelectLine: () => {},
+        onRetry: () => {},
+        onClose: () => {},
+      }),
     );
-    expect('error' in missing).toBe(true);
+    expect(html).toContain('src/');
+    expect(html).toContain('index.ts');
+    expect(html).toContain('L2');
+    expect(html).toContain('bbs-code-line-active');
+    expect(html).toContain('bbs-tok-keyword');
   });
 });
 
@@ -121,11 +176,13 @@ describe('watcher path filtering & directory autocomplete', () => {
   });
 });
 
-describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Bridge', () => {
-  test('enforces loopback Origin/Host security and serves health, info, workspaces, settings, and RPC', async () => {
+describe('StandaloneServer HTTP API, Security, File Preview, Streamable HTTP MCP, and Stdio Bridge', () => {
+  test('enforces loopback Origin/Host security and serves info, workspaces, settings, /api/file, and RPC', async () => {
     const dataRoot = makeTempDir('bb-sa-data-');
     const ws1 = makeTempDir('bb-sa-repo1-');
     const ws2 = makeTempDir('bb-sa-repo2-');
+    mkdirSync(join(ws1, 'src'), { recursive: true });
+    writeFileSync(join(ws1, 'src', 'hello.ts'), 'export const hello = "world";\n', 'utf8');
 
     const handle = await startStandaloneServer({
       host: '127.0.0.1',
@@ -161,7 +218,26 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     expect(info.mcpHttpUrl).toBe(`${handle.url}/mcp`);
     expect(info.workspaces.some((w) => w.path === ws1)).toBe(true);
 
-    // Open second workspace, pin it, remove it
+    // Read-only /api/file preview works inside workspace and rejects escapes
+    const fileQs = new URLSearchParams({ workspacePath: ws1, filePath: 'src/hello.ts' });
+    const fileRes = await fetch(`${handle.url}/api/file?${fileQs.toString()}`);
+    expect(fileRes.status).toBe(200);
+    const fileData = (await fileRes.json()) as {
+      filePath: string;
+      language: string;
+      content: string;
+      binary: boolean;
+    };
+    expect(fileData.filePath).toBe('src/hello.ts');
+    expect(fileData.language).toBe('typescript');
+    expect(fileData.content).toContain('export const hello');
+    expect(fileData.binary).toBe(false);
+
+    const escapeQs = new URLSearchParams({ workspacePath: ws1, filePath: '../outside.txt' });
+    const escapeRes = await fetch(`${handle.url}/api/file?${escapeQs.toString()}`);
+    expect(escapeRes.status).toBe(400);
+
+    // Open second workspace and pin it
     const openRes = await fetch(`${handle.url}/api/workspaces/open`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -183,12 +259,14 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     const patchRes = await fetch(`${handle.url}/api/settings`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ followMcp: false, editor: 'zed' }),
+      body: JSON.stringify({ followMcp: false, liveDiffWatcher: false }),
     });
     expect(patchRes.status).toBe(200);
-    const patchData = (await patchRes.json()) as { settings: { followMcp: boolean; editor: string } };
+    const patchData = (await patchRes.json()) as {
+      settings: { followMcp: boolean; liveDiffWatcher: boolean };
+    };
     expect(patchData.settings.followMcp).toBe(false);
-    expect(patchData.settings.editor).toBe('zed');
+    expect(patchData.settings.liveDiffWatcher).toBe(false);
 
     // UI RPC round-trip (saveUiState -> getUiState)
     const saveRpc = await fetch(`${handle.url}/api/rpc`, {
@@ -256,7 +334,6 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     });
     expect(openResult.isError).toBeFalsy();
 
-    // Verify the standalone server recorded the client name, workspace, and active MCP state
     const info = (await (await fetch(`${handle.url}/api/info`)).json()) as {
       activeWorkspace: string;
       activeHttpSessions: number;
@@ -291,7 +368,6 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     });
     handles.push(handle);
 
-    // Unauthenticated call is rejected
     const unauth = await fetch(`${handle.url}/api/internal/mcp-notify`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -299,7 +375,6 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     });
     expect(unauth.status).toBe(401);
 
-    // Write daemon.json and notify via `notifyRunningDaemon` (exact stdio bridge path)
     writeDaemonLock(dataRoot, {
       port: handle.port,
       host: handle.host,
@@ -340,7 +415,6 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     });
     handles.push(handle);
 
-    // Same-origin ES module / fetch from LAN/VPN IP succeeds and reflects request host in mcpHttpUrl
     const sameOriginRes = await fetch(`http://127.0.0.1:${handle.port}/api/info`, {
       headers: {
         host: `192.0.2.10:${handle.port}`,
@@ -352,7 +426,6 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
     expect(info.url).toBe(`http://192.0.2.10:${handle.port}`);
     expect(info.mcpHttpUrl).toBe(`http://192.0.2.10:${handle.port}/mcp`);
 
-    // Cross-origin request from a different site is still rejected with 403
     const evilOriginRes = await fetch(`http://127.0.0.1:${handle.port}/api/info`, {
       headers: {
         host: `192.0.2.10:${handle.port}`,
@@ -373,7 +446,6 @@ describe('StandaloneServer HTTP API, Security, Streamable HTTP MCP, and Stdio Br
           dataRoot: '/tmp/breadboard',
           activeHttpSessions: 1,
           recentMcpActivity: [],
-          detectedEditors: [],
           settings: defaultStandaloneSettings(),
           workspaces: [],
           activeWorkspace: '/tmp/my-repo',
