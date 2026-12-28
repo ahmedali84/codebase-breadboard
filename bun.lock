@@ -43,6 +43,26 @@
         "effect": "^4.0.0",
       },
     },
+    "hosts/standalone": {
+      "name": "codebase-breadboard",
+      "version": "0.1.1",
+      "bin": {
+        "codebase-breadboard": "./dist/cli.js",
+        "breadboard": "./dist/cli.js",
+      },
+      "dependencies": {
+        "@breadboard/core": "workspace:*",
+        "@breadboard/mcp-app": "workspace:*",
+        "@breadboard/ui": "workspace:*",
+        "@modelcontextprotocol/sdk": "^1.12.0",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+      },
+    },
     "packages/core": {
       "name": "@breadboard/core",
       "version": "0.1.0",
@@ -293,6 +313,8 @@
     "ci-info": ["ci-info@4.5.0", "", {}, "sha512-d1uM8k5UZEyPza1n/MG3ko8nKupKN0KJpFsipgPcgaCCvV+IqIfJ+NzTjetlLM+UcXZx3+cLrNr76+eAO7G1Mw=="],
 
     "cmd-shim": ["cmd-shim@8.0.0", "", {}, "sha512-Jk/BK6NCapZ58BKUxlSI+ouKRbjH1NLZCgJkYoab+vEHUY3f6OzpNBN9u7HFSv9J6TRDGs4PLOHezoKGaFRSCA=="],
+
+    "codebase-breadboard": ["codebase-breadboard@workspace:hosts/standalone"],
 
     "common-ancestor-path": ["common-ancestor-path@2.0.0", "", {}, "sha512-dnN3ibLeoRf2HNC+OlCiNc5d2zxbLJXOtiZUudNFSXZrNSydxcCsSpRzXwfu7BBWCIfHPw+xTayeBvJCP/D8Ng=="],
 

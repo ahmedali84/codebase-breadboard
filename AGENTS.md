@@ -26,6 +26,7 @@ A passing build is not "tested". Before handing work back:
   - `hosts/dsh` (`dsh-breadboard-graph`): DSH native Cordis/React plugin (`hosts/dsh/dist/`, loaded live by DSH through a `link:` dependency).
   - `hosts/opencode` (`opencode-breadboard`): OpenCode Desktop **Rune** (`>= 2.6.4`) plugin (`hosts/opencode/dist/server.js`, `rpc.js`, `app.html`, plus Psychoscript GUI in `hosts/opencode/gui/plugin.toml`, `init.js`, `bridge.js`, `icons/breadboard.svg`; right-side panel hosting `@breadboard/mcp-app` inside Rune `ui.embed`).
   - `hosts/demo` (`@breadboard/demo`, private): zero-install static browser demo for GitHub Pages (`hosts/demo/dist/index.html`, `demo.js`, `snapshot.json`; committed snapshot at `hosts/demo/data/snapshot.json`, regenerated via `bun run demo:snapshot`, previewed locally via `bun run demo:preview`).
-- `bun run build` / `bun run build:dsh` / `bun run build:opencode` / `bun run build:demo` / `bun run verify` (tests + builds + [`scripts/verify-dist.mjs`](scripts/verify-dist.mjs)).
+  - `hosts/standalone` (`codebase-breadboard`, private for now): standalone local web/PWA app + Streamable HTTP (`/mcp`) & Stdio (`cli.js mcp`) MCP server for Antigravity Desktop/CLI and any MCP harness (`hosts/standalone/dist/cli.js`, `app.js`, `app.html`, `index.html`, `manifest.json`; run via `bun run standalone -- /path/to/repo`).
+- `bun run build` / `bun run build:dsh` / `bun run build:opencode` / `bun run build:demo` / `bun run build:standalone` / `bun run verify` (tests + builds + [`scripts/verify-dist.mjs`](scripts/verify-dist.mjs)).
 - Hooks live in [`.githooks/`](.githooks/) via `core.hooksPath`; a fresh clone needs `bun install && bun run hooks:install`.
 - The pre-commit hook only proves the bundle builds — it cannot prove the feature works.

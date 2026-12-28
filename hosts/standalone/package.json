@@ -1,0 +1,35 @@
+{
+  "name": "codebase-breadboard",
+  "version": "0.1.1",
+  "license": "MIT",
+  "private": true,
+  "description": "Standalone Codebase Breadboard web app and MCP server (Streamable HTTP + Stdio) powered by codebase-memory-mcp (CBM).",
+  "type": "module",
+  "bin": {
+    "codebase-breadboard": "./dist/cli.js",
+    "breadboard": "./dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/app.js",
+    "dist/app.html",
+    "dist/index.html",
+    "dist/manifest.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "@breadboard/core": "workspace:*",
+    "@breadboard/mcp-app": "workspace:*",
+    "@breadboard/ui": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  }
+}

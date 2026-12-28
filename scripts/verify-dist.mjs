@@ -14,7 +14,7 @@ import vm from 'node:vm';
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rawTargets = process.argv.slice(2);
 const targets =
-  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode', 'demo']);
+  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode', 'demo', 'standalone']);
 const failures = [];
 
 function readProjectFile(relativePath) {
@@ -666,10 +666,58 @@ function verifyDemo() {
   });
 }
 
+function verifyStandalone() {
+  const pkg = JSON.parse(readProjectFile('hosts/standalone/package.json'));
+
+  check('hosts/standalone/package.json stays private during local validation', () => {
+    if (pkg.private !== true) {
+      throw new Error('hosts/standalone/package.json must set "private": true for now');
+    }
+  });
+  check('hosts/standalone/dist/cli.js exists with node shebang and runs --version', () => {
+    assertNonEmpty('hosts/standalone/dist/cli.js', 16 * 1024);
+    const cliSrc = readProjectFile('hosts/standalone/dist/cli.js');
+    if (!cliSrc.startsWith('#!/usr/bin/env node')) {
+      throw new Error('hosts/standalone/dist/cli.js must start with #!/usr/bin/env node');
+    }
+    const out = execFileSync(process.execPath, [resolve(rootDir, 'hosts/standalone/dist/cli.js'), '--version'], {
+      encoding: 'utf8',
+    }).trim();
+    if (out !== pkg.version) {
+      throw new Error(`expected --version to print ${pkg.version}, got ${JSON.stringify(out)}`);
+    }
+  });
+  check('hosts/standalone/dist/app.js is a browser-clean non-empty bundle', () => {
+    assertNonEmpty('hosts/standalone/dist/app.js', 16 * 1024, 4 * 1024 * 1024);
+    const js = readProjectFile('hosts/standalone/dist/app.js');
+    if (/\bfrom\s*["']node:/.test(js) || /\bimport\(["']node:/.test(js)) {
+      throw new Error('hosts/standalone/dist/app.js must not contain node: imports');
+    }
+  });
+  check('hosts/standalone/dist/app.html is a valid self-contained MCP App HTML bundle', () => {
+    verifyMcpAppHtmlArtifact('hosts/standalone/dist/app.html', 4 * 1024 * 1024);
+  });
+  check('hosts/standalone/dist/index.html and manifest.json are valid standalone PWA artifacts', () => {
+    assertNonEmpty('hosts/standalone/dist/index.html', 256, 32 * 1024);
+    const html = readProjectFile('hosts/standalone/dist/index.html');
+    if (!html.startsWith('<!DOCTYPE html>') || !html.includes('<div id="root"></div>') || !html.includes('src="./app.js"')) {
+      throw new Error('hosts/standalone/dist/index.html is missing required standalone mount markup');
+    }
+    const manifest = JSON.parse(readProjectFile('hosts/standalone/dist/manifest.json'));
+    if (manifest.display !== 'standalone' || !manifest.name) {
+      throw new Error('hosts/standalone/dist/manifest.json must declare display: "standalone"');
+    }
+  });
+  check('Standalone package "files" whitelist resolves all declared entries on disk', () => {
+    assertPackageFilesExist('hosts/standalone', pkg);
+  });
+}
+
 for (const target of targets) {
   if (target === 'dsh') verifyDsh();
   else if (target === 'opencode') await verifyOpencode();
   else if (target === 'demo') verifyDemo();
+  else if (target === 'standalone') verifyStandalone();
   else {
     console.error(`Unknown verify target: ${target}`);
     process.exit(1);

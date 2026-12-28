@@ -340,6 +340,23 @@ export class BreadboardService {
     return this.bumpSchemeSync(paths, lensId);
   }
 
+  /**
+   * Bump in-memory scheme sync revisions for a workspace whose `communities.json`
+   * / `ui-state.json` was updated externally (e.g. by a separate stdio MCP process
+   * sharing the same `dataRoot`), so live UI pollers pick up the change immediately.
+   */
+  notifyExternalSchemeUpdate(
+    workspacePath: string,
+    activatedLensId?: CommunityLensId | null,
+  ): WorkspaceSchemeSync {
+    const resolved = this.requireWorkspace(workspacePath);
+    const paths = this.resolveStorage(resolved);
+    if (activatedLensId && isValidCommunityLensId(activatedLensId)) {
+      return this.bumpSchemeSync(paths, activatedLensId);
+    }
+    return this.bumpSchemeSync(paths);
+  }
+
   checkEnvironment(force = false): Promise<EnvironmentDiagnostics> {
     return this.engine.checkEnvironment(force);
   }

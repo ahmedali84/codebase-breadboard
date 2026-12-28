@@ -47,12 +47,30 @@ export const BREADBOARD_APP_TOOLS = {
   deleteCommunityScheme: 'breadboard_app_delete_community_scheme',
 } as const;
 
+export interface BreadboardMcpActivityEvent {
+  readonly tool: string;
+  readonly workspacePath: string | null;
+  readonly clientName: string | null;
+  readonly schemesChanged?: boolean;
+  readonly activatedLensId?: string | null;
+  readonly requestedView?: 'map' | 'diff';
+  readonly focusRequested?: boolean;
+}
+
 export interface BreadboardMcpServerOptions {
   /**
    * Isolated data directory for this MCP server instance. Never shared with
    * other harnesses unless explicitly configured by the caller.
    */
   readonly dataRoot: BreadboardEngineOptions['dataRoot'];
+  /**
+   * Optional shared `BreadboardService` owned by the caller (for example, a
+   * standalone daemon hosting both the web UI and Streamable HTTP MCP).
+   * When supplied, `handle.close()` does NOT dispose this service.
+   */
+  readonly service?: BreadboardService;
+  /** Optional activity hook fired after model-visible tools complete. */
+  readonly onToolActivity?: (event: BreadboardMcpActivityEvent) => void | Promise<void>;
   /** Optional environment detector override (useful for deterministic tests). */
   readonly detectEnvironment?: BreadboardEngineOptions['detectEnvironment'];
   /** Optional HTML loader override (useful in tests or dev hot-reload). */
@@ -143,10 +161,13 @@ function errorToolResult(err: unknown) {
 export function createBreadboardMcpServer(
   options: BreadboardMcpServerOptions,
 ): BreadboardMcpServerHandle {
-  const service = new BreadboardService({
-    dataRoot: options.dataRoot,
-    detectEnvironment: options.detectEnvironment,
-  });
+  const ownsService = !options.service;
+  const service =
+    options.service ??
+    new BreadboardService({
+      dataRoot: options.dataRoot,
+      detectEnvironment: options.detectEnvironment,
+    });
   const loadAppHtml = options.loadAppHtml ?? defaultLoadAppHtml;
   const maxInlinePayloadBytes = Math.max(
     64,
@@ -261,6 +282,26 @@ export function createBreadboardMcpServer(
     );
   };
 
+  const emitActivity = async (
+    event: Omit<BreadboardMcpActivityEvent, 'clientName'>,
+  ): Promise<void> => {
+    if (!options.onToolActivity) return;
+    let clientName: string | null = null;
+    try {
+      const info = server.server.getClientVersion();
+      if (info && typeof info.name === 'string' && info.name.trim()) {
+        clientName = info.name.trim();
+      }
+    } catch {
+      // Ignore if client info is unavailable
+    }
+    try {
+      await options.onToolActivity({ ...event, clientName });
+    } catch {
+      // Never fail a tool call because of an observer hook
+    }
+  };
+
   // 1. UI Resource: single self-contained HTML bundle for the Breadboard side panel
   registerAppResource(
     server,
@@ -308,6 +349,10 @@ export function createBreadboardMcpServer(
           .describe(
             'Optional absolute workspace directory to visualize. Omit to use the active workspace root.',
           ),
+        view: z
+          .enum(['map', 'diff'])
+          .optional()
+          .describe('Optional initial graph view ("map" or "diff") when focusing a standalone Breadboard window.'),
       },
       _meta: {
         ui: {
@@ -333,6 +378,12 @@ export function createBreadboardMcpServer(
         }
 
         const resolved = await resolveWorkspaces(args.workspacePath);
+        await emitActivity({
+          tool: BREADBOARD_APP_TOOLS.open,
+          workspacePath: resolved.workspacePath,
+          requestedView: args.view,
+          focusRequested: true,
+        });
         const summary = resolved.workspacePath
           ? `Opened Breadboard for ${resolved.workspacePath}.`
           : 'Opened Breadboard. Pass a workspacePath or pick a workspace directory in the panel.';
@@ -373,6 +424,10 @@ export function createBreadboardMcpServer(
       try {
         const workspacePath = await requireResolvedWorkspace(args.workspacePath);
         const value = await service.toolIndex({ action: args.action, workspacePath });
+        await emitActivity({
+          tool: 'breadboard_index',
+          workspacePath: value.workspacePath,
+        });
         return {
           content: [{ type: 'text' as const, text: value.summaryText }],
           structuredContent: value as unknown as Record<string, unknown>,
@@ -423,6 +478,10 @@ export function createBreadboardMcpServer(
           includeSymbols: args.includeSymbols,
           includeEdges: args.includeEdges,
           maxEdges: args.maxEdges,
+        });
+        await emitActivity({
+          tool: 'breadboard_graph_summary',
+          workspacePath: value.workspacePath,
         });
         return {
           content: [{ type: 'text' as const, text: value.summaryText }],
@@ -504,6 +563,12 @@ export function createBreadboardMcpServer(
           fallbackCommunity: args.fallbackCommunity,
           activate: args.activate,
         });
+        await emitActivity({
+          tool: 'breadboard_save_community_scheme',
+          workspacePath: value.workspacePath,
+          schemesChanged: true,
+          activatedLensId: value.activated ? value.lensId : null,
+        });
         return {
           content: [{ type: 'text' as const, text: value.summaryText }],
           structuredContent: value as unknown as Record<string, unknown>,
@@ -545,6 +610,12 @@ export function createBreadboardMcpServer(
           workspacePath,
           action: args.action,
           id: args.id,
+        });
+        await emitActivity({
+          tool: 'breadboard_manage_community_schemes',
+          workspacePath: value.workspacePath,
+          schemesChanged: value.action === 'activate' || value.deleted,
+          activatedLensId: value.action === 'activate' || value.deleted ? value.activeLensId : null,
         });
         return {
           content: [{ type: 'text' as const, text: value.summaryText }],
@@ -749,7 +820,7 @@ export function createBreadboardMcpServer(
     service,
     async close() {
       chunkStore.clear();
-      service.dispose();
+      if (ownsService) service.dispose();
       await server.close();
     },
   };

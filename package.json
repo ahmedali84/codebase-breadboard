@@ -17,13 +17,16 @@
     "packages/*",
     "hosts/dsh",
     "hosts/opencode",
-    "hosts/demo"
+    "hosts/demo",
+    "hosts/standalone"
   ],
   "scripts": {
     "build": "bun scripts/build.mjs",
     "build:dsh": "bun scripts/build.mjs dsh",
     "build:opencode": "bun scripts/build.mjs opencode",
     "build:demo": "bun scripts/build.mjs demo",
+    "build:standalone": "bun scripts/build.mjs standalone",
+    "standalone": "bun hosts/standalone/dist/cli.js",
     "demo:snapshot": "bun scripts/export-demo-snapshot.mjs",
     "demo:preview": "bun scripts/preview-demo.mjs",
     "test": "bun test",

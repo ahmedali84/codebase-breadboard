@@ -1,11 +1,11 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const rawTargets = process.argv.slice(2);
 const targets =
-  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode', 'demo']);
+  rawTargets.length > 0 ? new Set(rawTargets) : new Set(['dsh', 'opencode', 'demo', 'standalone']);
 
 let cachedMcpAppHtml = null;
 
@@ -259,6 +259,124 @@ async function buildDemo() {
   console.log('Built hosts/demo/dist/index.html, demo.js, and snapshot.json');
 }
 
+function buildStandaloneIndexHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codebase Breadboard</title>
+  <meta name="description" content="Standalone Codebase Breadboard codebase visualizer and MCP server powered by codebase-memory-mcp (CBM)." />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${DEMO_FAVICON_SVG}" />
+  <link rel="manifest" href="./manifest.json" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('bb-standalone-theme:v1');
+        var theme = saved === 'light' || saved === 'dark'
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
+`;
+}
+
+function buildStandaloneManifestJson() {
+  return `${JSON.stringify(
+    {
+      name: 'Codebase Breadboard',
+      short_name: 'Breadboard',
+      description: 'Interactive vertical breadboard codebase visualizer powered by codebase-memory-mcp (CBM).',
+      start_url: '/',
+      display: 'standalone',
+      background_color: '#0f141c',
+      theme_color: '#0f172a',
+      icons: [
+        {
+          src: `data:image/svg+xml,${DEMO_FAVICON_SVG}`,
+          sizes: 'any',
+          type: 'image/svg+xml',
+          purpose: 'any maskable',
+        },
+      ],
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+async function buildStandalone() {
+  const saDir = resolve(rootDir, 'hosts/standalone');
+  const distDir = resolve(saDir, 'dist');
+  mkdirSync(distDir, { recursive: true });
+
+  // 1. Standalone CLI + HTTP/SSE + Streamable HTTP & Stdio MCP server (Node >= 22.5 & Bun)
+  const cliBuild = await Bun.build({
+    entrypoints: [resolve(saDir, 'src/cli.ts')],
+    outdir: distDir,
+    naming: 'cli.js',
+    target: 'node',
+    format: 'esm',
+    sourcemap: 'none',
+  });
+
+  if (!cliBuild.success) {
+    for (const log of cliBuild.logs) console.error(log);
+    process.exit(1);
+  }
+
+  const cliOutPath = resolve(distDir, 'cli.js');
+  const cliRaw = readFileSync(cliOutPath, 'utf-8');
+  if (!cliRaw.startsWith('#!')) {
+    writeFileSync(cliOutPath, `#!/usr/bin/env node\n${cliRaw}`, 'utf-8');
+  }
+  try {
+    chmodSync(cliOutPath, 0o755);
+  } catch {
+    // ignore on platforms without POSIX chmod
+  }
+
+  // 2. Standalone Web / PWA browser bundle
+  const webBuild = await Bun.build({
+    entrypoints: [resolve(saDir, 'src/web/main.tsx')],
+    outdir: distDir,
+    naming: 'app.js',
+    target: 'browser',
+    format: 'esm',
+    minify: true,
+    sourcemap: 'none',
+    define: {
+      'process.env.NODE_ENV': '"production"',
+    },
+  });
+
+  if (!webBuild.success) {
+    for (const log of webBuild.logs) console.error(log);
+    process.exit(1);
+  }
+
+  // 3. Shared MCP App HTML (served via `ui://breadboard/app.html` for MCP Apps-capable hosts)
+  const appHtml = await buildMcpAppHtml();
+  writeFileSync(resolve(distDir, 'app.html'), appHtml, 'utf-8');
+
+  // 4. Standalone HTML & PWA manifest
+  writeFileSync(resolve(distDir, 'index.html'), buildStandaloneIndexHtml(), 'utf-8');
+  writeFileSync(resolve(distDir, 'manifest.json'), buildStandaloneManifestJson(), 'utf-8');
+
+  console.log('Built hosts/standalone/dist/cli.js, app.js, app.html, index.html, and manifest.json');
+}
+
 for (const target of targets) {
   if (target === 'dsh') {
     await buildDsh();
@@ -266,6 +384,8 @@ for (const target of targets) {
     await buildOpencode();
   } else if (target === 'demo') {
     await buildDemo();
+  } else if (target === 'standalone') {
+    await buildStandalone();
   } else {
     console.error(`Unknown build target: ${target}`);
     process.exit(1);

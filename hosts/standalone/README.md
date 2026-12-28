@@ -1,0 +1,63 @@
+# Codebase Breadboard — Standalone App & MCP Server
+
+Run Codebase Breadboard as a local standalone web/PWA app paired with an MCP server (**Streamable HTTP** and **Stdio**), so any AI coding harness (**Antigravity Desktop & CLI**, Claude Code, Cursor, Codex, OpenCode, Zed, etc.) can inspect graphs, save custom community schemes live, and focus workspaces.
+
+## Prerequisites
+
+- **Node.js `>= 22.5`** (for built-in `node:sqlite`) or **Bun**
+- [`codebase-memory-mcp`](https://github.com/DeusData/codebase-memory-mcp) installed on `PATH`, `~/.local/bin`, or `CBM_BIN`
+
+## Build & Run Locally
+
+From the monorepo root:
+
+```sh
+bun install
+bun run build:standalone
+bun run standalone -- /path/to/your/repo
+```
+
+This starts the local server on `http://127.0.0.1:4317`, opens your browser (pass `--no-open` to skip), and exposes:
+
+- **App UI (installable PWA):** `http://127.0.0.1:4317`
+- **Streamable HTTP MCP:** `http://127.0.0.1:4317/mcp`
+
+If Breadboard is already running, invoking `bun run standalone -- /another/repo` switches the running instance to `/another/repo` cleanly.
+
+## Connecting Antigravity Desktop & CLI
+
+Add Breadboard to `~/.gemini/config/mcp_config.json` using **either** transport:
+
+### Option 1: Streamable HTTP *(recommended while the standalone UI is running)*
+
+```json
+{
+  "mcpServers": {
+    "breadboard": {
+      "url": "http://127.0.0.1:4317/mcp"
+    }
+  }
+}
+```
+
+### Option 2: Stdio *(works even when the UI is closed, and live-syncs whenever the UI is open)*
+
+```json
+{
+  "mcpServers": {
+    "breadboard": {
+      "command": "node",
+      "args": ["/path/to/codebase-breadboard/hosts/standalone/dist/cli.js", "mcp"]
+    }
+  }
+}
+```
+
+## Features
+
+- **Workspace Switcher (`Cmd/Ctrl+K`):** Switch between recent, pinned, and MCP-active workspaces, or open any folder with `~/` directory autocomplete.
+- **Follow MCP:** Automatically switches Breadboard when an agent calls MCP tools on another repo (or shows a non-intrusive toast if you are in Focus mode or Search).
+- **Instant Custom Communities Live Sync:** Saving a custom scheme via `breadboard_save_community_scheme` recolors the open canvas immediately over SSE (over both HTTP and Stdio MCP).
+- **Live Working-Tree File Watcher:** Debounced watcher refreshes Diff mode automatically as your agent edits files (toggleable in Settings).
+- **Open in Editor:** Clicking **Preview** on any pin or expanded symbol launches your configured editor (`Antigravity`, `Cursor`, `VS Code`, `Zed`, `Sublime`, `WebStorm`, `IntelliJ`, system default, or custom `{file}:{line}` template) safely via `execFile`.
+- **Isolated Storage:** Stored under `${XDG_DATA_HOME:-~/.local/share}/breadboard` (overridable via `--data-dir` or `BREADBOARD_DATA_DIR`), keeping target repositories and DSH/OpenCode data directories untouched.
