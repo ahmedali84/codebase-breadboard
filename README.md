@@ -4,6 +4,7 @@
   <a href="https://ahmedali84.github.io/codebase-breadboard/"><img src="https://img.shields.io/badge/Live_Demo-Try_in_Browser-10b981" alt="Interactive Live Demo" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml"><img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/releases"><img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" /></a>
+  <a href="https://www.npmjs.com/package/codebase-breadboard"><img src="https://img.shields.io/npm/v/codebase-breadboard?label=npm%20Standalone&color=0284c7" alt="npm: codebase-breadboard" /></a>
   <a href="https://www.npmjs.com/package/dsh-breadboard-graph"><img src="https://img.shields.io/npm/v/dsh-breadboard-graph?label=npm%20DSH&color=2563eb" alt="npm: dsh-breadboard-graph" /></a>
   <a href="https://www.npmjs.com/package/opencode-breadboard"><img src="https://img.shields.io/npm/v/opencode-breadboard?label=npm%20OpenCode&color=7c3aed" alt="npm: opencode-breadboard" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
@@ -18,7 +19,7 @@
 </details>
 </div>
 
-A codebase visualizer for your AI coding harness's right side panel (**DeepSeek Harness** and **OpenCode Desktop**), powered by [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp).
+A codebase visualizer for AI coding harnesses — available as a **Standalone App & MCP Server** (for **Antigravity Desktop/CLI**, Claude Code, Cursor, Codex, and any MCP harness) and as native right-side-panel plugins for **DeepSeek Harness** and **OpenCode Desktop**, powered by [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp).
 
 ## Overview
 
@@ -138,6 +139,23 @@ curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/i
 
 ### 2. Install for your harness
 
+#### Standalone App & Any MCP Harness *(Antigravity Desktop/CLI, Claude Code, Cursor, Codex, …)*
+
+Requires Node.js `>= 22.5`. Add [`codebase-breadboard`](https://www.npmjs.com/package/codebase-breadboard) once to your harness's MCP config (for Antigravity: `~/.gemini/config/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "breadboard": {
+      "command": "npx",
+      "args": ["-y", "codebase-breadboard", "mcp"]
+    }
+  }
+}
+```
+
+Whenever your harness runs, Breadboard silently starts (or attaches to) its local Web/PWA UI at `http://127.0.0.1:4317` without popping open browser tabs — bookmark it or install it once as a browser app window, and it stays live with **Follow MCP**, live Diff watching, and in-UI Code & Diff Preview. Or launch it directly from any terminal with `npx codebase-breadboard /path/to/repo`. See [`hosts/standalone/README.md`](hosts/standalone/README.md) for `--headless`, remote `--host 0.0.0.0`, and Streamable HTTP (`/mcp`) options.
+
 #### DeepSeek Harness (DSH `>=0.2.2-rc.1`)
 
 Install [`dsh-breadboard-graph`](https://www.npmjs.com/package/dsh-breadboard-graph) directly from npm:
@@ -176,6 +194,7 @@ bun run build
 
 *(Run `bun run verify` instead of `bun run build` if you also want to execute the full test suite and bundle checks.)*
 
+- **Standalone App / MCP:** run locally with `bun run standalone -- /path/to/repo` (or point MCP stdio at `node /path/to/codebase-breadboard/hosts/standalone/dist/cli.js mcp`).
 - **DSH:** link the built plugin directory:
   ```sh
   dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh

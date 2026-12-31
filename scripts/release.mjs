@@ -44,6 +44,7 @@ const jsonFiles = [
   'package.json',
   'hosts/dsh/package.json',
   'hosts/opencode/package.json',
+  'hosts/standalone/package.json',
 ];
 const tomlFile = 'hosts/opencode/gui/plugin.toml';
 
@@ -94,7 +95,7 @@ console.log(`
 Version bumped to ${nextVersion} and verified! Next steps to publish (GitHub Release + npm OIDC):
 
   git diff
-  git add package.json hosts/dsh/package.json hosts/opencode/package.json hosts/opencode/gui/plugin.toml
+  git add package.json hosts/dsh/package.json hosts/opencode/package.json hosts/standalone/package.json hosts/opencode/gui/plugin.toml
   git commit -m "Release ${tag}"
   git tag -a ${tag} -m "${tag}"
   git push origin main ${tag}

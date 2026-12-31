@@ -551,7 +551,6 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
 
   const activeSummary = workspaces.find((entry) => entry.path === activeWorkspace) ?? null;
   const mcpHttpUrl = info?.mcpHttpUrl ?? 'http://127.0.0.1:4317/mcp';
-  const cliPath = info?.cliPath ?? 'codebase-breadboard';
   const hasLiveMcp = activeHttpSessions > 0 || workspaces.some((w) => w.mcpActive);
 
   const mcpConfigs: Record<McpConfigTab, { readonly pathHint: string; readonly json: string }> = {
@@ -576,8 +575,8 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
         {
           mcpServers: {
             breadboard: {
-              command: 'node',
-              args: [cliPath, 'mcp'],
+              command: 'npx',
+              args: ['-y', 'codebase-breadboard', 'mcp'],
             },
           },
         },

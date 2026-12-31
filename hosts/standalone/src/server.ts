@@ -41,7 +41,20 @@ import {
 } from './storage-root.js';
 import { WorkspaceFileWatcher } from './watcher.js';
 
-export const STANDALONE_VERSION = '0.1.1';
+function readStandalonePackageVersion(): string {
+  try {
+    const pkgPath = resolve(dirname(fileURLToPath(import.meta.url)), '../package.json');
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+    if (typeof parsed.version === 'string' && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fallback if package.json cannot be resolved in a synthetic test harness
+  }
+  return '0.1.1';
+}
+
+export const STANDALONE_VERSION = readStandalonePackageVersion();
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_RECENT_MCP_ACTIVITY = 25;
 

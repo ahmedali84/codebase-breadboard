@@ -50,17 +50,15 @@
         "codebase-breadboard": "./dist/cli.js",
         "breadboard": "./dist/cli.js",
       },
-      "dependencies": {
+      "devDependencies": {
         "@breadboard/core": "workspace:*",
         "@breadboard/mcp-app": "workspace:*",
         "@breadboard/ui": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.12.0",
-        "react": "^19.0.0",
-        "react-dom": "^19.0.0",
-      },
-      "devDependencies": {
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
       },
     },
     "packages/core": {

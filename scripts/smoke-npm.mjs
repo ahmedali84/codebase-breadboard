@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Automated headless smoke test for the published npm packages
-// (`dsh-breadboard-graph` and `opencode-breadboard`) in a clean temporary
+// (`dsh-breadboard-graph`, `opencode-breadboard`, and `codebase-breadboard`) in a clean temporary
 // sandbox — leaves your local symlinked DSH and OpenCode setups untouched.
 //
 // Usage:
@@ -142,6 +142,7 @@ try {
   // 1. Live registry metadata checks
   const dshMeta = await fetchNpmMeta('dsh-breadboard-graph', requestedVersion);
   const ocMeta = await fetchNpmMeta('opencode-breadboard', requestedVersion);
+  const saMeta = await fetchNpmMeta('codebase-breadboard', requestedVersion);
 
   if (dshMeta.main !== './dist/index.js') {
     throw new Error(`dsh-breadboard-graph main expected "./dist/index.js", got ${JSON.stringify(dshMeta.main)}`);
@@ -162,15 +163,32 @@ try {
   }
   pass(`npm registry metadata for opencode-breadboard@${ocMeta.version}`);
 
+  if (saMeta.bin?.['codebase-breadboard'] !== './dist/cli.js' && saMeta.bin?.['codebase-breadboard'] !== 'dist/cli.js') {
+    throw new Error(`codebase-breadboard bin expected "./dist/cli.js", got ${JSON.stringify(saMeta.bin)}`);
+  }
+  if (saMeta.dependencies && Object.keys(saMeta.dependencies).length > 0) {
+    throw new Error(`codebase-breadboard should have zero runtime dependencies, got ${Object.keys(saMeta.dependencies).join(', ')}`);
+  }
+  pass(`npm registry metadata for codebase-breadboard@${saMeta.version}`);
+
   // 2. Clean isolated install from live npm registry
   const installDir = join(sandboxRoot, 'install-check');
   Bun.spawnSync(['mkdir', '-p', installDir]);
   writeFileSync(join(installDir, 'package.json'), JSON.stringify({ name: 'breadboard-smoke', private: true }, null, 2));
 
-  run('bun', ['add', `dsh-breadboard-graph@${dshMeta.version}`, `opencode-breadboard@${ocMeta.version}`], {
-    cwd: installDir,
-  });
-  pass(`isolated bun add from npm (dsh@${dshMeta.version}, opencode@${ocMeta.version})`);
+  run(
+    'bun',
+    [
+      'add',
+      `dsh-breadboard-graph@${dshMeta.version}`,
+      `opencode-breadboard@${ocMeta.version}`,
+      `codebase-breadboard@${saMeta.version}`,
+    ],
+    {
+      cwd: installDir,
+    },
+  );
+  pass(`isolated bun add from npm (dsh@${dshMeta.version}, opencode@${ocMeta.version}, standalone@${saMeta.version})`);
 
   // 3. Verify packaged files + runtime exports for DSH
   const dshInstalledDir = join(installDir, 'node_modules/dsh-breadboard-graph');
@@ -239,6 +257,74 @@ try {
     throw new Error(`Unexpected OpenCode server export: ${JSON.stringify(ocMod.default)}`);
   }
   pass('npm-installed opencode-breadboard files, Host.resolve, and server module');
+
+  // 4b. Verify packaged files + zero-dependency Node CLI execution for standalone codebase-breadboard
+  const saInstalledDir = join(installDir, 'node_modules/codebase-breadboard');
+  for (const rel of [
+    'package.json',
+    'README.md',
+    'dist/cli.js',
+    'dist/app.js',
+    'dist/app.html',
+    'dist/index.html',
+    'dist/manifest.json',
+  ]) {
+    assertFileExists(saInstalledDir, rel);
+  }
+  assertFileAbsent(saInstalledDir, 'src');
+  assertFileAbsent(saInstalledDir, 'test');
+
+  const saCli = join(saInstalledDir, 'dist/cli.js');
+  const saVerOut = run('node', [saCli, '--version'], { timeoutMs: 10_000 }).trim();
+  if (saVerOut !== saMeta.version) {
+    throw new Error(`codebase-breadboard --version expected ${saMeta.version}, got ${JSON.stringify(saVerOut)}`);
+  }
+
+  const saDataDir = join(sandboxRoot, 'standalone-data');
+  const saProc = spawn('node', [saCli, 'mcp', '--port', '0', '--data-dir', saDataDir], {
+    env: baseEnv,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let saStdout = '';
+  let saStderr = '';
+  saProc.stdout.on('data', (d) => {
+    saStdout += String(d);
+  });
+  saProc.stderr.on('data', (d) => {
+    saStderr += String(d);
+  });
+  const saLockFile = join(saDataDir, 'daemon.json');
+  const saDeadline = Date.now() + 5000;
+  while (!existsSync(saLockFile) && Date.now() < saDeadline) {
+    await Bun.sleep(40);
+  }
+  if (!existsSync(saLockFile)) {
+    saProc.kill();
+    throw new Error(`npm codebase-breadboard mcp did not create daemon.json: ${saStderr}`);
+  }
+  const saLock = JSON.parse(readFileSync(saLockFile, 'utf8'));
+  const saHealth = await fetch(`http://${saLock.host}:${saLock.port}/api/health`);
+  if (!saHealth.ok) {
+    saProc.kill();
+    throw new Error(`npm codebase-breadboard /api/health returned HTTP ${saHealth.status}`);
+  }
+  saProc.stdin.end();
+  const saExit = await new Promise((resolveExit, rejectExit) => {
+    const t = setTimeout(() => {
+      saProc.kill();
+      rejectExit(new Error('npm codebase-breadboard mcp did not exit on stdin EOF'));
+    }, 4000);
+    saProc.on('exit', (code) => {
+      clearTimeout(t);
+      resolveExit(code);
+    });
+  });
+  if (saExit !== 0 || saStdout.length > 0 || existsSync(saLockFile)) {
+    throw new Error(
+      `npm codebase-breadboard mcp shutdown anomaly: exit=${saExit} stdout=${JSON.stringify(saStdout)} stderr=${JSON.stringify(saStderr)} lockExists=${existsSync(saLockFile)}`,
+    );
+  }
+  pass(`npm-installed codebase-breadboard@${saMeta.version} files, --version, and mcp auto-start/EOF shutdown`);
 
   // 5. Optional live harness CLI checks when dsh / opencode are installed locally
   if (!skipCli) {

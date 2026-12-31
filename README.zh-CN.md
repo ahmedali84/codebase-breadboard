@@ -4,6 +4,7 @@
   <a href="https://ahmedali84.github.io/codebase-breadboard/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-Live_Demo-10b981" alt="在线交互式演示" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml"><img src="https://github.com/ahmedali84/codebase-breadboard/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ahmedali84/codebase-breadboard/releases"><img src="https://img.shields.io/github/v/release/ahmedali84/codebase-breadboard?label=release" alt="Latest Release" /></a>
+  <a href="https://www.npmjs.com/package/codebase-breadboard"><img src="https://img.shields.io/npm/v/codebase-breadboard?label=npm%20Standalone&color=0284c7" alt="npm: codebase-breadboard" /></a>
   <a href="https://www.npmjs.com/package/dsh-breadboard-graph"><img src="https://img.shields.io/npm/v/dsh-breadboard-graph?label=npm%20DSH&color=2563eb" alt="npm: dsh-breadboard-graph" /></a>
   <a href="https://www.npmjs.com/package/opencode-breadboard"><img src="https://img.shields.io/npm/v/opencode-breadboard?label=npm%20OpenCode&color=7c3aed" alt="npm: opencode-breadboard" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT" /></a>
@@ -18,7 +19,7 @@
 </details>
 </div>
 
-面向 AI 编程 Harness 右侧边栏的代码库可视化插件（支持 **DeepSeek Harness** 与 **OpenCode Desktop**），底层由 [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp) 驱动。
+面向 AI 编程 Harness 的代码库可视化工具——提供**独立应用 + MCP Server**（支持 **Antigravity Desktop/CLI**、Claude Code、Cursor、Codex 及任意 MCP Harness）以及 **DeepSeek Harness**、**OpenCode Desktop** 原生右侧边栏插件，底层由 [codebase-memory-mcp (CBM)](https://github.com/DeusData/codebase-memory-mcp) 驱动。
 
 ## 概览
 
@@ -138,6 +139,23 @@ curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/i
 
 ### 2. 安装到你的 Harness
 
+#### 独立应用与任意 MCP Harness *（Antigravity Desktop/CLI、Claude Code、Cursor、Codex 等）*
+
+需要 Node.js `>= 22.5`。只需在你的 Harness MCP 配置中添加一次 [`codebase-breadboard`](https://www.npmjs.com/package/codebase-breadboard)（Antigravity 配置文件路径为 `~/.gemini/config/mcp_config.json`）：
+
+```json
+{
+  "mcpServers": {
+    "breadboard": {
+      "command": "npx",
+      "args": ["-y", "codebase-breadboard", "mcp"]
+    }
+  }
+}
+```
+
+每当 Harness 启动时，Breadboard 会在后台静默启动（或附着到）本地 Web/PWA 界面 `http://127.0.0.1:4317`（不会自动弹出浏览器标签页）；将其加入书签或安装为独立浏览器应用窗口后即可随时打开，并支持 **Follow MCP**、实时 Diff 监听与内置代码/Diff 预览面板。你也可以直接运行 `npx codebase-breadboard /path/to/repo` 手动启动。更多 `--headless`、远程 `--host 0.0.0.0` 与 Streamable HTTP（`/mcp`）配置详见 [`hosts/standalone/README.md`](hosts/standalone/README.md)。
+
 #### DeepSeek Harness (DSH `>=0.2.2-rc.1`)
 
 直接从 npm 安装 [`dsh-breadboard-graph`](https://www.npmjs.com/package/dsh-breadboard-graph)：
@@ -176,6 +194,7 @@ bun run build
 
 *（如需同时运行完整测试套件与构建产物校验，可将 `bun run build` 替换为 `bun run verify`。也可直接从 [GitHub Releases](https://github.com/ahmedali84/codebase-breadboard/releases) 下载预构建的 `.tgz` 插件包。）*
 
+- **独立应用 / MCP：** 运行 `bun run standalone -- /path/to/repo`（或将 MCP stdio 指向 `node /path/to/codebase-breadboard/hosts/standalone/dist/cli.js mcp`）。
 - **DSH：** 链接本地构建目录：
   ```sh
   dsh plugin --profile web add /path/to/codebase-breadboard/hosts/dsh

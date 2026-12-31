@@ -61,6 +61,11 @@ const INSTALL_COMMANDS = [
     label: '2b. OpenCode Desktop (Rune >= 2.6.4)',
     command: 'opencode plugin add opencode-breadboard',
   },
+  {
+    id: 'standalone',
+    label: '2c. Standalone App / Antigravity / Any MCP Harness',
+    command: 'npx codebase-breadboard .',
+  },
 ] as const;
 
 export interface DemoAppProps {

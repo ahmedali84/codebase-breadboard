@@ -2,8 +2,19 @@
   "name": "codebase-breadboard",
   "version": "0.1.1",
   "license": "MIT",
-  "private": true,
-  "description": "Standalone Codebase Breadboard web app and MCP server (Streamable HTTP + Stdio) powered by codebase-memory-mcp (CBM).",
+  "description": "Standalone Codebase Breadboard web/PWA visualizer and MCP server (Streamable HTTP + Stdio) for Antigravity, Claude Code, Cursor, and any MCP harness — powered by codebase-memory-mcp (CBM).",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmedali84/codebase-breadboard.git",
+    "directory": "hosts/standalone"
+  },
+  "homepage": "https://github.com/ahmedali84/codebase-breadboard#readme",
+  "bugs": {
+    "url": "https://github.com/ahmedali84/codebase-breadboard/issues"
+  },
   "type": "module",
   "bin": {
     "codebase-breadboard": "./dist/cli.js",
@@ -20,16 +31,28 @@
   "engines": {
     "node": ">=22.5.0"
   },
-  "dependencies": {
+  "keywords": [
+    "codebase-breadboard",
+    "breadboard",
+    "mcp",
+    "mcp-server",
+    "mcp-apps",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "codebase-memory-mcp",
+    "codebase-visualization",
+    "knowledge-graph",
+    "code-analysis"
+  ],
+  "devDependencies": {
     "@breadboard/core": "workspace:*",
     "@breadboard/mcp-app": "workspace:*",
     "@breadboard/ui": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.12.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
-  },
-  "devDependencies": {
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
   }
 }

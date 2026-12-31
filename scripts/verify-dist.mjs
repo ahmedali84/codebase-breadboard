@@ -688,9 +688,22 @@ function verifyDemo() {
 async function verifyStandalone() {
   const pkg = JSON.parse(readProjectFile('hosts/standalone/package.json'));
 
-  check('hosts/standalone/package.json stays private during local validation', () => {
-    if (pkg.private !== true) {
-      throw new Error('hosts/standalone/package.json must set "private": true for now');
+  check('Standalone package is publishable (private is not true, access public)', () => {
+    if (pkg.private === true) {
+      throw new Error('hosts/standalone/package.json must not set "private": true');
+    }
+    if (pkg.publishConfig?.access !== 'public') {
+      throw new Error('hosts/standalone/package.json must set publishConfig.access to "public"');
+    }
+    if (pkg.bin?.['codebase-breadboard'] !== './dist/cli.js') {
+      throw new Error('hosts/standalone/package.json bin["codebase-breadboard"] must point to ./dist/cli.js');
+    }
+  });
+  check('Standalone package declares zero runtime dependencies', () => {
+    if (pkg.dependencies && Object.keys(pkg.dependencies).length > 0) {
+      throw new Error(
+        `expected zero runtime dependencies, got ${Object.keys(pkg.dependencies).join(', ')}`,
+      );
     }
   });
   check('hosts/standalone/dist/cli.js exists with node shebang and runs --version without hanging on open stdin', () => {

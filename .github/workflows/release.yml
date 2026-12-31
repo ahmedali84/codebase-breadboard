@@ -38,6 +38,7 @@ jobs:
               ["package.json", JSON.parse(readFileSync("package.json", "utf8")).version],
               ["hosts/dsh/package.json", JSON.parse(readFileSync("hosts/dsh/package.json", "utf8")).version],
               ["hosts/opencode/package.json", JSON.parse(readFileSync("hosts/opencode/package.json", "utf8")).version],
+              ["hosts/standalone/package.json", JSON.parse(readFileSync("hosts/standalone/package.json", "utf8")).version],
               ["hosts/opencode/gui/plugin.toml", Bun.TOML.parse(readFileSync("hosts/opencode/gui/plugin.toml", "utf8")).version],
             ];
             for (const [file, actual] of checks) {
@@ -62,9 +63,11 @@ jobs:
 
           (cd hosts/dsh && bun pm pack --destination "${OUT_DIR}")
           (cd hosts/opencode && bun pm pack --destination "${OUT_DIR}")
+          (cd hosts/standalone && bun pm pack --destination "${OUT_DIR}")
 
           DSH_TGZ="${OUT_DIR}/dsh-breadboard-graph-${VERSION}.tgz"
           OC_TGZ="${OUT_DIR}/opencode-breadboard-${VERSION}.tgz"
+          SA_TGZ="${OUT_DIR}/codebase-breadboard-${VERSION}.tgz"
 
           echo "=== Verifying ${DSH_TGZ} ==="
           DSH_LIST="$(tar -tzf "${DSH_TGZ}")"
@@ -80,6 +83,13 @@ jobs:
             echo "${OC_LIST}" | grep -Fxq "${required}" || { echo "Missing ${required} in ${OC_TGZ}"; exit 1; }
           done
 
+          echo "=== Verifying ${SA_TGZ} ==="
+          SA_LIST="$(tar -tzf "${SA_TGZ}")"
+          echo "${SA_LIST}"
+          for required in package/package.json package/dist/cli.js package/dist/app.js package/dist/app.html package/dist/index.html package/dist/manifest.json package/README.md; do
+            echo "${SA_LIST}" | grep -Fxq "${required}" || { echo "Missing ${required} in ${SA_TGZ}"; exit 1; }
+          done
+
       - name: Publish or update GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,15 +99,16 @@ jobs:
           OUT_DIR="${RUNNER_TEMP}/release-assets"
           DSH_TGZ="${OUT_DIR}/dsh-breadboard-graph-${VERSION}.tgz"
           OC_TGZ="${OUT_DIR}/opencode-breadboard-${VERSION}.tgz"
+          SA_TGZ="${OUT_DIR}/codebase-breadboard-${VERSION}.tgz"
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${DSH_TGZ}" "${OC_TGZ}" --clobber
+            gh release upload "${TAG}" "${DSH_TGZ}" "${OC_TGZ}" "${SA_TGZ}" --clobber
           else
             EXTRA_ARGS=()
             if [[ "${TAG}" == *-* ]]; then
               EXTRA_ARGS+=(--prerelease)
             fi
-            gh release create "${TAG}" "${DSH_TGZ}" "${OC_TGZ}" \
+            gh release create "${TAG}" "${DSH_TGZ}" "${OC_TGZ}" "${SA_TGZ}" \
               --verify-tag \
               --title "${TAG}" \
               --generate-notes \
@@ -119,7 +130,10 @@ jobs:
           fi
 
           STAGED=()
-          for spec in "dsh-breadboard-graph:${OUT_DIR}/dsh-breadboard-graph-${VERSION}.tgz" "opencode-breadboard:${OUT_DIR}/opencode-breadboard-${VERSION}.tgz"; do
+          for spec in \
+            "dsh-breadboard-graph:${OUT_DIR}/dsh-breadboard-graph-${VERSION}.tgz" \
+            "opencode-breadboard:${OUT_DIR}/opencode-breadboard-${VERSION}.tgz" \
+            "codebase-breadboard:${OUT_DIR}/codebase-breadboard-${VERSION}.tgz"; do
             PKG="${spec%%:*}"
             TGZ="${spec#*:}"
             if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
