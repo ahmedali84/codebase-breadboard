@@ -1,6 +1,6 @@
 {
   "name": "codebase-breadboard",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "description": "Standalone Codebase Breadboard web/PWA visualizer and MCP server (Streamable HTTP + Stdio) for Antigravity, Claude Code, Cursor, and any MCP harness — powered by codebase-memory-mcp (CBM).",
   "publishConfig": {
