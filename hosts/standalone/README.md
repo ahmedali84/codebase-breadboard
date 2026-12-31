@@ -28,19 +28,9 @@ If Breadboard is already running, invoking `bun run standalone -- /another/repo`
 
 Add Breadboard to `~/.gemini/config/mcp_config.json` using **either** transport:
 
-### Option 1: Streamable HTTP *(recommended while the standalone UI is running)*
+### Option 1: Stdio *(recommended — zero-friction startup)*
 
-```json
-{
-  "mcpServers": {
-    "breadboard": {
-      "url": "http://127.0.0.1:4317/mcp"
-    }
-  }
-}
-```
-
-### Option 2: Stdio *(works even when the UI is closed, and live-syncs whenever the UI is open)*
+Configure once and forget it: whenever Antigravity starts the MCP server, `cli.js mcp` **silently** attaches to an already-running Breadboard UI server or starts one on `http://127.0.0.1:4317` (never popping open browser tabs, and shutting down cleanly when your sessions exit). Bookmark `http://127.0.0.1:4317` or install it once as a browser PWA app window — it stays live and auto-reconnects across restarts.
 
 ```json
 {
@@ -48,6 +38,20 @@ Add Breadboard to `~/.gemini/config/mcp_config.json` using **either** transport:
     "breadboard": {
       "command": "node",
       "args": ["/path/to/codebase-breadboard/hosts/standalone/dist/cli.js", "mcp"]
+    }
+  }
+}
+```
+
+Pass `"--headless"` (or `BREADBOARD_NO_UI=1`) if you want MCP-only mode without starting the local UI server, or `"--host", "0.0.0.0"` for remote VPS/VPN access.
+
+### Option 2: Streamable HTTP *(connect directly to a manually started server)*
+
+```json
+{
+  "mcpServers": {
+    "breadboard": {
+      "url": "http://127.0.0.1:4317/mcp"
     }
   }
 }

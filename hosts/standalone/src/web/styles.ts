@@ -190,6 +190,20 @@ html, body, #root {
   color: #bbf7d0;
 }
 
+.bbs-reconnecting-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .bbs-stage {
   flex: 1;
   min-height: 0;
@@ -620,6 +634,12 @@ html, body, #root {
   text-align: center;
   color: var(--bbs-text-muted);
   font-size: 13px;
+}
+
+.bbs-status-sub {
+  font-size: 11.5px;
+  color: var(--bbs-text-subtle);
+  max-width: 360px;
 }
 
 @media (max-width: 720px) {

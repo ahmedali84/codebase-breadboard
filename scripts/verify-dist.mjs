@@ -6,8 +6,9 @@
 // `bun run verify` (also used by the pre-commit hook and CI).
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
@@ -684,7 +685,7 @@ function verifyDemo() {
   });
 }
 
-function verifyStandalone() {
+async function verifyStandalone() {
   const pkg = JSON.parse(readProjectFile('hosts/standalone/package.json'));
 
   check('hosts/standalone/package.json stays private during local validation', () => {
@@ -730,6 +731,67 @@ function verifyStandalone() {
       throw new Error('hosts/standalone/dist/manifest.json must declare display: "standalone"');
     }
   });
+  await checkAsync(
+    'hosts/standalone/dist/cli.js mcp silently starts UI server, emits zero stdout noise, and exits cleanly on stdin EOF',
+    async () => {
+      const tmpDataDir = mkdtempSync(join(tmpdir(), 'bb-verify-mcp-'));
+      try {
+        const proc = Bun.spawn(
+          [
+            process.execPath,
+            resolve(rootDir, 'hosts/standalone/dist/cli.js'),
+            'mcp',
+            '--port',
+            '0',
+            '--data-dir',
+            tmpDataDir,
+          ],
+          { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
+        );
+
+        const lockFile = join(tmpDataDir, 'daemon.json');
+        const deadline = Date.now() + 5000;
+        while (!existsSync(lockFile) && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        if (!existsSync(lockFile)) {
+          proc.kill();
+          throw new Error('cli.js mcp did not write daemon.json within 5s');
+        }
+        const lock = JSON.parse(readFileSync(lockFile, 'utf8'));
+        const health = await fetch(`http://${lock.host}:${lock.port}/api/health`);
+        if (!health.ok) {
+          proc.kill();
+          throw new Error(`embedded UI health check returned HTTP ${health.status}`);
+        }
+
+        // Closing stdin must shut down the embedded HTTP server cleanly with zero zombie process
+        proc.stdin.end();
+        const exitCode = await Promise.race([
+          proc.exited,
+          new Promise((_, reject) =>
+            setTimeout(() => {
+              proc.kill();
+              reject(new Error('cli.js mcp did not exit within 4s after stdin EOF'));
+            }, 4000),
+          ),
+        ]);
+        const stdoutText = await new Response(proc.stdout).text();
+        if (exitCode !== 0) {
+          const stderrText = await new Response(proc.stderr).text();
+          throw new Error(`cli.js mcp exited with code ${exitCode}: ${stderrText}`);
+        }
+        if (stdoutText.length > 0) {
+          throw new Error(`cli.js mcp polluted stdout before JSON-RPC: ${JSON.stringify(stdoutText)}`);
+        }
+        if (existsSync(lockFile)) {
+          throw new Error('cli.js mcp left stale daemon.json after clean shutdown');
+        }
+      } finally {
+        rmSync(tmpDataDir, { recursive: true, force: true });
+      }
+    },
+  );
   check('Standalone package "files" whitelist resolves all declared entries on disk', () => {
     assertPackageFilesExist('hosts/standalone', pkg);
   });
@@ -739,7 +801,7 @@ for (const target of targets) {
   if (target === 'dsh') verifyDsh();
   else if (target === 'opencode') await verifyOpencode();
   else if (target === 'demo') verifyDemo();
-  else if (target === 'standalone') verifyStandalone();
+  else if (target === 'standalone') await verifyStandalone();
   else {
     console.error(`Unknown verify target: ${target}`);
     process.exit(1);

@@ -53,6 +53,12 @@ export interface StandaloneServerOptions {
   readonly staticDir?: string;
   readonly cliPath?: string;
   readonly internalToken?: string;
+  /**
+   * Optional shared `BreadboardService` owned by the caller (for example, an
+   * embedded UI server hosted inside `cli.js mcp`). When supplied, `close()`
+   * does NOT dispose this service.
+   */
+  readonly service?: BreadboardService;
   readonly detectEnvironment?: BreadboardEngineOptions['detectEnvironment'];
   readonly watcherDebounceMs?: number;
   readonly loadAppHtml?: () => string;
@@ -67,6 +73,11 @@ export interface StandaloneServerHandle {
   readonly internalToken: string;
   readonly server: Server;
   readonly service: BreadboardService;
+  /** Deliver an in-process MCP activity event directly (used by embedded stdio bridge). */
+  recordExternalMcpActivity(
+    transport: 'http' | 'stdio',
+    event: BreadboardMcpActivityEvent,
+  ): McpActivityRecord;
   close(): Promise<void>;
 }
 
@@ -253,10 +264,13 @@ export async function startStandaloneServer(
     recordOpenedWorkspace(dataRoot, options.initialWorkspace, { setActive: true });
   }
 
-  const service = new BreadboardService({
-    dataRoot,
-    detectEnvironment: options.detectEnvironment,
-  });
+  const ownsService = !options.service;
+  const service =
+    options.service ??
+    new BreadboardService({
+      dataRoot,
+      detectEnvironment: options.detectEnvironment,
+    });
 
   let settings: StandaloneSettings = readStandaloneSettings(dataRoot);
   const mcpPresence = new Map<string, McpWorkspacePresence>();
@@ -410,11 +424,13 @@ export async function startStandaloneServer(
       }
 
       let transportRef: StreamableHTTPServerTransport;
+      const sessionUiUrl = requestBaseUrl(req);
       const mcpHandle = createBreadboardMcpServer({
         dataRoot,
         service,
         defaultWorkspacePath: activeWorkspace ?? undefined,
         loadAppHtml: defaultLoadAppHtml,
+        getUiUrl: () => sessionUiUrl,
         onToolActivity: (event) => {
           recordMcpActivity('http', event);
         },
@@ -823,6 +839,9 @@ export async function startStandaloneServer(
     internalToken,
     server,
     service,
+    recordExternalMcpActivity(transport, event) {
+      return recordMcpActivity(transport, event);
+    },
     async close() {
       watcher.dispose();
       for (const client of sseClients) {
@@ -840,8 +859,13 @@ export async function startStandaloneServer(
       }
       mcpSessions.clear();
       await Promise.all(closePromises);
-      service.dispose();
-      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      if (ownsService) {
+        service.dispose();
+      }
+      await new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+        server.closeAllConnections?.();
+      });
     },
   };
 }

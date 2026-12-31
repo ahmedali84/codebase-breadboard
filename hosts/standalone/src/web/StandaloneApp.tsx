@@ -102,9 +102,10 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
     initialInfo?.activeHttpSessions ?? 0,
   );
   const [sseConnected, setSseConnected] = React.useState<boolean>(false);
+  const [hasConnectedOnce, setHasConnectedOnce] = React.useState<boolean>(false);
   const [theme, setTheme] = React.useState<ThemeMode>(resolveInitialTheme);
   const [popover, setPopover] = React.useState<OpenPopover>(null);
-  const [mcpTab, setMcpTab] = React.useState<McpConfigTab>('antigravity-http');
+  const [mcpTab, setMcpTab] = React.useState<McpConfigTab>('antigravity-stdio');
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
 
   const [pathInput, setPathInput] = React.useState<string>('');
@@ -133,6 +134,7 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
   const headerRef = React.useRef<HTMLElement | null>(null);
   const popoverRef = React.useRef<HTMLDivElement | null>(null);
   const pathInputRef = React.useRef<HTMLInputElement | null>(null);
+  const wasSseDisconnectedRef = React.useRef<boolean>(false);
 
   React.useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -143,28 +145,40 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
     }
   }, [theme]);
 
+  const hydrateServerInfo = React.useCallback(async () => {
+    const data = await client.getInfo();
+    setInfo(data);
+    setLoadError(null);
+    setHasConnectedOnce(true);
+    setActiveWorkspace((current) => current ?? data.activeWorkspace);
+    setWorkspaces(data.workspaces);
+    setSettings(data.settings);
+    setRecentActivity(data.recentMcpActivity);
+    setActiveHttpSessions(data.activeHttpSessions);
+  }, [client]);
+
   // Initial server info hydration
   React.useEffect(() => {
     if (initialInfo) return;
     let cancelled = false;
-    client
-      .getInfo()
-      .then((data) => {
-        if (cancelled) return;
-        setInfo(data);
-        setActiveWorkspace(data.activeWorkspace);
-        setWorkspaces(data.workspaces);
-        setSettings(data.settings);
-        setRecentActivity(data.recentMcpActivity);
-        setActiveHttpSessions(data.activeHttpSessions);
-      })
-      .catch((err) => {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
-      });
+    void hydrateServerInfo().catch((err) => {
+      if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
+    });
     return () => {
       cancelled = true;
     };
-  }, [client, initialInfo]);
+  }, [hydrateServerInfo, initialInfo]);
+
+  // Auto-reconnect polling when initial load fails (e.g., bookmark opened while harness is starting)
+  React.useEffect(() => {
+    if (initialInfo || !loadError) return;
+    const timer = window.setInterval(() => {
+      void hydrateServerInfo().catch(() => {
+        // Keep retrying quietly until the server responds
+      });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hydrateServerInfo, initialInfo, loadError]);
 
   // Close preview when active workspace changes so we never display files from a previous repo
   React.useEffect(() => {
@@ -286,8 +300,27 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
     if (initialInfo || typeof EventSource === 'undefined') return;
     const source = new EventSource('/api/events');
 
-    source.onopen = () => setSseConnected(true);
-    source.onerror = () => setSseConnected(false);
+    source.onopen = () => {
+      setSseConnected(true);
+      setHasConnectedOnce(true);
+      if (wasSseDisconnectedRef.current) {
+        wasSseDisconnectedRef.current = false;
+        void hydrateServerInfo()
+          .then(() => {
+            if (boundRefreshRef.current) {
+              client.markNextRefreshSoft();
+              boundRefreshRef.current();
+            }
+          })
+          .catch(() => {
+            // ignore transient reconnect hiccup
+          });
+      }
+    };
+    source.onerror = () => {
+      setSseConnected(false);
+      wasSseDisconnectedRef.current = true;
+    };
     source.onmessage = (msg) => {
       try {
         const event = JSON.parse(msg.data) as StandaloneSseEvent;
@@ -360,7 +393,7 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       source.close();
       setSseConnected(false);
     };
-  }, [client, initialInfo, selectWorkspace]);
+  }, [client, hydrateServerInfo, initialInfo, selectWorkspace]);
 
   // Global Cmd/Ctrl+K shortcut for Workspace Switcher
   React.useEffect(() => {
@@ -537,7 +570,8 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
       ),
     },
     'antigravity-stdio': {
-      pathHint: 'Add to ~/.gemini/config/mcp_config.json (auto-spawns even when UI is closed; syncs live when open):',
+      pathHint:
+        'Add once to ~/.gemini/config/mcp_config.json (recommended: silently starts or attaches to this local UI server whenever your harness runs — never auto-opens browser tabs; pass --headless to disable UI):',
       json: JSON.stringify(
         {
           mcpServers: {
@@ -610,6 +644,16 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
         </div>
 
         <div className="bbs-right">
+          {hasConnectedOnce && !sseConnected ? (
+            <span
+              className="bbs-reconnecting-pill"
+              role="status"
+              title="Server stopped or switching sessions — reconnecting automatically"
+            >
+              Reconnecting…
+            </span>
+          ) : null}
+
           <button
             type="button"
             className="bbs-btn"
@@ -941,7 +985,17 @@ export function StandaloneApp({ initialInfo = null }: StandaloneAppProps) {
           <div className="bbp-board-slot">
             {loadError ? (
               <div className="bbs-status-screen" role="alert">
-                <div>Could not connect to Breadboard server: {loadError}</div>
+                <div>Waiting for Breadboard server ({loadError})…</div>
+                <div className="bbs-status-sub">
+                  Reconnecting automatically once your harness or standalone server is running.
+                </div>
+                <button
+                  type="button"
+                  className="bbs-action-btn"
+                  onClick={() => void hydrateServerInfo().catch(() => {})}
+                >
+                  Retry now
+                </button>
               </div>
             ) : (
               <BreadboardApp host={host} />

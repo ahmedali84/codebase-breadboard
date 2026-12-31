@@ -23,6 +23,7 @@ interface ParsedArgs {
   readonly port: number;
   readonly dataDir: string | null;
   readonly noOpen: boolean;
+  readonly headless: boolean;
 }
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -33,6 +34,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
   let port = Number.isInteger(envPort) && envPort >= 0 ? envPort : DEFAULT_STANDALONE_PORT;
   let dataDir: string | null = null;
   let noOpen = false;
+  let headless = false;
 
   const args = [...argv];
   if (args[0] === 'mcp') {
@@ -52,6 +54,10 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     }
     if (arg === '--no-open') {
       noOpen = true;
+      continue;
+    }
+    if (arg === '--headless') {
+      headless = true;
       continue;
     }
     if (arg.startsWith('--port=')) {
@@ -103,7 +109,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     }
   }
 
-  return { mode, workspaceArg, host, port, dataDir, noOpen };
+  return { mode, workspaceArg, host, port, dataDir, noOpen, headless };
 }
 
 function printHelp(): void {
@@ -111,14 +117,15 @@ function printHelp(): void {
 
 Usage:
   codebase-breadboard [workspace-dir] [options]   Start standalone web app + Streamable HTTP MCP server
-  codebase-breadboard mcp [options]               Run stdio MCP server (connects to running UI if open)
+  codebase-breadboard mcp [options]               Run stdio MCP server (silently starts/attaches UI server)
 
 Options:
   --port <port>          HTTP/MCP port (default: ${DEFAULT_STANDALONE_PORT}, env: BREADBOARD_PORT)
   --host <host>          Bind address (default: ${DEFAULT_STANDALONE_HOST}, env: BREADBOARD_HOST)
   --data-dir <dir>       Isolated Breadboard data directory (env: BREADBOARD_DATA_DIR)
   --workspace <dir>      Initial/default workspace directory
-  --no-open              Do not automatically open the browser
+  --no-open              Do not automatically open the browser (UI mode)
+  --headless             MCP stdio only — do not auto-start the local Web UI server (env: BREADBOARD_NO_UI=1)
   -v, --version          Print version
   -h, --help             Show this help
 `);
@@ -190,6 +197,10 @@ async function main(): Promise<void> {
       dataRoot,
       defaultWorkspacePath: canonicalWorkspace ?? undefined,
       staticDir,
+      cliPath: entryPath,
+      host: parsed.host,
+      port: parsed.port,
+      headless: parsed.headless,
     });
     return;
   }

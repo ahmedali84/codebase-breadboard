@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   buildUnifiedDiffFromTexts,
@@ -23,13 +25,25 @@ import {
   startStandaloneServer,
   type StandaloneServerHandle,
 } from '../src/server.js';
-import { notifyRunningDaemon } from '../src/stdio-mcp.js';
-import { defaultStandaloneSettings, writeDaemonLock } from '../src/storage-root.js';
+import {
+  checkRunningDaemon,
+  createStandaloneStdioBridge,
+  notifyRunningDaemon,
+  type StandaloneStdioBridgeHandle,
+} from '../src/stdio-mcp.js';
+import {
+  daemonLockPath,
+  defaultStandaloneSettings,
+  readDaemonLock,
+  writeDaemonLock,
+} from '../src/storage-root.js';
 import { shouldIgnoreWatchedPath } from '../src/watcher.js';
 import { StandaloneApp } from '../src/web/StandaloneApp.js';
 
 const tempDirs: string[] = [];
 const handles: StandaloneServerHandle[] = [];
+const bridges: StandaloneStdioBridgeHandle[] = [];
+const rawServers: Server[] = [];
 
 function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -38,9 +52,20 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(async () => {
+  while (bridges.length > 0) {
+    const bridge = bridges.pop()!;
+    await bridge.close();
+  }
   while (handles.length > 0) {
     const handle = handles.pop()!;
     await handle.close();
+  }
+  while (rawServers.length > 0) {
+    const srv = rawServers.pop()!;
+    await new Promise<void>((resolveClose) => {
+      srv.close(() => resolveClose());
+      srv.closeAllConnections?.();
+    });
   }
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -655,5 +680,163 @@ describe('StandaloneServer HTTP API, Security, File Preview, Streamable HTTP MCP
     expect(html).toContain('bbs-stage');
     expect(html).toContain('bbs-frame');
     expect(html).toContain('bb-root');
+    expect(html).not.toContain('Reconnecting…');
+  });
+});
+
+describe('Stdio MCP silent UI auto-start, attach, failover, and headless mode', () => {
+  test('silently starts the local Web UI server, returns uiUrl in open_breadboard, and cleans up on close', async () => {
+    const dataRoot = makeTempDir('bb-sa-stdio-embed-data-');
+    const ws = makeTempDir('bb-sa-stdio-embed-ws-');
+
+    const bridge = createStandaloneStdioBridge({
+      dataRoot,
+      host: '127.0.0.1',
+      port: 0,
+      defaultWorkspacePath: ws,
+      failoverIntervalMs: 0,
+    });
+    bridges.push(bridge);
+
+    const status = await bridge.ensureUiServer();
+    expect(status.mode).toBe('embedded');
+    expect(status.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+
+    const lock = readDaemonLock(dataRoot);
+    expect(lock).not.toBeNull();
+    expect(`http://${lock!.host}:${lock!.port}`).toBe(status.url!);
+
+    const healthRes = await fetch(`${status.url}/api/health`);
+    expect(healthRes.status).toBe(200);
+
+    // Connect an MCP client in-memory and invoke open_breadboard -> should return uiUrl
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await bridge.mcpHandle.server.connect(serverTransport);
+    const client = new Client({ name: 'antigravity-test', version: '1.0.0' });
+    await client.connect(clientTransport);
+
+    const openRes = await client.callTool({
+      name: 'open_breadboard',
+      arguments: { workspacePath: ws },
+    });
+    const text = (openRes.content as Array<{ type: string; text?: string }>)
+      .map((c) => c.text ?? '')
+      .join('\n');
+    expect(text).toContain(`UI: ${status.url}`);
+    expect((openRes.structuredContent as { uiUrl?: string })?.uiUrl).toBe(status.url);
+
+    await client.close();
+    await bridge.close();
+
+    // Daemon lock is removed and server stops cleanly on close
+    expect(existsSync(daemonLockPath(dataRoot))).toBe(false);
+    expect(await checkRunningDaemon(dataRoot)).toBeNull();
+  });
+
+  test('attaches to an existing UI server and seamlessly fails over when the primary session exits', async () => {
+    const dataRoot = makeTempDir('bb-sa-stdio-failover-data-');
+
+    const bridgeA = createStandaloneStdioBridge({
+      dataRoot,
+      host: '127.0.0.1',
+      port: 0,
+      failoverIntervalMs: 0,
+    });
+    bridges.push(bridgeA);
+    const statusA = await bridgeA.ensureUiServer();
+    expect(statusA.mode).toBe('embedded');
+    const port = readDaemonLock(dataRoot)!.port;
+
+    // Second stdio session configured for the same dataRoot & port attaches instead of spawning a duplicate
+    const bridgeB = createStandaloneStdioBridge({
+      dataRoot,
+      host: '127.0.0.1',
+      port,
+      failoverIntervalMs: 0,
+    });
+    bridges.push(bridgeB);
+    const statusB = await bridgeB.ensureUiServer();
+    expect(statusB.mode).toBe('attached');
+    expect(statusB.url).toBe(statusA.url);
+
+    // Primary session closes -> daemon lock cleared -> Bridge B smoothly promotes to host the same port
+    await bridgeA.close();
+    expect(existsSync(daemonLockPath(dataRoot))).toBe(false);
+
+    const promoted = await bridgeB.ensureUiServer();
+    expect(promoted.mode).toBe('embedded');
+    expect(promoted.url).toBe(`http://127.0.0.1:${port}`);
+
+    const health = await fetch(`${promoted.url}/api/health`);
+    expect(health.status).toBe(200);
+
+    await bridgeB.close();
+    expect(existsSync(daemonLockPath(dataRoot))).toBe(false);
+  });
+
+  test('respects headless mode while still attaching when a UI daemon is already running', async () => {
+    const dataRoot = makeTempDir('bb-sa-stdio-headless-data-');
+
+    const headlessBridge = createStandaloneStdioBridge({
+      dataRoot,
+      host: '127.0.0.1',
+      port: 0,
+      headless: true,
+      failoverIntervalMs: 0,
+    });
+    bridges.push(headlessBridge);
+
+    const idleStatus = await headlessBridge.ensureUiServer();
+    expect(idleStatus.mode).toBe('headless');
+    expect(idleStatus.url).toBeNull();
+    expect(existsSync(daemonLockPath(dataRoot))).toBe(false);
+
+    // If a UI daemon IS running, headless still detects and attaches to it for live sync
+    const standalone = await startStandaloneServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataRoot,
+    });
+    handles.push(standalone);
+    writeDaemonLock(dataRoot, {
+      port: standalone.port,
+      host: '127.0.0.1',
+      pid: process.pid,
+      token: standalone.internalToken,
+      dataRoot: standalone.dataRoot,
+      startedAt: new Date().toISOString(),
+    });
+
+    const attachedStatus = await headlessBridge.ensureUiServer();
+    expect(attachedStatus.mode).toBe('attached');
+    expect(attachedStatus.url).toBe(standalone.url);
+  });
+
+  test('degrades cleanly to mcp-only mode if another unrelated process holds the UI port', async () => {
+    const dataRoot = makeTempDir('bb-sa-stdio-conflict-data-');
+
+    // Occupy an ephemeral port with a non-Breadboard HTTP server
+    const blocker = createServer((_req, res) => {
+      res.writeHead(200);
+      res.end('other app');
+    });
+    rawServers.push(blocker);
+    await new Promise<void>((resolveListen) => blocker.listen(0, '127.0.0.1', resolveListen));
+    const addr = blocker.address();
+    const occupiedPort = typeof addr === 'object' && addr ? addr.port : 0;
+    expect(occupiedPort).toBeGreaterThan(0);
+
+    const bridge = createStandaloneStdioBridge({
+      dataRoot,
+      host: '127.0.0.1',
+      port: occupiedPort,
+      failoverIntervalMs: 0,
+    });
+    bridges.push(bridge);
+
+    const status = await bridge.ensureUiServer();
+    expect(status.mode).toBe('mcp-only');
+    expect(status.url).toBeNull();
+    expect(existsSync(daemonLockPath(dataRoot))).toBe(false);
   });
 });

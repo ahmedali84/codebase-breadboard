@@ -71,6 +71,11 @@ export interface BreadboardMcpServerOptions {
   readonly service?: BreadboardService;
   /** Optional activity hook fired after model-visible tools complete. */
   readonly onToolActivity?: (event: BreadboardMcpActivityEvent) => void | Promise<void>;
+  /**
+   * Optional resolver returning the live standalone Web UI URL (when available).
+   * Included in `open_breadboard` responses without ever auto-launching a browser.
+   */
+  readonly getUiUrl?: () => string | null;
   /** Optional environment detector override (useful for deterministic tests). */
   readonly detectEnvironment?: BreadboardEngineOptions['detectEnvironment'];
   /** Optional HTML loader override (useful in tests or dev hot-reload). */
@@ -384,15 +389,21 @@ export function createBreadboardMcpServer(
           requestedView: args.view,
           focusRequested: true,
         });
+        const uiUrl = options.getUiUrl?.() ?? null;
         const summary = resolved.workspacePath
-          ? `Opened Breadboard for ${resolved.workspacePath}.`
-          : 'Opened Breadboard. Pass a workspacePath or pick a workspace directory in the panel.';
+          ? uiUrl
+            ? `Opened Breadboard for ${resolved.workspacePath}. UI: ${uiUrl}`
+            : `Opened Breadboard for ${resolved.workspacePath}.`
+          : uiUrl
+            ? `Opened Breadboard. UI: ${uiUrl} (pass a workspacePath or pick a workspace directory in the app).`
+            : 'Opened Breadboard. Pass a workspacePath or pick a workspace directory in the panel.';
 
         return {
           content: [{ type: 'text' as const, text: summary }],
           structuredContent: {
             workspacePath: resolved.workspacePath,
             availableWorkspaces: resolved.availableWorkspaces,
+            ...(uiUrl ? { uiUrl } : {}),
           },
         };
       } catch (err) {
